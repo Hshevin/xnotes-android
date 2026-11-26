@@ -12,8 +12,8 @@ import okio.Path
 import okio.Path.Companion.toPath
 import platform.Foundation.NSUserDefaults
 
-/** Where the home screen is: a folder's files, Recent, Recovery, Trash, Preferences or About. */
-internal enum class HomePane { FILES, RECENT, RECOVERY, TRASH, PREFERENCES, ABOUT }
+/** Where the home screen is: a folder's files, Zotero, Recent, Recovery, Trash, Preferences or About. */
+internal enum class HomePane { FILES, ZOTERO, RECENT, RECOVERY, TRASH, PREFERENCES, ABOUT }
 
 /** Items copied or cut, waiting to be pasted. */
 internal class Clip(val items: List<Path>, val cut: Boolean)
@@ -56,7 +56,9 @@ internal class HomeState(
     var expanded by mutableStateOf(emptySet<Path>())
     /** Only this kind of file shows, or everything. Not kept, as on Android. */
     var kindFilter by mutableStateOf<EntryKind?>(null)
-    /** Bumped to read the folders again. */
+    /** Bumped to open Zotero settings from the top header when Zotero is connected. */
+    var zoteroEditing by mutableStateOf(false)
+    var zoteroConnected by mutableStateOf(false)
     var revision by mutableIntStateOf(0)
     var notice by mutableStateOf<Notice?>(null)
     /** Items picked in select mode; selecting while any are. */

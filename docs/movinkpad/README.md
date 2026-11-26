@@ -215,6 +215,7 @@ AI 对话、供应商、联网、PDF 读取与模板生成。
 - [iPadOS 首页 H1 契约（2026-11-24）](process/ipados-home-h1-contracts-2026-11-24.md)
 - [iPadOS 首页 H2 契约（2026-11-24）](process/ipados-home-h2-contracts-2026-11-24.md)
 - [iPadOS 首页 H3 契约（2026-11-24）](process/ipados-home-h3-contracts-2026-11-24.md)
+- 2026-11-27 [iPadOS 第五波：首页收尾、多窗口保护、PDF 批注、画布思维导图与 Zotero](process/ipados-wave5-editor-zotero-2026-11-27.md)
 
 ## 已归档（`archive/`）
 

@@ -131,6 +131,7 @@ internal fun HomeScreen(
                     Column(Modifier.fillMaxSize()) {
                         HomeHeader(state)
                         when (state.pane) {
+                            HomePane.ZOTERO -> ZoteroPane(state, open, created)
                             HomePane.RECOVERY -> RecoveryPane(state, recoveries, restore)
                             HomePane.TRASH -> TrashPane(state, wide)
                             HomePane.PREFERENCES -> PreferencesPane(state)

@@ -62,7 +62,7 @@ private fun destinations(state: HomeState, recoveries: Int, trash: Int): Pair<Li
         add(home)
         add(Destination("new_window", XnotesIcons.split, true) { openNewWindow(state) })
         add(Destination("ai_label", XnotesIcons.ai, false))
-        add(Destination("zotero_label", XnotesIcons.library, false))
+        add(Destination("zotero_label", XnotesIcons.library, true, chosen = state.pane == HomePane.ZOTERO) { state.show(HomePane.ZOTERO) })
         add(Destination("recovery_materials", XnotesIcons.restore, true, recoveries, state.pane == HomePane.RECOVERY) { state.show(HomePane.RECOVERY) })
         if (prefs.sidebarRecent) {
             add(Destination("recent", XnotesIcons.clock, true, chosen = state.pane == HomePane.RECENT) { state.show(HomePane.RECENT) })

@@ -546,6 +546,7 @@ internal fun HomeHeader(state: HomeState) {
         Spacer(Modifier.width(Space.s4))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             val title = when (state.pane) {
+                HomePane.ZOTERO -> text("zotero_label")
                 HomePane.RECENT -> text("recent")
                 HomePane.RECOVERY -> text("recovery_materials")
                 HomePane.TRASH -> text("trash")
@@ -570,6 +571,9 @@ internal fun HomeHeader(state: HomeState) {
         if (state.pane == HomePane.FILES && state.query == null) {
             HomeIconButton(XnotesIcons.search, text("search_notes")) { state.query = ""; state.selected = emptySet() }
             Spacer(Modifier.width(Space.s4))
+        }
+        if (state.pane == HomePane.ZOTERO && state.zoteroConnected && !state.zoteroEditing) {
+            HomeIconButton(XnotesIcons.sliders, text("zotero_settings")) { state.zoteroEditing = true }
         }
         if (inExplorer) {
             LayoutSwitcher(state)
