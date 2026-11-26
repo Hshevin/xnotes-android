@@ -1,31 +1,56 @@
 package com.xnotes.zotero
 
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
-import org.json.JSONTokener
+import com.xnotes.format.JsonPull
+import com.xnotes.format.JsonPullException
 
+internal typealias JSONException = JsonPullException
+internal class JSONObject(val fields: Map<String, Any?>) {
+    fun opt(name: String) = fields[name]
+    fun has(name: String) = fields.containsKey(name)
+}
+internal class JSONArray(val elements: List<Any?>) {
+    fun length() = elements.size
+    fun opt(index: Int) = elements[index]
+}
 internal inline fun <reified T> JSONObject.field(name: String): T =
     opt(name) as? T ?: throw JSONException("Invalid $name")
 
 internal inline fun <reified T> JSONObject.optional(name: String): T? =
-    if (isNull(name)) null else field<T>(name)
+    if (opt(name) == null) null else field<T>(name)
 
-internal fun JSONObject.integer(name: String): Long = when (val n = opt(name)) {
-    is Int -> n.toLong()
-    is Long -> n
-    else -> throw JSONException("Invalid $name")
+internal fun JSONObject.integer(name: String): Long = field(name)
+
+private fun JsonPull.readValue(): Any? = when (peek()) {
+    JsonPull.Token.BEGIN_OBJECT -> {
+        beginObject()
+        val fields = mutableMapOf<String, Any?>()
+        while (hasNext()) {
+            val name = nextName()
+            if (name in fields) throw JSONException("Duplicate field")
+            fields[name] = readValue()
+        }
+        endObject()
+        JSONObject(fields)
+    }
+    JsonPull.Token.BEGIN_ARRAY -> {
+        beginArray()
+        JSONArray(buildList { while (hasNext()) add(readValue()) }).also { endArray() }
+    }
+    JsonPull.Token.STRING -> nextString()
+    JsonPull.Token.BOOLEAN -> nextBoolean()
+    JsonPull.Token.NUMBER -> nextNumberLiteral().let { it.toLongOrNull() ?: it.toDouble() }
+    JsonPull.Token.NULL -> { nextNull(); null }
+    else -> throw JSONException("Expected a value")
 }
 
 internal inline fun <reified T> parseZoteroJson(text: String): T {
-    val reader = JSONTokener(text)
-    val value = reader.nextValue()
-    if (value !is T || reader.nextClean() != '\u0000') throw JSONException("Unexpected JSON")
-    return value
+    val parser = JsonPull(text, strict = true)
+    val parsed = parser.readValue()
+    if (parsed !is T || parser.peek() != JsonPull.Token.END_DOCUMENT) throw JSONException("Unexpected JSON")
+    return parsed
 }
-
 internal fun <T> JSONArray.mapObjects(parse: (JSONObject) -> T): List<T> =
-    List(length()) { parse(getJSONObject(it)) }
+    elements.map { parse(it as? JSONObject ?: throw JSONException("Expected an object")) }
 
 internal fun parseZoteroItem(obj: JSONObject): ZoteroItem {
     val key = obj.field<String>("key")

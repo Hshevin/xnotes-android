@@ -1,5 +1,7 @@
 package com.xnotes.zotero
 
+import com.xnotes.core.util.codePointAt
+
 /*
  * Where an imported paper lands below the workspace's `Zotero` folder: the path of the Zotero
  * collection it was opened from, so the notes mirror the library. A note is placed once, when it is
@@ -17,7 +19,7 @@ private fun String.takeUtf8(maxBytes: Int): String {
         val size = when { cp < 0x80 -> 1; cp < 0x800 -> 2; cp < 0x10000 -> 3; else -> 4 }
         if (bytes + size > maxBytes) break
         bytes += size
-        end += Character.charCount(cp)
+        end += if (cp >= 0x10000) 2 else 1
     }
     return substring(0, end)
 }

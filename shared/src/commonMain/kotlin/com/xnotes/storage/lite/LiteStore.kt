@@ -8,6 +8,9 @@ import com.xnotes.core.template.TemplateCatalog
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.CoreLock
 import com.xnotes.core.util.locked
+import com.xnotes.format.BundleAnchors
+import com.xnotes.core.pal.assetPath
+import com.xnotes.map.source.SourceCatalog
 import com.xnotes.format.BundleMigration
 import com.xnotes.kio.Uuids
 import okio.FileSystem
@@ -122,6 +125,29 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
             checkSource(path, stamp)
             LiteSession(this, path, assets, decoded, stamp, null)
         }
+    }
+
+    /** Called after confirmation. Existing sessions must reopen the note after a successful upgrade. */
+    fun enablePageIds(path: Path): Boolean = try {
+        require(inDocuments(path) && LiteKind.of(path) == LiteKind.NOTE)
+        val base = requireNotNull(fileStamp(path))
+        val catalog = readLiteCatalog(fs, path)
+        require(catalog.kind == SourceCatalog.Kind.NOTE)
+        if (catalog.pageIds != null) checkSource(path, base) else {
+            val candidate = BundleAnchors.prepare(path.asAssetFile(), privateDir.asAssetFile())
+            try {
+                coordinateLiteWrite(path) {
+                    checkSource(path, base)
+                    BundleAnchors.publish(candidate, path.asAssetFile())
+                    requireNotNull(fileStamp(path))
+                }
+            } finally {
+                fs.delete(candidate.file.assetPath())
+            }
+        }
+        true
+    } catch (_: Exception) {
+        false
     }
 
     fun pendingRecoveries(): List<LiteRecovery> = recoveries.pending()

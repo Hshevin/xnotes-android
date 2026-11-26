@@ -72,7 +72,7 @@ internal fun BundleDirectory.reader(): BundleReader = object : BundleReader {
     override fun close() { current?.close(); current = null }
 }
 
-private fun DirectoryEntry.checkedSource(): okio.BufferedSource {
+internal fun DirectoryEntry.checkedSource(): okio.BufferedSource {
     val raw = open().buffer()
     val sum = com.xnotes.kio.Crc32()
     return object : Source by raw {

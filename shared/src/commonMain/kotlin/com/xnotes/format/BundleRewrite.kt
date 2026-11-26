@@ -26,7 +26,8 @@ internal fun rewriteBundle(
     old?.pdfResource?.let { require(it == identity.pdfResource) { "PDF original changed" } }
     bundleDirectory(source).use { zip ->
         val manifest = requireNotNull(zip.entry("manifest.json")) { "Missing manifest" }
-        val open = { manifest.open() }
+        fun sourceFor(entry: DirectoryEntry) = if (activate) entry.checkedSource() else entry.open()
+        val open = { sourceFor(manifest) }
         val format = open().use { bundleFormat(it, cancelled) }
         if (CanvasCodec.isCanvasFormat(format)) {
             MapJson.checkEntry(format, zip.entry(MapJson.ENTRY) != null)
@@ -83,7 +84,7 @@ internal fun rewriteBundle(
                     when {
                         editManifest -> AnchorManifest.write(open, out, requireNotNull(plan), cancelled)
                         editMarker -> out.putBytes(AnchorMetadata(identity.documentId).bytes())
-                        else -> entry.open().use { it.cancellable(cancelled).buffer().readAll(out) }
+                        else -> sourceFor(entry).use { it.cancellable(cancelled).buffer().readAll(out) }
                     }
                 }
             }

@@ -1,17 +1,10 @@
 package com.xnotes.zotero
 
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import java.net.URI
-import java.net.URISyntaxException
-import java.net.URLEncoder
-import java.security.MessageDigest
-import java.util.Base64
-import java.util.zip.ZipInputStream
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
+import com.xnotes.format.bundleReader
+import com.xnotes.format.JsonPullException
+import com.xnotes.kio.Md5
+import okio.*
+import okio.ByteString.Companion.encodeUtf8
 
 /*
  * Reading a Zotero library (Zotero Web API v3) so a paper's PDF opens as an annotated note.
@@ -28,8 +21,8 @@ fun interface ZoteroHttp {
 class ZoteroResponse(
     val status: Int,
     val headers: Map<String, List<String>>,
-    val body: InputStream,
-    val close: () -> Unit = {},
+    val body: BufferedSource,
+    val close: () -> Unit = { body.close() },
 ) {
     fun header(name: String): String? = headers[name.lowercase()]?.firstOrNull()
 }
@@ -119,7 +112,9 @@ data class ZoteroConfig(
     val webdav: ZoteroWebDav? = null,
 )
 
-class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
+expect abstract class ZoteroStreamAdapters()
+
+class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) : ZoteroStreamAdapters() {
     companion object {
         const val API = "https://api.zotero.org"
         const val PAGE = 50
@@ -145,7 +140,7 @@ class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
     fun collections(library: ZoteroLibrary): List<ZoteroCollection> = all("${library.path}/collections") {
         val data = it.field<JSONObject>("data")
         val parent = when (val value = data.opt("parentCollection")) {
-            false, null, JSONObject.NULL -> null
+            false, null -> null
             is String -> value
             else -> throw JSONException("Invalid parentCollection")
         }
@@ -168,7 +163,7 @@ class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
         }
         return api(path) { body, response ->
             val entries = parseZoteroJson<JSONArray>(body).mapObjects(::parseZoteroItem)
-            val total = response.total() ?: Math.addExact(start, entries.size)
+            val total = response.total() ?: (start.toLong() + entries.size).also { if (it > Int.MAX_VALUE) fail(ZoteroFailure.SERVER) }.toInt()
             val next = start.toLong() + limit
             ZoteroPage(entries, total, next.takeIf { it < total }?.toInt())
         }
@@ -189,17 +184,19 @@ class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
      * [ZoteroFailure.FILE_MISSING]. A known md5 must match the bytes written, else [ZoteroFailure.CHECKSUM].
      * [isCancelled] is checked between buffers → [ZoteroFailure.CANCELLED]. Every response is closed.
      */
-    fun download(library: ZoteroLibrary, attachment: ZoteroAttachment, webdav: ZoteroWebDav?, sink: OutputStream, isCancelled: () -> Boolean = { false }) {
+    fun download(library: ZoteroLibrary, attachment: ZoteroAttachment, webdav: ZoteroWebDav?, sink: BufferedSink, isCancelled: () -> Boolean = { false }) {
         if (!attachment.stored) fail(ZoteroFailure.NOT_STORED)
         val key = encoded(attachment.key)
+        val dav = webdav?.takeUnless { library.group }
         var url: String
         var headers: Map<String, String>
-        if (webdav == null) {
+        if (dav == null) {
             url = "$API/${library.path}/items/$key/file"
             headers = apiHeaders
         } else {
-            url = "${webdav.url.trimEnd('/')}/zotero/$key.zip"
-            val credentials = Base64.getEncoder().encodeToString("${webdav.username}:${webdav.password}".toByteArray())
+            url = "${dav.url.trimEnd('/')}/zotero/$key.zip"
+            validateHttps(url)
+            val credentials = "${dav.username}:${dav.password}".encodeUtf8().base64()
             headers = mapOf("Authorization" to "Basic $credentials")
         }
         for (hop in 0..3) {
@@ -208,25 +205,16 @@ class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
                 if (response.status in 300..399) {
                     if (hop == 3) fail(ZoteroFailure.SERVER)
                     val location = response.header("location")?.takeIf { it.isNotBlank() } ?: fail(ZoteroFailure.SERVER)
-                    val target = try { URI(url).resolve(URI(location)) } catch (_: URISyntaxException) { fail(ZoteroFailure.SERVER) }
-                    if (!target.scheme.equals("https", true) || target.host.isNullOrBlank()) fail(ZoteroFailure.SERVER)
-                    return@request target.toString()
+                    return@request resolveHttps(url, location)
                 }
                 if (hop == 0) when (response.status) {
-                    401 -> if (webdav != null) fail(ZoteroFailure.WEBDAV_AUTH)
-                    403 -> fail(if (webdav != null) ZoteroFailure.WEBDAV_AUTH else ZoteroFailure.NO_FILE_ACCESS)
-                    404 -> fail(if (webdav != null) ZoteroFailure.WEBDAV_MISSING else ZoteroFailure.FILE_MISSING)
+                    401 -> if (dav != null) fail(ZoteroFailure.WEBDAV_AUTH)
+                    403 -> fail(if (dav != null) ZoteroFailure.WEBDAV_AUTH else ZoteroFailure.NO_FILE_ACCESS)
+                    404 -> fail(if (dav != null) ZoteroFailure.WEBDAV_MISSING else ZoteroFailure.FILE_MISSING)
                 }
                 response.checkSuccess()
-                if (webdav == null) copy(response.body, sink, attachment.md5, isCancelled)
-                else ZipInputStream(response.body).use { zip ->
-                    while (true) {
-                        if (isCancelled()) fail(ZoteroFailure.CANCELLED)
-                        val entry = zip.nextEntry ?: fail(ZoteroFailure.WEBDAV_MISSING)
-                        if (!entry.isDirectory) break
-                    }
-                    copy(zip, sink, attachment.md5, isCancelled)
-                }
+                if (dav == null) copy(response.body, sink, attachment.md5, isCancelled)
+                else extractFirstFile(response.body, sink, attachment.md5, isCancelled)
                 null
             } ?: return
             url = redirect
@@ -234,9 +222,26 @@ class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
         }
     }
 
-    private val apiHeaders = mapOf("Zotero-API-Version" to "3", "Zotero-API-Key" to apiKey)
+    private fun extractFirstFile(body: BufferedSource, sink: BufferedSink, md5: String?, isCancelled: () -> Boolean) {
+        bundleReader(body).use { zip ->
+            while (true) {
+                if (isCancelled()) fail(ZoteroFailure.CANCELLED)
+                val entry = zip.next() ?: fail(ZoteroFailure.WEBDAV_MISSING)
+                if (!entry.isDirectory) {
+                    copy(entry.data, sink, md5, isCancelled)
+                    entry.finish()
+                    break
+                }
+                while (!entry.data.exhausted()) {
+                    if (isCancelled()) fail(ZoteroFailure.CANCELLED)
+                    entry.data.skip(entry.data.buffer.size)
+                }
+                entry.finish()
+            }
+        }
+    }
 
-    private fun encoded(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+    private val apiHeaders = mapOf("Zotero-API-Version" to "3", "Zotero-API-Key" to apiKey)
 
     private fun <T> request(url: String, headers: Map<String, String>, read: (ZoteroResponse) -> T): T {
         try {
@@ -252,8 +257,8 @@ class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
             if (response.status == 403 || (response.status == 404 && path == "keys/current")) fail(ZoteroFailure.BAD_KEY)
             response.checkSuccess()
             try {
-                parse(response.body.bufferedReader().readText(), response)
-            } catch (e: JSONException) {
+                parse(response.body.readUtf8(), response)
+            } catch (e: JsonPullException) {
                 throw ZoteroException(ZoteroFailure.SERVER, cause = e)
             }
         }
@@ -277,9 +282,9 @@ class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
         if (status !in 200..299) fail(ZoteroFailure.SERVER)
     }
 
-    private fun copy(input: InputStream, sink: OutputStream, md5: String?, isCancelled: () -> Boolean) {
-        val digest = MessageDigest.getInstance("MD5")
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    private fun copy(input: BufferedSource, sink: BufferedSink, md5: String?, isCancelled: () -> Boolean) {
+        val digest = Md5()
+        val buffer = ByteArray(8192)
         while (true) {
             if (isCancelled()) fail(ZoteroFailure.CANCELLED)
             val length = input.read(buffer)
@@ -287,7 +292,7 @@ class ZoteroClient(private val http: ZoteroHttp, private val apiKey: String) {
             digest.update(buffer, 0, length)
             sink.write(buffer, 0, length)
         }
-        if (md5 != null && digest.digest().joinToString("") { "%02x".format(it) } != md5) fail(ZoteroFailure.CHECKSUM)
+        if (md5 != null && digest.hex() != md5) fail(ZoteroFailure.CHECKSUM)
     }
 
     private fun fail(reason: ZoteroFailure): Nothing = throw ZoteroException(reason)
