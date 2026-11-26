@@ -10,6 +10,17 @@ void *xn_pdf_open_file(const char *path, const char *password);
 int xn_pdf_count(void *handle);
 int xn_pdf_size(void *handle, int index, double *width, double *height);
 int xn_pdf_render(void *handle, int index, int width, int height, int32_t *pixels);
+int xn_pdf_render_region(void *handle, int index, int turn, int full_width, int full_height,
+                         int left, int top, int width, int height, int32_t *pixels);
+int xn_pdf_is_cached(void *handle, int index);
+// Visitors run synchronously. All pointer arguments are borrowed for the duration of the call.
+typedef void (*xn_pdf_text_visitor)(void *context, int count, const int32_t *codes, const int8_t *flags,
+                                    const float *boxes, const float *angles);
+void xn_pdf_text(void *handle, int index, int turn, int geometry, void *context, xn_pdf_text_visitor visit);
+typedef void (*xn_pdf_link_visitor)(void *context, const float *box, int dest, const char *uri, int uri_size);
+void xn_pdf_links(void *handle, int index, int turn, void *context, xn_pdf_link_visitor visit);
+typedef void (*xn_pdf_bookmark_visitor)(void *context, const uint16_t *title, int length, int page, int level);
+void xn_pdf_outline(void *handle, int limit, void *context, xn_pdf_bookmark_visitor visit);
 void xn_pdf_close(void *handle);
 
 int xn_ts_count(void);

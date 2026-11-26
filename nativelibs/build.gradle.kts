@@ -26,5 +26,6 @@ kotlin {
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+    standalone.set(false)
     providers.gradleProperty("iosTestDevice").orNull?.let { device.set(it) }
 }
