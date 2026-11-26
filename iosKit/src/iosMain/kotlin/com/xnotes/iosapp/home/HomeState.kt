@@ -3,19 +3,17 @@ package com.xnotes.iosapp.home
 import androidx.compose.runtime.*
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.util.DocumentKind
-import com.xnotes.explorer.EntryKind
-import com.xnotes.explorer.ExplorerLayout
-import com.xnotes.explorer.ExplorerSortKey
-import com.xnotes.explorer.ExplorerView
-import com.xnotes.explorer.GroupBy
+import com.xnotes.explorer.*
+import com.xnotes.iosapp.AppPreferences
+import com.xnotes.iosapp.IosPreferencesState
 import com.xnotes.storage.ios.IosDocumentEntry
 import com.xnotes.storage.ios.IosStorageLocations
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.Foundation.NSUserDefaults
 
-/** Where the home screen is: a folder's files, or the recovery list. */
-internal enum class HomePane { FILES, RECENT, RECOVERY, TRASH }
+/** Where the home screen is: a folder's files, Recent, Recovery, Trash, Preferences or About. */
+internal enum class HomePane { FILES, RECENT, RECOVERY, TRASH, PREFERENCES, ABOUT }
 
 /** Items copied or cut, waiting to be pasted. */
 internal class Clip(val items: List<Path>, val cut: Boolean)
@@ -26,22 +24,34 @@ internal class Notice(val text: String, val action: String? = null, val run: (()
 /** A document opened on this iPad, and when. */
 internal class RecentDoc(val path: Path, val opened: Long)
 
-/** The layouts this iPad offers so far, in the switcher's order. */
-internal val HomeLayouts = listOf(ExplorerLayout.GRID, ExplorerLayout.LIST)
+/** All five layouts supported by the explorer. */
+internal val HomeLayouts: List<ExplorerLayout> = ExplorerLayout.entries
 
 /**
  * The home screen's state that outlives opening a document: the folder shown, the pane, the sidebar's width,
- * and the view options, which are kept between launches.
+ * and the view options (global default plus optional per-folder overrides), kept between launches.
  */
-internal class HomeState(private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults) {
+internal class HomeState(
+    private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
+    val prefs: IosPreferencesState = IosPreferencesState(defaults),
+) {
     val root: Path = IosStorageLocations.documents
     /** The folders opened under [root], outermost first. */
     var folders by mutableStateOf(emptyList<Path>())
     var pane by mutableStateOf(HomePane.FILES)
     var rail by mutableStateOf(defaults.boolForKey(RAIL))
         private set
-    var view by mutableStateOf(loadView())
+    var defaultView by mutableStateOf(loadDefaultView())
         private set
+    private var folderViews by mutableStateOf(loadFolderViews())
+
+    val view: ExplorerView
+        get() = if (prefs.perFolderViews && pane == HomePane.FILES) {
+            folderViews[folderKey(current)] ?: defaultView
+        } else {
+            defaultView
+        }
+
     /** Folders open in the sidebar's tree. */
     var expanded by mutableStateOf(emptySet<Path>())
     /** Only this kind of file shows, or everything. Not kept, as on Android. */
@@ -66,7 +76,8 @@ internal class HomeState(private val defaults: NSUserDefaults = NSUserDefaults.s
         defaults.setObject(pinnedFolders.map { it.relativeTo(root).toString() }, PINNED)
     }
 
-    private fun loadPinned(): List<Path> = (defaults.stringArrayForKey(PINNED) ?: emptyList<Any?>()).mapNotNull { (it as? String)?.let { rel -> root / rel } }
+    private fun loadPinned(): List<Path> =
+        (defaults.stringArrayForKey(PINNED) ?: emptyList<Any?>()).mapNotNull { (it as? String)?.let { rel -> root / rel } }
 
     val current: Path get() = folders.lastOrNull() ?: root
 
@@ -76,18 +87,43 @@ internal class HomeState(private val defaults: NSUserDefaults = NSUserDefaults.s
 
     fun opened(path: Path, now: Long) = setRecents((listOf(RecentDoc(path, now)) + recents.filter { it.path != path }).take(RECENT_MAX))
 
-    /** Pins and Recent follow what moved from [from] (a document, or a folder and all in it) to [to], or forget it when [to] is null. */
+    /** Pins, per-folder views and Recent follow what moved from [from] to [to], or forget it when [to] is null. */
     fun followMove(from: Path, to: Path?) {
         moved(from, to)
         val prefix = "$from/"
-        val next = pinnedFolders.mapNotNull { f ->
+        val nextPinned = pinnedFolders.mapNotNull { f ->
             val p = f.toString()
-            when { f == from -> to; p.startsWith(prefix) -> to?.let { "$it/${p.removePrefix(prefix)}".toPath() }; else -> f }
+            when {
+                f == from -> to
+                p.startsWith(prefix) -> to?.let { "$it/${p.removePrefix(prefix)}".toPath() }
+                else -> f
+            }
         }
-        if (next != pinnedFolders) { pinnedFolders = next; defaults.setObject(next.map { it.relativeTo(root).toString() }, PINNED) }
+        if (nextPinned != pinnedFolders) {
+            pinnedFolders = nextPinned
+            defaults.setObject(nextPinned.map { it.relativeTo(root).toString() }, PINNED)
+        }
+        val fromKey = folderKey(from)
+        val fromPrefix = if (fromKey.isEmpty()) "" else "$fromKey/"
+        val updatedViews = LinkedHashMap<String, ExplorerView>()
+        for ((k, v) in folderViews) {
+            when {
+                k == fromKey -> if (to != null) updatedViews[folderKey(to)] = v
+                fromPrefix.isNotEmpty() && k.startsWith(fromPrefix) -> if (to != null) {
+                    val toKey = folderKey(to)
+                    val tail = k.removePrefix(fromPrefix)
+                    updatedViews[if (toKey.isEmpty()) tail else "$toKey/$tail"] = v
+                }
+                else -> updatedViews[k] = v
+            }
+        }
+        if (updatedViews != folderViews) {
+            folderViews = updatedViews
+            saveFolderViews(updatedViews)
+        }
     }
 
-    /** Recent follows what moved from [from] (a document, or a folder and all in it) to [to], or forgets it when [to] is null. */
+    /** Recent follows what moved from [from] to [to], or forgets it when [to] is null. */
     fun moved(from: Path, to: Path?) {
         val prefix = "$from/"
         setRecents(recents.mapNotNull { r ->
@@ -122,11 +158,55 @@ internal class HomeState(private val defaults: NSUserDefaults = NSUserDefaults.s
     fun toggleRail() { rail = !rail; defaults.setBool(rail, RAIL) }
 
     fun setView(v: ExplorerView) {
-        view = v
+        if (prefs.perFolderViews && pane == HomePane.FILES) {
+            val next = folderViews + (folderKey(current) to v)
+            folderViews = next
+            saveFolderViews(next)
+        } else {
+            saveDefaultView(v)
+        }
+    }
+
+    fun setDefaultLayout(layout: ExplorerLayout) {
+        saveDefaultView(defaultView.copy(layout = layout))
+    }
+
+    fun setEveryFolder(everyFolder: Boolean) {
+        val active = view
+        prefs.updatePerFolderViews(!everyFolder)
+        if (everyFolder) {
+            saveDefaultView(active)
+        } else {
+            val next = folderViews + (folderKey(current) to active)
+            folderViews = next
+            saveFolderViews(next)
+        }
+    }
+
+    fun resetView() {
+        val fresh = ExplorerView()
+        if (prefs.perFolderViews && pane == HomePane.FILES) {
+            val next = folderViews - folderKey(current)
+            folderViews = next
+            saveFolderViews(next)
+        } else {
+            saveDefaultView(fresh)
+        }
+    }
+
+    fun resetAllViews() {
+        folderViews = emptyMap()
+        defaults.removeObjectForKey(FOLDER_VIEWS)
+        saveDefaultView(ExplorerView())
+    }
+
+    private fun saveDefaultView(v: ExplorerView) {
+        defaultView = v
         defaults.setObject(v.layout.id, LAYOUT)
         defaults.setObject(v.sortKey.id, SORT)
         defaults.setBool(v.descending, DESCENDING)
         defaults.setObject(v.groupBy.id, GROUP)
+        defaults.setObject(encodeView(v), VIEW_BLOB)
     }
 
     fun say(message: String, action: String? = null, run: (() -> Unit)? = null) { notice = Notice(message, action, run) }
@@ -134,11 +214,32 @@ internal class HomeState(private val defaults: NSUserDefaults = NSUserDefaults.s
     /** Shows another place: leaves select mode, the search and the colour view. */
     fun show(next: HomePane) { pane = next; query = null; colorFilter = null; selected = emptySet(); kindFilter = null }
 
-    private fun loadView(): ExplorerView {
+    private fun folderKey(path: Path): String = if (path == root) "" else path.relativeTo(root).toString()
+
+    private fun loadDefaultView(): ExplorerView {
+        defaults.stringForKey(VIEW_BLOB)?.let(::decodeView)?.let { return it }
         val layout = ExplorerLayout.fromId(defaults.stringForKey(LAYOUT))?.takeIf { it in HomeLayouts } ?: ExplorerLayout.GRID
         val descending = if (defaults.objectForKey(DESCENDING) == null) true else defaults.boolForKey(DESCENDING)
-        return ExplorerView(layout = layout, sortKey = ExplorerSortKey.fromId(defaults.stringForKey(SORT) ?: "modified"),
-            descending = descending, groupBy = GroupBy.fromId(defaults.stringForKey(GROUP)))
+        return ExplorerView(
+            layout = layout,
+            sortKey = ExplorerSortKey.fromId(defaults.stringForKey(SORT) ?: "modified"),
+            descending = descending,
+            groupBy = GroupBy.fromId(defaults.stringForKey(GROUP)),
+        )
+    }
+
+    private fun loadFolderViews(): Map<String, ExplorerView> {
+        val lines = defaults.stringArrayForKey(FOLDER_VIEWS) ?: return emptyMap()
+        val out = LinkedHashMap<String, ExplorerView>()
+        for (raw in lines) {
+            val parts = (raw as? String)?.split('\n', limit = 2) ?: continue
+            if (parts.size == 2) decodeView(parts[1])?.let { out[parts[0]] = it }
+        }
+        return out
+    }
+
+    private fun saveFolderViews(views: Map<String, ExplorerView>) {
+        defaults.setObject(views.entries.map { (k, v) -> "$k\n${encodeView(v)}" }, FOLDER_VIEWS)
     }
 
     private companion object {
@@ -147,9 +248,40 @@ internal class HomeState(private val defaults: NSUserDefaults = NSUserDefaults.s
         const val SORT = "home.sortKey"
         const val DESCENDING = "home.descending"
         const val GROUP = "home.groupBy"
+        const val VIEW_BLOB = "home.viewBlob"
+        const val FOLDER_VIEWS = "home.folderViews"
         const val RECENTS = "home.recents"
         const val PINNED = "home.pinnedFolders"
         const val RECENT_MAX = 40
+
+        fun encodeView(v: ExplorerView): String = listOf(
+            v.layout.id, v.tileSize.id, v.thumb.id,
+            v.showKind, v.showPages, v.showTime, v.showSize, v.showColour,
+            v.groupBy.id, v.sortKey.id, v.descending, v.folders.id,
+            v.compactRows, v.timelineByCreated,
+        ).joinToString("\t")
+
+        fun decodeView(raw: String): ExplorerView? {
+            val p = raw.split('\t')
+            if (p.size < 14) return null
+            val layout = ExplorerLayout.fromId(p[0])?.takeIf { it in HomeLayouts } ?: ExplorerLayout.GRID
+            return ExplorerView(
+                layout = layout,
+                tileSize = TileSize.fromId(p[1]),
+                thumb = ThumbShape.fromId(p[2]),
+                showKind = p[3].toBooleanStrictOrNull() ?: true,
+                showPages = p[4].toBooleanStrictOrNull() ?: true,
+                showTime = p[5].toBooleanStrictOrNull() ?: true,
+                showSize = p[6].toBooleanStrictOrNull() ?: false,
+                showColour = p[7].toBooleanStrictOrNull() ?: true,
+                groupBy = GroupBy.fromId(p[8]),
+                sortKey = ExplorerSortKey.fromId(p[9]),
+                descending = p[10].toBooleanStrictOrNull() ?: true,
+                folders = FolderPlacement.fromId(p[11]),
+                compactRows = p[12].toBooleanStrictOrNull() ?: false,
+                timelineByCreated = p[13].toBooleanStrictOrNull() ?: true,
+            )
+        }
     }
 }
 
@@ -165,8 +297,10 @@ internal fun kindOf(e: IosDocumentEntry, preview: DocPreview?): EntryKind = when
     DocumentKind.NOTE -> if (preview?.pdf == true) EntryKind.PDF else EntryKind.NOTE
 }
 
-/** A document's name without its extension, as Android shows it. */
-internal fun shownName(e: IosDocumentEntry): String = if (e.isFolder) e.name else DocumentKind.stripSuffix(e.name)
+/** A document's name, without its extension unless [showExtensions] is on. */
+internal fun shownName(e: IosDocumentEntry, showExtensions: Boolean = AppPreferences.showExtensions): String =
+    if (e.isFolder || showExtensions) e.name else DocumentKind.stripSuffix(e.name)
 
-/** The name of what is at [path], without a document's extension. */
-internal fun shownName(path: Path): String = if (DocumentKind.ofName(path.name) == null) path.name else DocumentKind.stripSuffix(path.name)
+/** The name of what is at [path], without a document's extension unless [showExtensions] is on. */
+internal fun shownName(path: Path, showExtensions: Boolean = AppPreferences.showExtensions): String =
+    if (DocumentKind.ofName(path.name) == null || showExtensions) path.name else DocumentKind.stripSuffix(path.name)

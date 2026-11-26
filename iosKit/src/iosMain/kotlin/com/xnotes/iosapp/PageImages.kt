@@ -71,7 +71,7 @@ internal class PageImages(private val doc: Document, private val dark: Boolean, 
             drawing.paintTemplate(page, renderer, cover)
             val pdfIndex = page.pdfPage
             if (pdfIndex != null) {
-                val source = pdf ?: checkNotNull(Pdfium.open(KFiles.system.read(checkNotNull(doc.pdfFile)) { readByteArray() })).also { pdf = it }
+                val source = pdf ?: checkNotNull(Pdfium.openFile(checkNotNull(doc.pdfFile).toString())).also { pdf = it }
                 val turn = PageTurn.normalize(page.pdfTurn)
                 val wide = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
                 val high = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)

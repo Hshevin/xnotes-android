@@ -143,4 +143,70 @@ class InkEditorTest {
         assertFailsWith<IllegalStateException> { editor.session.markEdited() }
         assertTrue(held.queued.isEmpty())
     }
+
+    @Test fun customPencilBindingsRunUndoRedoAndToolSwitches() {
+        val suite = "ink-prefs-${Uuids.random()}"
+        val defaults = platform.Foundation.NSUserDefaults(suiteName = suite)
+        try {
+            val prefs = IosPreferencesState(defaults)
+            prefs.updateDoubleTap("undo")
+            prefs.updateSqueeze("redo")
+            editor.releaseOwner()
+            editor = InkEditor(opened(), SaveWorker.Inline, prefs = prefs) { left = true }
+
+            begin(10.0).finish(listOf(sample(25.0)), false)
+            assertEquals(listOf(1, 0), counts())
+
+            editor.gesture(PencilGesture.DOUBLE_TAP, PencilPreferredAction.SWITCH_ERASER)
+            assertEquals(listOf(0, 0), counts())
+            assertEquals(Tool.PEN, editor.tool)
+
+            editor.gesture(PencilGesture.SQUEEZE, PencilPreferredAction.SHOW_COLOR_PALETTE)
+            assertEquals(listOf(1, 0), counts())
+
+            prefs.updateSqueeze("lasso")
+            editor.gesture(PencilGesture.SQUEEZE, PencilPreferredAction.IGNORE)
+            assertEquals(Tool.LASSO, editor.tool)
+        } finally {
+            defaults.removePersistentDomainForName(suite)
+        }
+    }
+
+    @Test fun readOnlyEditorBlocksEditsAndLeavesWithoutWriting() {
+        val original = fs.read(path) { readByteArray() }
+        editor.releaseOwner()
+        editor = InkEditor(opened(), SaveWorker.Inline, readOnly = true) { left = true }
+
+        editor.select(Tool.ERASER)
+        assertEquals(Tool.PEN, editor.tool)
+        assertFailsWith<IllegalStateException> { editor.begin() }
+        editor.save(back = true)
+        assertTrue(left)
+        assertContentEquals(original, fs.read(path) { readByteArray() })
+    }
+
+    @Test fun canvasSavePersistsLiveViewportWaypoint() {
+        val canvasOpen = assertIs<LiteOpen.Opened>(store.create(documents, "Board", com.xnotes.storage.lite.LiteKind.CANVAS))
+        val canvasPath = canvasOpen.session.path
+        val expected = com.xnotes.core.infinite.CanvasViewport().apply {
+            widthPx = 1000; heightPx = 800; zoom = 1.75; centerOn(240.0, -120.0)
+        }.toWaypoint("view")
+        val canvasEditor = InkEditor(canvasOpen.session, SaveWorker.Inline) {}
+        try {
+            canvasEditor.liveCanvasWaypoint = expected
+            canvasEditor.session.markEdited()
+            canvasEditor.save()
+            assertFalse(canvasEditor.session.dirty)
+        } finally {
+            canvasEditor.releaseOwner()
+        }
+        assertIs<LiteOpen.Opened>(store.open(canvasPath)).session.use { reopened ->
+            val wp = assertNotNull(reopened.canvas?.lastView)
+            val restored = com.xnotes.core.infinite.CanvasViewport().apply { widthPx = 1000; heightPx = 800; apply(wp) }
+            val before = com.xnotes.core.infinite.CanvasViewport().apply { widthPx = 1000; heightPx = 800; apply(expected) }
+            assertEquals(before.scrollX, restored.scrollX, 1e-4)
+            assertEquals(before.scrollY, restored.scrollY, 1e-4)
+            assertEquals(before.zoom, restored.zoom, 1e-4)
+        }
+    }
 }

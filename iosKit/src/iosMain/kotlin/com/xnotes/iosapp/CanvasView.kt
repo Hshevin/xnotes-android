@@ -145,6 +145,7 @@ internal class CanvasView(private val editor: InkEditor, dark: Boolean, private 
         if (view.widthPx == 0 || editor.invalidate !== invalidateItems) return
         val viewport = MetalViewport(view.scrollX, view.scrollY, view.zoom)
         editor.liveCanvasView = viewport
+        editor.liveCanvasWaypoint = view.toWaypoint()
         if (window == null) return
         if (editor.tool.selectsItems) input.setNeedsDisplay()
         try {

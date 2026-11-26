@@ -5,6 +5,7 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.core.history.*
 import com.xnotes.core.infinite.AddCanvasItem
 import com.xnotes.core.infinite.EraseSession
+import com.xnotes.core.infinite.Waypoint
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.tools.*
@@ -14,11 +15,12 @@ import com.xnotes.pen.pencil.*
 import com.xnotes.platform.ios.MetalViewport
 import com.xnotes.storage.lite.*
 import platform.Foundation.NSHomeDirectory
-import platform.Foundation.NSUserDefaults
 
 internal class InkEditor(
     val session: LiteSession,
     private val worker: SaveWorker = SaveWorker.Background,
+    val readOnly: Boolean = false,
+    private val prefs: IosPreferencesState = AppPreferences,
     private val leave: () -> Unit,
 ) {
     private val history = History()
@@ -31,7 +33,7 @@ internal class InkEditor(
     var popup by mutableStateOf<ToolPopup?>(null)
     val tools = ToolSettings()
     var dark by mutableStateOf(false)
-    var finger by mutableStateOf(NSUserDefaults.standardUserDefaults.boolForKey("fingerDrawing")); private set
+    val finger: Boolean get() = prefs.fingerDrawing
     var warning by mutableStateOf<String?>(null); private set
     var canLeaveProtected by mutableStateOf(false); private set
     /** A write is running off the main thread; editing carries on and the next save waits for it. */
@@ -40,10 +42,11 @@ internal class InkEditor(
     private var pendingBackground = false
     var invalidate: (() -> Unit)? = null
     var liveCanvasView: MetalViewport? = null
+    var liveCanvasWaypoint: Waypoint? = null
     var selection by mutableStateOf<ItemSelection?>(null)
     val selectionClipboard = SelectionClipboard()
     var textSurface by mutableStateOf<TextSurface?>(null)
-    fun recordText(command: Command) { history.push(command); edited() }
+    fun recordText(command: Command) { if (readOnly) return; history.push(command); edited() }
     val panels = DocumentPanels(this)
     val canChangePanel get() = !active || selection?.tracking == true
     private var cancelPointer: (() -> Unit)? = null
@@ -58,7 +61,7 @@ internal class InkEditor(
     }
 
     fun editPanel(edit: () -> Command?): Boolean {
-        if (!preparePanelChange()) return false
+        if (readOnly || !preparePanelChange()) return false
         edit()?.let { history.push(PanelCommand(it)) }; edited(); invalidate?.invoke()
         return true
     }
@@ -70,26 +73,35 @@ internal class InkEditor(
     private fun closeIfDone() { if (surfaces == 0 && released && !saving) session.close() }
 
     fun select(next: Tool) {
+        if (readOnly) return
         if (next != tool) { cancelPointer?.invoke(); if (!active) leaveTool() }
         if (!active) { gestures.manualSelect(next.id); tool = next; popup = null }
     }
     private fun leaveTool() { selection?.clear(); textSurface?.close() }
-    fun toggleFinger() { if (!active) { finger = !finger; NSUserDefaults.standardUserDefaults.setBool(finger, "fingerDrawing") } }
+    fun toggleFinger() { if (!active) prefs.updateFingerDrawing(!prefs.fingerDrawing) }
     fun gesture(event: PencilGesture, action: PencilPreferredAction) {
+        if (readOnly) return
         if (selection?.tracking == true) cancelPointer?.invoke()
-        apply(gestures.onGesture(event, action, strokeActive = active))
+        val binding = if (event == PencilGesture.DOUBLE_TAP) prefs.doubleTapBinding else prefs.squeezeBinding
+        apply(gestures.onGesture(event, action, binding, strokeActive = active))
     }
     private fun apply(outcome: PencilOutcome) {
         val next = Tool.fromId(outcome.tool) ?: tool
         if (tool != next) { leaveTool(); popup = null }
         tool = next
-        if (PencilGestures.SHOW_TOOL_PALETTE in outcome.commands) popup = if (popup != null) null else ToolPopup.of(tool) ?: ToolPopup.SETTINGS
+        for (cmd in outcome.commands) {
+            when (cmd) {
+                PencilGestures.SHOW_TOOL_PALETTE -> popup = if (popup != null) null else ToolPopup.of(tool) ?: ToolPopup.SETTINGS
+                "undo" -> replay(true)
+                "redo" -> replay(false)
+            }
+        }
     }
 
-    fun begin(cancel: (() -> Unit)? = null) { check(!active); cancelPointer = cancel; active = true; revision++ }
+    fun begin(cancel: (() -> Unit)? = null) { check(!active && !readOnly); cancelPointer = cancel; active = true; revision++ }
     fun end(command: Command?, cancelled: Boolean) {
         if (command != null) {
-            if (cancelled) command.undo() else { history.push(command); edited() }
+            if (cancelled || readOnly) command.undo() else { history.push(command); edited() }
             invalidate?.invoke()
         }
         cancelPointer = null; active = false
@@ -99,6 +111,7 @@ internal class InkEditor(
     }
 
     fun replay(undo: Boolean) {
+        if (readOnly) return
         if (selection?.tracking == true) cancelPointer?.invoke()
         textSurface?.settle()
         if (active || !(if (undo) canUndo else canRedo)) return
@@ -115,6 +128,10 @@ internal class InkEditor(
     }
 
     fun save(back: Boolean = false, background: Boolean = false) {
+        if (readOnly) {
+            if (back) leave()
+            return
+        }
         if ((back || background) && selection?.tracking == true) cancelPointer?.invoke()
         if (active) { pendingBack = pendingBack || back; pendingBackground = pendingBackground || background; return }
         val text = textSurface
@@ -128,10 +145,12 @@ internal class InkEditor(
     private fun saveStable(back: Boolean, background: Boolean) {
         if (saving) { pendingBack = pendingBack || back; pendingBackground = pendingBackground || background; return }
         pendingBack = false; pendingBackground = false
+        liveCanvasWaypoint?.let { wp -> session.canvas?.lastView = wp }
         val job = session.beginSave() ?: return finishSave(LiteSave.Saved, back, background)
         saving = true
         worker.launch({ try { job.run() } catch (_: Exception) { null } }) { result ->
             saving = false
+            if (result == LiteSave.Saved) ActiveDocuments.notifyChange()
             finishSave(result, back, background)
         }
     }

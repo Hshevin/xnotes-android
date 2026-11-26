@@ -2,6 +2,7 @@ package com.xnotes.iosapp.home
 
 import androidx.compose.runtime.*
 import com.xnotes.core.model.Rgba
+import com.xnotes.iosapp.ActiveDocuments
 import com.xnotes.iosapp.store
 import com.xnotes.iosapp.text
 import com.xnotes.kio.KFiles
@@ -23,9 +24,6 @@ internal fun nowMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong(
 /** The top folder's colours, pins and Trash, kept on disk the way Android keeps them. */
 internal val library by lazy { Library(KFiles.system, IosStorageLocations.documents, store, ::nowMillis) }
 
-/** How long Trash keeps things before they go for good, Android's default. */
-internal const val TRASH_DAYS = 30
-
 /**
  * What the explorer does to files: each runs off the main thread, then the folders are read again and
  * Recent and the sidebar's pins follow what moved. Failures say so at the bottom of the screen.
@@ -37,10 +35,12 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
     var colorNames by mutableStateOf(emptyMap<Rgba, String>())
         private set
 
-    /** Reads pins and colour names again, which another device may have changed. */
+    /** Reads pins and colour names again, which another device or window may have changed. */
     fun reload() {
         scope.launch {
-            val (pins, names) = withContext(Dispatchers.Default) { runCatching { library.notePins() to library.colorNames() }.getOrDefault(emptyList<Path>() to emptyMap()) }
+            val (pins, names) = withContext(Dispatchers.Default) {
+                runCatching { library.notePins() to library.colorNames() }.getOrDefault(emptyList<Path>() to emptyMap())
+            }
             notePins = pins
             colorNames = names
         }
@@ -50,12 +50,15 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
         scope.launch {
             withContext(Dispatchers.Default) { work() }
             state.revision++
+            ActiveDocuments.notifyChange()
             after()
         }
     }
 
-    /** Trash drops what has waited longer than Android's default. */
-    fun purgeTrash() = io { library.purgeExpired(TRASH_DAYS) }
+    /** Trash drops what has waited longer than [days]. */
+    fun purgeTrash(days: Int = state.prefs.trashDays) {
+        if (days > 0) io { library.purgeExpired(days) }
+    }
 
     private fun failed(results: List<LibraryResult>): Int = results.count { it !is LibraryResult.Success }
 
@@ -65,6 +68,7 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
             if (result is LibraryResult.Success) {
                 state.followMove(item, result.path)
                 state.revision++
+                ActiveDocuments.notifyChange()
                 done(null)
             } else done(errorText(result))
         }
@@ -80,12 +84,31 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
             when {
                 gone.isEmpty() -> state.say(batchError(results, "err_move_to_trash"))
                 else -> {
-                    val message = if (gone.size == 1) fmt("moved_one_to_trash", shownName(gone[0].first))
-                        else plural("moved_items_to_trash", gone.size)
+                    val message = if (gone.size == 1) fmt("moved_one_to_trash", shownName(gone[0].first, state.prefs.showExtensions))
+                    else plural("moved_items_to_trash", gone.size)
                     state.say(message, text("undo")) { undoTrash(gone.map { it.second }) }
                 }
             }
         }) { results = library.trash(items) }
+    }
+
+    /** Permanently deletes [items] when Trash is turned off (0 days). */
+    fun deleteDirect(items: List<Path>) {
+        if (items.isEmpty()) return
+        state.selected = emptySet()
+        var results = emptyList<LibraryResult>()
+        io(after = {
+            val gone = items.zip(results).filter { it.second is LibraryResult.Success }
+            gone.forEach { (from, _) -> state.followMove(from, null) }
+            reload()
+            if (gone.size < items.size) state.say(batchError(results, "err_move_to_trash"))
+        }) {
+            results = library.trash(items)
+            val trashedPaths = results.mapNotNull { (it as? LibraryResult.Success)?.path }.toSet()
+            if (trashedPaths.isNotEmpty()) {
+                library.listTrash().filter { it.path in trashedPaths }.forEach { library.delete(it) }
+            }
+        }
     }
 
     private fun undoTrash(done: List<LibraryResult>) {
@@ -133,8 +156,8 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
     }
 
     fun restore(item: TrashItem) = io {
-        if (library.restore(item) !is LibraryResult.Success) withContext(Dispatchers.Main) { state.say(fmt("err_restore_item", shownName(item.path))) }
-        else withContext(Dispatchers.Main) { state.say(fmt("restored_item", shownName(item.path))) }
+        if (library.restore(item) !is LibraryResult.Success) withContext(Dispatchers.Main) { state.say(fmt("err_restore_item", shownName(item.path, state.prefs.showExtensions))) }
+        else withContext(Dispatchers.Main) { state.say(fmt("restored_item", shownName(item.path, state.prefs.showExtensions))) }
     }
 
     fun deleteForever(item: TrashItem) = io { library.delete(item) }

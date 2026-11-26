@@ -66,7 +66,7 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
     private fun predicted(touch: UITouch, event: UIEvent?) = event?.predictedTouchesForTouch(touch)?.filterIsInstance<UITouch>().orEmpty().map(::sample)
 
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {
-        if (detached || editor.tool == Tool.TEXT || (owner?.type == UITouchTypePencil && !selecting)) return
+        if (detached || editor.readOnly || editor.tool == Tool.TEXT || (owner?.type == UITouchTypePencil && !selecting)) return
         val candidates = touches.filterIsInstance<UITouch>()
         val pencil = candidates.firstOrNull { it.type == UITouchTypePencil }
         val fingers = withEvent?.touchesForView(this)?.filterIsInstance<UITouch>().orEmpty().count { it.type == UITouchTypeDirect }

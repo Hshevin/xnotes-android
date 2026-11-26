@@ -28,7 +28,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     private var keyboardCover: Rect? = null
 
     fun configure() {
-        val enabled = editor.tool == Tool.TEXT
+        val enabled = !editor.readOnly && editor.tool == Tool.TEXT
         view.hidden = !enabled
         if (!enabled) close() else editor.textSurface = this
     }

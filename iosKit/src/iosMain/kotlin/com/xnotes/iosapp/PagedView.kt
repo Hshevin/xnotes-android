@@ -14,7 +14,12 @@ import platform.UIKit.*
 import platform.darwin.NSObject
 import kotlin.math.roundToInt
 
-internal class PagedView(private val editor: InkEditor, private val dark: Boolean, private val fail: () -> Unit) : UIScrollView(frame = CGRectZero.readValue()) {
+internal class PagedView(
+    private val editor: InkEditor,
+    private val dark: Boolean,
+    private val initialPage: Int = 0,
+    private val fail: () -> Unit,
+) : UIScrollView(frame = CGRectZero.readValue()) {
     private val doc = checkNotNull(editor.session.note)
     private val painter = PageImages(doc, dark)
     private val paper = UIView()
@@ -120,6 +125,11 @@ internal class PagedView(private val editor: InkEditor, private val dark: Boolea
             val fit = width / placement.width
             minimumZoomScale = fit; maximumZoomScale = fit * 8
             zoomScale = if (previous == 0.0) fit else (zoomScale * width / previous).coerceIn(fit, maximumZoomScale)
+            if (previous == 0.0 && initialPage in places.indices && initialPage > 0) {
+                val rect = places[initialPage]
+                val maxY = (contentSize.useContents { height } - bounds.useContents { size.height }).coerceAtLeast(0.0)
+                setContentOffset(CGPointMake(0.0, ((rect.y - placement.gap) * zoomScale).coerceIn(0.0, maxY)))
+            }
         }
         val viewport = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
         input.setFrame(bounds)

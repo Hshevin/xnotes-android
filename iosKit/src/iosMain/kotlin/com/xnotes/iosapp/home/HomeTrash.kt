@@ -1,7 +1,6 @@
 package com.xnotes.iosapp.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,8 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.util.DocumentKind
@@ -37,7 +36,8 @@ internal fun TrashPane(state: HomeState, wide: Boolean) {
     val p = LocalHome.current
     val actions = LocalActions.current
     val sheet = LocalSheet.current
-    LaunchedEffect(Unit) { actions.purgeTrash() }
+    val days = state.prefs.trashDays
+    LaunchedEffect(days) { if (days > 0) actions.purgeTrash(days) }
     val items by produceState<List<TrashItem>?>(null, state.revision) {
         value = withContext(Dispatchers.Default) { runCatching { library.listTrash() }.getOrDefault(emptyList()) }
     }
@@ -46,7 +46,8 @@ internal fun TrashPane(state: HomeState, wide: Boolean) {
     val clock = remember { clock24() }
     Column(Modifier.fillMaxSize().padding(horizontal = HomeSize.gutter)) {
         Row(Modifier.fillMaxWidth().height(HomeSize.chipRow).padding(top = Space.s8), verticalAlignment = Alignment.CenterVertically) {
-            Label(plural("trash_deleted_after", TRASH_DAYS), p.textDim, TextSize.body, Modifier.weight(1f))
+            val retentionNote = if (days > 0) plural("trash_deleted_after", days) else text("trash_kept_until_emptied")
+            Label(retentionNote, p.textDim, TextSize.body, Modifier.weight(1f))
             if (!list.isNullOrEmpty()) HomeChip(text("empty_trash"), false, XnotesIcons.trash) { sheet.value = HomeSheet.EmptyTrash }
         }
         when {
@@ -54,7 +55,7 @@ internal fun TrashPane(state: HomeState, wide: Boolean) {
             list.isEmpty() -> EmptyPane(text("trash_empty"), EmptyArt.TRASH)
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = HomeSize.bottomClearance)) {
                 items(list, key = { it.path.toString() }) { item ->
-                    TrashRow(item, wide, now, clock)
+                    TrashRow(state, item, wide, now, clock, days)
                     Box(Modifier.fillMaxWidth().height(HomeSize.hairline).background(p.border))
                 }
             }
@@ -63,7 +64,7 @@ internal fun TrashPane(state: HomeState, wide: Boolean) {
 }
 
 @Composable
-private fun TrashRow(item: TrashItem, wide: Boolean, now: Long, clock: Boolean) {
+private fun TrashRow(state: HomeState, item: TrashItem, wide: Boolean, now: Long, clock: Boolean, days: Int) {
     val p = LocalHome.current
     val actions = LocalActions.current
     val sheet = LocalSheet.current
@@ -76,14 +77,15 @@ private fun TrashRow(item: TrashItem, wide: Boolean, now: Long, clock: Boolean) 
         else -> EntryKind.NOTE
     }
     val wasIn = item.originalFolder.lastOrNull() ?: text("app_name")
-    val deleted = formatWhen(HomeWords, item.deleted, now, "day", true, clock, TimeZone.currentSystemDefault())
-    val left = (TRASH_DAYS - ((now - item.deleted) / 86_400_000L).toInt()).coerceAtLeast(0)
+    val deleted = formatWhen(HomeWords, item.deleted, now, state.prefs.dateStyle, true, clock, TimeZone.currentSystemDefault())
+    val left = if (days > 0) (days - ((now - item.deleted) / 86_400_000L).toInt()).coerceAtLeast(0) else -1
+    val shown = if (isDoc && !state.prefs.showExtensions) DocumentKind.stripSuffix(name) else name
     Row(Modifier.fillMaxWidth().height(60.dp).padding(start = Space.s8, end = Space.s4), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(HomeSize.listThumb).clip(RoundedCornerShape(HomeSize.chipCorner)).background(p.surface), contentAlignment = Alignment.Center) {
-            Icon(kindIcon(kind), item.color?.let { codeTint(it, p.sheet == androidx.compose.ui.graphics.Color.Black) } ?: p.textDim, 22.dp)
+            Icon(kindIcon(kind), item.color?.let { codeTint(it, p.sheet == Color.Black) } ?: p.textDim, 22.dp)
         }
         Column(Modifier.weight(1f).padding(start = Space.s16)) {
-            Label(if (isDoc) DocumentKind.stripSuffix(name) else name, p.text, TextSize.bodyLarge)
+            Label(shown, p.text, TextSize.bodyLarge)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
                 Icon(kindIcon(kind), p.textDim, 12.dp)
                 Label(if (wide) kindLabel(kind) else fmt("trash_row_sub", kindLabel(kind), wasIn, deleted), p.textDim, TextSize.label)
@@ -95,18 +97,26 @@ private fun TrashRow(item: TrashItem, wide: Boolean, now: Long, clock: Boolean) 
                 Label(wasIn, p.textDim, TextSize.body)
             }
             Label(deleted, p.textDim, TextSize.body, Modifier.width(150.dp))
-            Label(if (left == 0) text("today") else plural("days_count", left), p.text, TextSize.body, Modifier.width(110.dp),
-                if (left <= 3) FontWeight.Bold else null)
+            if (left >= 0) {
+                Label(
+                    if (left == 0) text("today") else plural("days_count", left),
+                    p.text, TextSize.body, Modifier.width(110.dp),
+                    if (left <= 3) FontWeight.Bold else null,
+                )
+            }
         }
-        Row(Modifier.clip(RoundedCornerShape(HomeSize.rowCorner)).clickable(role = Role.Button) { actions.restore(item) }
-            .padding(horizontal = Space.s8, vertical = Space.s12), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
+        Row(
+            Modifier.clip(RoundedCornerShape(HomeSize.rowCorner)).clickable(role = Role.Button) { actions.restore(item) }
+                .padding(horizontal = Space.s8, vertical = Space.s12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s6),
+        ) {
             Icon(XnotesIcons.restore, p.text, 16.dp)
             Label(text("restore"), p.text, TextSize.bodyLarge, weight = FontWeight.Medium)
         }
         var menu by remember { mutableStateOf(false) }
         Box {
-            HomeIconButton(XnotesIcons.more, fmt("more_for", shownName(item.path))) { menu = true }
+            HomeIconButton(XnotesIcons.more, fmt("more_for", shown)) { menu = true }
             if (menu) HomeMenu({ menu = false }) {
                 MenuRow(text("restore"), XnotesIcons.restore) { menu = false; actions.restore(item) }
                 MenuRow(text("delete_permanently"), XnotesIcons.trash) { menu = false; sheet.value = HomeSheet.DeleteForever(item) }

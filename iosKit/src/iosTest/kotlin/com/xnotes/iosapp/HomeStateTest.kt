@@ -42,9 +42,66 @@ class HomeStateTest {
         assertTrue(again.rail)
     }
 
-    @Test fun aLayoutThisIPadLacksFallsBackToTheGrid() {
-        defaults.setObject("timeline", "home.layout")
+    @Test fun allFiveLayoutsPersistAndUnknownIdFallsBackToGrid() {
+        for (layout in ExplorerLayout.entries) {
+            defaults.removePersistentDomainForName(suite)
+            defaults.setObject(layout.id, "home.layout")
+            assertEquals(layout, HomeState(defaults).view.layout)
+        }
+        defaults.removePersistentDomainForName(suite)
+        defaults.setObject("nonexistent_layout", "home.layout")
         assertEquals(ExplorerLayout.GRID, HomeState(defaults).view.layout)
+    }
+
+    @Test fun perFolderViewsFollowFolderMovesAndCanMergeBackIntoEveryFolder() {
+        val state = HomeState(defaults)
+        val lectures = state.root / "Lectures"
+        val renamed = state.root / "Coursework"
+        state.setEveryFolder(false)
+        assertTrue(state.prefs.perFolderViews)
+        state.go(lectures)
+        state.setView(state.view.copy(layout = ExplorerLayout.GALLERY, sortKey = ExplorerSortKey.SIZE))
+        state.go(state.root)
+        assertEquals(ExplorerLayout.GRID, state.view.layout)
+
+        state.followMove(lectures, renamed)
+        state.go(renamed)
+        assertEquals(ExplorerLayout.GALLERY, state.view.layout)
+        assertEquals(ExplorerSortKey.SIZE, state.view.sortKey)
+
+        val reloaded = HomeState(defaults)
+        reloaded.go(renamed)
+        assertEquals(ExplorerLayout.GALLERY, reloaded.view.layout)
+        reloaded.setEveryFolder(true)
+        assertFalse(reloaded.prefs.perFolderViews)
+        reloaded.go(reloaded.root)
+        assertEquals(ExplorerLayout.GALLERY, reloaded.view.layout)
+    }
+
+    @Test fun preferencesPersistPencilBindingsLayoutsAndTrashRetention() {
+        val prefs = IosPreferencesState(defaults)
+        assertEquals(IosPreferencesState.ACTION_SYSTEM, prefs.doubleTapAction)
+        assertEquals(30, prefs.trashDays)
+        prefs.updateFingerDrawing(true)
+        prefs.updateDoubleTap("undo")
+        prefs.updateSqueeze("lasso")
+        prefs.updateTrashDays(0)
+        prefs.updateShowExtensions(true)
+        prefs.updateSwitcherLayouts(listOf(ExplorerLayout.TIMELINE, ExplorerLayout.GRID))
+
+        val again = IosPreferencesState(defaults)
+        assertTrue(again.fingerDrawing)
+        assertEquals("undo", again.doubleTapAction)
+        assertEquals("lasso", again.squeezeAction)
+        assertEquals(0, again.trashDays)
+        assertTrue(again.showExtensions)
+        assertEquals(listOf(ExplorerLayout.GRID, ExplorerLayout.TIMELINE), again.switcherLayouts)
+
+        again.reset()
+        assertFalse(again.fingerDrawing)
+        assertEquals(IosPreferencesState.ACTION_SYSTEM, again.doubleTapAction)
+        assertEquals(30, again.trashDays)
+        assertEquals(ExplorerLayout.entries, again.switcherLayouts)
     }
 
     @Test fun goingToAFolderOpensEveryFolderOnTheWay() {

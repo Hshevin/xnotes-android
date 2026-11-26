@@ -3,7 +3,6 @@
 package com.xnotes.iosapp.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,18 +14,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.uikit.LocalUIViewController
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.util.DocumentKind
-import com.xnotes.explorer.EntryKind
 import com.xnotes.explorer.EntryGroup
+import com.xnotes.explorer.EntryKind
 import com.xnotes.explorer.ExplorerLayout
+import com.xnotes.iosapp.ActiveDocuments
 import com.xnotes.iosapp.store
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
@@ -51,15 +54,15 @@ import kotlin.time.Clock
 private sealed interface Listing {
     data object Loading : Listing
     data object Failed : Listing
-    /**
-     * [opened] is set for Recent: when each was opened, in the order to show them. [flat] lists come from many
-     * folders (Recent, search, a colour) and show where each is; [pinned] are the top folder's pinned notes.
-     */
-    data class Ready(val entries: List<IosDocumentEntry>, val opened: Map<Path, Long>? = null, val flat: Boolean = false,
-                     val pinned: List<IosDocumentEntry> = emptyList()) : Listing
+    data class Ready(
+        val entries: List<IosDocumentEntry>,
+        val opened: Map<Path, Long>? = null,
+        val flat: Boolean = false,
+        val pinned: List<IosDocumentEntry> = emptyList(),
+    ) : Listing
 }
 
-/** What the new-item sheet is naming. */
+/** What the new-item dialog is making. */
 internal enum class Naming(val title: String, val confirm: String, val placeholder: String) {
     NOTE("new_note", "create", "untitled"),
     CANVAS("new_canvas", "create", "untitled"),
@@ -72,7 +75,13 @@ internal enum class Naming(val title: String, val confirm: String, val placehold
  * changes, and [created] takes a document just made; it answers false when the screen has moved on.
  */
 @Composable
-internal fun HomeScreen(state: HomeState, dark: Boolean, open: (Path) -> Unit, restore: (LiteRecovery) -> Unit, created: (LiteOpen.Opened) -> Boolean) {
+internal fun HomeScreen(
+    state: HomeState,
+    dark: Boolean,
+    open: (Path) -> Unit,
+    restore: (LiteRecovery) -> Unit,
+    created: (LiteOpen.Opened) -> Boolean,
+) {
     val p = HomePalette.forTheme(dark)
     val current = state.current
     val pane = state.pane
@@ -103,10 +112,18 @@ internal fun HomeScreen(state: HomeState, dark: Boolean, open: (Path) -> Unit, r
     }
     val creator = remember { Creator() }
     val sheet = remember { mutableStateOf<HomeSheet?>(null) }
-    CompositionLocalProvider(LocalHome provides p, LocalCreator provides creator, LocalOnCreated provides created,
-        LocalActions provides actions, LocalHomeState provides state, LocalSheet provides sheet) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(p.backdrop)) {
-            val columns = gridColumns(maxWidth)
+    val drag = remember { HomeDragState() }
+    var rootOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+
+    CompositionLocalProvider(
+        LocalHome provides p, LocalCreator provides creator, LocalOnCreated provides created,
+        LocalActions provides actions, LocalHomeState provides state, LocalSheet provides sheet, LocalDrag provides drag,
+    ) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().background(p.backdrop)
+                .onGloballyPositioned { if (it.isAttached) rootOriginInWindow = it.positionInWindow() },
+        ) {
+            val columns = gridColumns(maxWidth, state.view.tileSize)
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 if (state.rail) HomeRail(state, recoveries.size) else HomeSidebar(state, recoveries.size)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
@@ -116,14 +133,19 @@ internal fun HomeScreen(state: HomeState, dark: Boolean, open: (Path) -> Unit, r
                         when (state.pane) {
                             HomePane.RECOVERY -> RecoveryPane(state, recoveries, restore)
                             HomePane.TRASH -> TrashPane(state, wide)
+                            HomePane.PREFERENCES -> PreferencesPane(state)
+                            HomePane.ABOUT -> AboutPane(state)
                             HomePane.FILES, HomePane.RECENT -> Files(state, listing, dark, columns, wide, open)
                         }
                     }
                 }
             }
-            if (state.pane == HomePane.FILES && state.query == null && state.colorFilter == null && !state.selecting) NewButton(state, Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing))
+            if (state.pane == HomePane.FILES && state.query == null && state.colorFilter == null && !state.selecting) {
+                NewButton(state, Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing))
+            }
+            DragGhostOverlay(rootOriginInWindow)
             Notice(state, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing))
-            NameSheet(state, current)
+            CreateDialogs(state, current, dark)
             HomeSheets(state)
         }
     }
@@ -138,6 +160,18 @@ private fun Files(state: HomeState, listing: Listing, dark: Boolean, columns: In
     val kind = { e: IosDocumentEntry -> kindOf(e, if (e.isFolder) null else HomeThumbs.cached(e, dark)) }
     val opened = ready?.opened
     val names = LocalActions.current.colorNames
+    val look = EntryLook(view, now, dark, clock, state.prefs.dateStyle, opened, state.root, ready?.flat == true)
+    val flatView = state.pane == HomePane.RECENT || state.query != null || state.colorFilter != null
+
+    if (!flatView && view.layout == ExplorerLayout.COLUMNS) {
+        ColumnsBody(state, look, { ChipRow(state, null) }, open)
+        return
+    }
+    if (!flatView && view.layout == ExplorerLayout.TIMELINE) {
+        TimelineBody(state, look, clock, { ChipRow(state, null) }, open)
+        return
+    }
+
     val arranged = ready?.let {
         if (opened == null) arrange(it.entries, view, state.kindFilter, kind, now) { c -> names[c] }
         else Arranged(emptyList(), listOf(EntryGroup("all", "", it.entries.filter { e -> state.kindFilter == null || kind(e) == state.kindFilter })))
@@ -145,7 +179,6 @@ private fun Files(state: HomeState, listing: Listing, dark: Boolean, columns: In
         val pinned = ready.pinned.filter { e -> state.kindFilter == null || kind(e) == state.kindFilter }
         if (pinned.isEmpty() || state.selecting) a else Arranged(a.folders, a.groups, pinned)
     }
-    val look = EntryLook(view, now, dark, clock, opened, state.root, ready?.flat == true)
     val chips: @Composable () -> Unit = { ChipRow(state, arranged) }
     val pick = { e: IosDocumentEntry -> if (e.isFolder) state.go(e.path) else open(e.path) }
     when {
@@ -170,31 +203,35 @@ private fun Files(state: HomeState, listing: Listing, dark: Boolean, columns: In
         }
         arranged!!.isEmpty -> Column(Modifier.padding(horizontal = HomeSize.gutter)) {
             chips()
-            EmptyPane(text(when (state.kindFilter) {
-                null, EntryKind.SPLIT -> "nothing_to_show"
-                EntryKind.PDF -> "no_pdf_notes_here"
-                EntryKind.FOLDER -> "kind_no_folders"
-                EntryKind.NOTE -> "kind_no_notes"
-                EntryKind.CANVAS -> "kind_no_canvases"
-                EntryKind.MIND_MAP -> "map_no_documents"
-            }), EmptyArt.SEARCH)
+            EmptyPane(
+                text(
+                    when (state.kindFilter) {
+                        null, EntryKind.SPLIT -> "nothing_to_show"
+                        EntryKind.PDF -> "no_pdf_notes_here"
+                        EntryKind.FOLDER -> "kind_no_folders"
+                        EntryKind.NOTE -> "kind_no_notes"
+                        EntryKind.CANVAS -> "kind_no_canvases"
+                        EntryKind.MIND_MAP -> "map_no_documents"
+                    }
+                ),
+                EmptyArt.SEARCH,
+            )
         }
         view.layout == ExplorerLayout.LIST -> ListBody(arranged, look, state, wide, chips, pick)
-        else -> GridBody(arranged, look, columns, chips, pick)
+        view.layout == ExplorerLayout.GALLERY -> GalleryBody(arranged, look, state, chips, pick)
+        else -> GridBody(arranged, look, state, columns, chips, pick)
     }
 }
 
-/** The items the new-item menu and an empty folder offer. */
-private class Create(val icon: androidx.compose.ui.graphics.vector.ImageVector, val menu: String, val short: String, val naming: Naming?)
+private class Create(val icon: androidx.compose.ui.graphics.vector.ImageVector, val menu: String, val naming: Naming?)
 
 private val creates = listOf(
-    Create(XnotesIcons.edit, "new_note_menu", "kind_note", Naming.NOTE),
-    Create(XnotesIcons.canvas, "new_canvas_menu", "kind_canvas", Naming.CANVAS),
-    Create(XnotesIcons.importDoc, "import_pdf", "import_title", null),
-    Create(XnotesIcons.newFolder, "new_folder_menu", "folder", Naming.FOLDER),
+    Create(XnotesIcons.edit, "new_note_menu", Naming.NOTE),
+    Create(XnotesIcons.canvas, "new_canvas_menu", Naming.CANVAS),
+    Create(XnotesIcons.importDoc, "import_pdf", null),
+    Create(XnotesIcons.newFolder, "new_folder_menu", Naming.FOLDER),
 )
 
-/** Who is creating something, and the sheet naming it; shared by the round button and an empty folder's buttons. */
 internal class Creator {
     var naming by mutableStateOf<Naming?>(null)
     var error by mutableStateOf<String?>(null)
@@ -215,7 +252,6 @@ private fun RowScope.CreateActions(state: HomeState) {
     }
 }
 
-/** Imports a picked PDF into the folder shown and opens it, through the screen's [Creator]. */
 @Composable
 private fun rememberImporter(state: HomeState): (Path?) -> Unit {
     val creator = LocalCreator.current
@@ -243,8 +279,6 @@ private fun rememberImporter(state: HomeState): (Path?) -> Unit {
 
 private val LocalOnCreated = staticCompositionLocalOf<(LiteOpen.Opened) -> Boolean> { { false } }
 
-/** A PDF's name without its extension, for the note made from it. */
-/** What lies at [paths] now, for the lists that gather items from many folders. */
 private fun entriesAt(paths: List<Path>): List<IosDocumentEntry> {
     val folders = HashMap<Path, Map<Path, IosDocumentEntry>>()
     return paths.mapNotNull { path ->
@@ -253,11 +287,11 @@ private fun entriesAt(paths: List<Path>): List<IosDocumentEntry> {
     }
 }
 
-/** Recent's documents as they are now; ones that have gone are left out but kept in the list, as on Android. */
 private fun recentEntries(recents: List<RecentDoc>): List<IosDocumentEntry> = recents.mapNotNull { r ->
     val info = KFiles.system.metadataOrNull(r.path)?.takeIf { it.isRegularFile && it.symlinkTarget == null } ?: return@mapNotNull null
     val kind = DocumentKind.ofName(r.path.name)?.takeIf { it != DocumentKind.MIND_MAP } ?: return@mapNotNull null
-    IosDocumentEntry(r.path, kind, info.lastModifiedAtMillis, info.size ?: 0)
+    val color = r.path.parent?.let { runCatching { library.colors(it)[r.path.name] }.getOrNull() }
+    IosDocumentEntry(r.path, kind, info.lastModifiedAtMillis, info.size ?: 0, info.createdAtMillis, null, color)
 }
 
 private fun pdfStem(name: String) = name.substringBeforeLast('.', name).ifBlank { text("untitled") }
@@ -270,9 +304,12 @@ private fun NewButton(state: HomeState, modifier: Modifier) {
     val controller = LocalUIViewController.current
     val importer = rememberImporter(state)
     Box(modifier.padding(HomeSize.fabMargin)) {
-        Box(Modifier.size(HomeSize.fab).shadow(6.dp, CircleShape).clip(CircleShape).background(p.selectionBackground)
-            .clickable(enabled = !creator.busy, role = Role.Button) { menu = true }.semantics { contentDescription = text("create_new") },
-            contentAlignment = Alignment.Center) { Icon(XnotesIcons.edit, p.selectionForeground, 24.dp) }
+        Box(
+            Modifier.size(HomeSize.fab).shadow(6.dp, CircleShape).clip(CircleShape).background(p.selectionBackground)
+                .clickable(enabled = !creator.busy, role = Role.Button) { menu = true }
+                .semantics { contentDescription = text("create_new") },
+            contentAlignment = Alignment.Center,
+        ) { Icon(XnotesIcons.edit, p.selectionForeground, 24.dp) }
         if (menu) HomeMenu({ menu = false }, above = true) {
             creates.forEach { c ->
                 MenuRow(text(c.menu), c.icon, height = HomeSize.menuRow) {
@@ -284,14 +321,42 @@ private fun NewButton(state: HomeState, modifier: Modifier) {
     }
 }
 
-/** The sheet naming a new note, canvas or folder in [folder], and making it. */
 @Composable
-private fun NameSheet(state: HomeState, folder: Path) {
+private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
     val creator = LocalCreator.current
     val created = LocalOnCreated.current
     val scope = rememberCoroutineScope()
     val naming = creator.naming ?: return
-    NameDialog(text(naming.title), "", text(naming.confirm), text(naming.placeholder), allowEmpty = naming != Naming.FOLDER, creator.error,
+    if (naming == Naming.NOTE) {
+        NewNoteDialog(
+            state = state,
+            dark = dark,
+            error = creator.error,
+            busy = creator.busy,
+            onCreate = { stem, setup ->
+                if (creator.busy) return@NewNoteDialog
+                creator.busy = true
+                scope.launch {
+                    var owned: LiteOpen.Opened? = null
+                    try {
+                        owned = withContext(Dispatchers.Default) {
+                            runCatching { store.create(folder, stem, setup) }.getOrNull()
+                        } as? LiteOpen.Opened
+                        val made = owned
+                        if (made == null) creator.error = text("create_failed")
+                        else { creator.naming = null; state.revision++; if (created(made)) owned = null }
+                    } finally {
+                        owned?.session?.close()
+                        creator.busy = false
+                    }
+                }
+            },
+            onClose = { if (!creator.busy) creator.naming = null },
+        )
+        return
+    }
+    NameDialog(
+        text(naming.title), "", text(naming.confirm), text(naming.placeholder), allowEmpty = naming != Naming.FOLDER, creator.error,
         onConfirm = { name ->
             if (creator.busy) return@NameDialog
             if (naming == Naming.FOLDER) {
@@ -299,38 +364,43 @@ private fun NameSheet(state: HomeState, folder: Path) {
                     require(name.isNotEmpty() && '/' !in name && !name.startsWith('.'))
                     KFiles.system.createDirectory(folder / name, mustCreate = true)
                 }.isSuccess
-                if (made) { creator.naming = null; state.revision++ } else creator.error = text("err_create_folder")
+                if (made) { creator.naming = null; state.revision++; ActiveDocuments.notifyChange() } else creator.error = text("err_create_folder")
                 return@NameDialog
             }
             creator.busy = true
             scope.launch {
                 var owned: LiteOpen.Opened? = null
                 try {
-                    val kind = if (naming == Naming.NOTE) LiteKind.NOTE else LiteKind.CANVAS
-                    owned = withContext(Dispatchers.Default) { store.create(folder, name.ifBlank { text("untitled") }, kind) } as? LiteOpen.Opened
+                    owned = withContext(Dispatchers.Default) { store.create(folder, name.ifBlank { text("untitled") }, LiteKind.CANVAS) } as? LiteOpen.Opened
                     val made = owned
                     if (made == null) creator.error = text("create_failed")
                     else { creator.naming = null; state.revision++; if (created(made)) owned = null }
                 } finally { owned?.session?.close(); creator.busy = false }
             }
         },
-        onDismiss = { if (!creator.busy) creator.naming = null })
+        onDismiss = { if (!creator.busy) creator.naming = null },
+    )
 }
 
-/** Unsaved changes kept from notes that closed unexpectedly, each to restore or let go. */
 @Composable
 private fun RecoveryPane(state: HomeState, recoveries: List<LiteRecovery>, restore: (LiteRecovery) -> Unit) {
     val p = LocalHome.current
     if (recoveries.isEmpty()) { EmptyPane(text("recovery_empty"), EmptyArt.RECENT); return }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = HomeSize.gutter, end = HomeSize.gutter, top = Space.s8, bottom = HomeSize.bottomClearance)) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = HomeSize.gutter, end = HomeSize.gutter, top = Space.s8, bottom = HomeSize.bottomClearance),
+    ) {
         items(recoveries, key = { it.record.toString() }) { r ->
-            Row(Modifier.fillMaxWidth().heightIn(min = HomeSize.listRow).padding(horizontal = Space.s8), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = HomeSize.listRow).padding(horizontal = Space.s8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s8),
+            ) {
                 Box(Modifier.size(HomeSize.listThumb).clip(RoundedCornerShape(HomeSize.chipCorner)).background(p.surface), contentAlignment = Alignment.Center) {
                     Icon(XnotesIcons.restore, p.textDim, 20.dp)
                 }
                 Column(Modifier.weight(1f).padding(start = Space.s8)) {
-                    Label(DocumentKind.stripSuffix(r.original.name), p.text, TextSize.bodyLarge)
+                    Label(shownName(r.original, state.prefs.showExtensions), p.text, TextSize.bodyLarge)
                     Label(text("recovery_unsaved"), p.textDim, TextSize.label)
                 }
                 HomeChip(text("discard"), false) {
@@ -344,22 +414,25 @@ private fun RecoveryPane(state: HomeState, recoveries: List<LiteRecovery>, resto
     }
 }
 
-/** The screen's passing message, gone after a few seconds. */
 @Composable
 private fun Notice(state: HomeState, modifier: Modifier) {
     val p = LocalHome.current
     val notice = state.notice ?: return
     LaunchedEffect(notice) { delay(if (notice.action != null) 10_000 else 4_000); if (state.notice === notice) state.notice = null }
     val shape = RoundedCornerShape(HomeSize.tileCorner)
-    Row(modifier.padding(bottom = HomeSize.fabMargin).widthIn(max = 560.dp).clip(shape).background(p.selectionBackground)
-        .semantics { liveRegion = LiveRegionMode.Polite }.padding(start = Space.s20, end = if (notice.action != null) Space.s8 else Space.s20),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.padding(bottom = HomeSize.fabMargin).widthIn(max = 560.dp).clip(shape).background(p.selectionBackground)
+            .semantics { liveRegion = LiveRegionMode.Polite }.padding(start = Space.s20, end = if (notice.action != null) Space.s8 else Space.s20),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Label(notice.text, p.selectionForeground, TextSize.bodyLarge, Modifier.padding(vertical = Space.s12).weight(1f, fill = false), FontWeight.Medium, lines = 3)
         if (notice.action != null) {
             Spacer(Modifier.width(Space.s12))
-            Box(Modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(HomeSize.rowCorner))
-                .clickable(role = Role.Button) { state.notice = null; notice.run?.invoke() }.padding(horizontal = Space.s12),
-                contentAlignment = Alignment.Center) { Label(notice.action, p.selectionForeground, TextSize.bodyLarge, weight = FontWeight.Bold) }
+            Box(
+                Modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(HomeSize.rowCorner))
+                    .clickable(role = Role.Button) { state.notice = null; notice.run?.invoke() }.padding(horizontal = Space.s12),
+                contentAlignment = Alignment.Center,
+            ) { Label(notice.action, p.selectionForeground, TextSize.bodyLarge, weight = FontWeight.Bold) }
         }
     }
 }

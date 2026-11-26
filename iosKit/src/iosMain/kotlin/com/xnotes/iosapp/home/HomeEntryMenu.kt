@@ -19,7 +19,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.iosapp.text
@@ -30,22 +32,25 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.storage.ios.IosDocumentEntry
 import com.xnotes.storage.ios.listIosDocuments
+import com.xnotes.storage.library.TrashItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import com.xnotes.storage.library.TrashItem
 import okio.Path
+import kotlin.concurrent.Volatile
 import kotlin.math.roundToInt
 
 internal val LocalActions = staticCompositionLocalOf<HomeActions> { error("No home actions") }
 internal val LocalHomeState = staticCompositionLocalOf<HomeState> { error("No home state") }
 
-/** What the home screen is asking about through a sheet: a name, a folder to move into, a colour's name, or whether to delete for good. */
+/** What the home screen is asking about through a sheet: a name, a folder to move into, a colour's name, PDF export, or permanent deletion. */
 internal sealed interface HomeSheet {
     class Rename(val item: Path) : HomeSheet
     class MoveTo(val items: List<Path>) : HomeSheet
     class NameColor(val color: Rgba) : HomeSheet
     data object EmptyTrash : HomeSheet
     class DeleteForever(val item: TrashItem) : HomeSheet
+    class DeleteDirect(val items: List<Path>) : HomeSheet
+    class ExportPdf(val item: Path) : HomeSheet
 }
 
 internal val LocalSheet = staticCompositionLocalOf<MutableState<HomeSheet?>> { error("No sheet") }
@@ -61,8 +66,10 @@ internal fun codeTint(c: Rgba, dark: Boolean): Color {
 /** Android's swatch grid: thirteen hues from pale tint to near-black, then a row of greys. */
 internal object SwatchGrid {
     private val hues = (0 until 13).map { it * 360.0 / 13.0 }
-    private val shades = listOf(0.18 to 1.0, 0.34 to 1.0, 0.52 to 1.0, 0.72 to 1.0, 0.88 to 1.0, 1.0 to 1.0,
-        1.0 to 0.86, 1.0 to 0.72, 1.0 to 0.58, 1.0 to 0.44, 1.0 to 0.30, 1.0 to 0.18)
+    private val shades = listOf(
+        0.18 to 1.0, 0.34 to 1.0, 0.52 to 1.0, 0.72 to 1.0, 0.88 to 1.0, 1.0 to 1.0,
+        1.0 to 0.86, 1.0 to 0.72, 1.0 to 0.58, 1.0 to 0.44, 1.0 to 0.30, 1.0 to 0.18,
+    )
     val rows: List<List<Rgba>> = shades.map { (s, v) -> hues.map { hsv(it, s, v) } } +
         listOf((0..12).map { i -> ((1.0 - i / 12.0) * 255).roundToInt().let { g -> Rgba(g, g, g) } })
 
@@ -79,13 +86,17 @@ internal object SwatchGrid {
     }
 }
 
-/** The ⋮ on a tile or row and the menu it opens: Android's entry menu, less what iPad does not do yet. */
+/** The ⋮ on a tile or row and the menu it opens: Android's entry menu. */
 @Composable
 internal fun EntryMenuButton(e: IosDocumentEntry, tint: Color, width: androidx.compose.ui.unit.Dp = 32.dp) {
     var open by remember { mutableStateOf(false) }
+    val state = LocalHomeState.current
     Box {
-        Box(Modifier.size(width, 40.dp).clip(RoundedCornerShape(HomeSize.rowCorner)).clickable(role = Role.Button) { open = true }
-            .semantics { contentDescription = fmt("more_for", shownName(e)) }, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(width, 40.dp).clip(RoundedCornerShape(HomeSize.rowCorner)).clickable(role = Role.Button) { open = true }
+                .semantics { contentDescription = fmt("more_for", shownName(e, state.prefs.showExtensions)) },
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(XnotesIcons.more, tint, 17.dp)
         }
         if (open) EntryMenu(e) { open = false }
@@ -97,8 +108,11 @@ private fun EntryMenu(e: IosDocumentEntry, dismiss: () -> Unit) {
     val state = LocalHomeState.current
     val actions = LocalActions.current
     val sheet = LocalSheet.current
+    val controller = LocalUIViewController.current
     var colors by remember { mutableStateOf(false) }
     val notePinned = !e.isFolder && e.path in actions.notePins
+    val canExportPdf = !e.isFolder && (e.kind == DocumentKind.NOTE || e.kind == DocumentKind.CANVAS)
+    val trashOff = state.prefs.trashDays == 0
     HomeMenu(dismiss, width = if (colors) HomeSize.colorMenuWidth else HomeSize.menuWidth) {
         if (colors) {
             MenuRow(text("colour_code"), XnotesIcons.prev) { colors = false }
@@ -116,8 +130,16 @@ private fun EntryMenu(e: IosDocumentEntry, dismiss: () -> Unit) {
             MenuRow(text(if (pinned) "unpin_from_sidebar" else "pin_to_sidebar"), XnotesIcons.pin) { dismiss(); state.togglePinned(e.path) }
         } else {
             MenuRow(text(if (notePinned) "unpin_from_top" else "pin_to_top"), XnotesIcons.pin) { dismiss(); actions.setNotePinned(e.path, !notePinned) }
+            if (canExportPdf) {
+                MenuRow(text("export_pdf"), XnotesIcons.pdfFile) { dismiss(); sheet.value = HomeSheet.ExportPdf(e.path) }
+            }
+            MenuRow(text("share"), XnotesIcons.share) { dismiss(); IosShare.shareFiles(controller, listOf(e.path)) }
         }
-        MenuRow(text("move_to_trash"), XnotesIcons.trash) { dismiss(); actions.trash(listOf(e.path)) }
+        MenuRow(text(if (trashOff) "delete_permanently" else "move_to_trash"), XnotesIcons.trash) {
+            dismiss()
+            if (trashOff) sheet.value = HomeSheet.DeleteDirect(listOf(e.path))
+            else actions.trash(listOf(e.path))
+        }
     }
 }
 
@@ -130,8 +152,10 @@ internal fun ColorCodeChoices(pick: (Rgba?) -> Unit) {
         SwatchGrid.rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
                 row.forEach { c ->
-                    Box(Modifier.size(18.dp).clip(RoundedCornerShape(2.dp)).background(Color(c.r, c.g, c.b))
-                        .border(0.5.dp, p.border, RoundedCornerShape(2.dp)).clickable(role = Role.Button) { pick(c) })
+                    Box(
+                        Modifier.size(18.dp).clip(RoundedCornerShape(2.dp)).background(Color(c.r, c.g, c.b))
+                            .border(0.5.dp, p.border, RoundedCornerShape(2.dp)).clickable(role = Role.Button) { pick(c) }
+                    )
                 }
             }
         }
@@ -145,13 +169,22 @@ internal fun SelectionBar(all: List<Path>) {
     val state = LocalHomeState.current
     val actions = LocalActions.current
     val sheet = LocalSheet.current
+    val controller = LocalUIViewController.current
     val picked = state.selected.toList()
     var colors by remember { mutableStateOf(false) }
+    val trashOff = state.prefs.trashDays == 0
+    val onlyFiles = picked.all { DocumentKind.ofName(it.name) != null }
     Row(Modifier.fillMaxWidth().height(HomeSize.chipRow).padding(top = Space.s8), verticalAlignment = Alignment.CenterVertically) {
         HomeIconButton(XnotesIcons.close, text("clear_selection")) { state.selected = emptySet() }
         Label(fmt("n_selected", picked.size), p.text, TextSize.bodyLarge, Modifier.padding(horizontal = Space.s8), FontWeight.Medium)
         if (picked.size < all.size) HomeChip(text("select_all"), false) { state.selected = all.toSet() }
         Spacer(Modifier.weight(1f))
+        if (onlyFiles) {
+            HomeIconButton(XnotesIcons.share, text("share")) {
+                state.selected = emptySet()
+                IosShare.shareFiles(controller, picked)
+            }
+        }
         HomeIconButton(XnotesIcons.moveToFolder, text("move_to_folder_ellipsis")) { sheet.value = HomeSheet.MoveTo(picked) }
         HomeIconButton(XnotesIcons.copy, text("copy")) { actions.copy(picked, cut = false) }
         HomeIconButton(XnotesIcons.cut, text("cut")) { actions.copy(picked, cut = true) }
@@ -159,7 +192,10 @@ internal fun SelectionBar(all: List<Path>) {
             HomeIconButton(XnotesIcons.palette, text("colour_code")) { colors = true }
             if (colors) HomeMenu({ colors = false }, width = HomeSize.colorMenuWidth) { ColorCodeChoices { c -> colors = false; actions.color(picked, c) } }
         }
-        HomeIconButton(XnotesIcons.trash, text("move_to_trash")) { actions.trash(picked) }
+        HomeIconButton(XnotesIcons.trash, text(if (trashOff) "delete_permanently" else "move_to_trash")) {
+            if (trashOff) sheet.value = HomeSheet.DeleteDirect(picked)
+            else actions.trash(picked)
+        }
     }
 }
 
@@ -167,36 +203,111 @@ internal fun SelectionBar(all: List<Path>) {
 @Composable
 internal fun CheckRing(on: Boolean, modifier: Modifier = Modifier) {
     val p = LocalHome.current
-    Box(modifier.size(24.dp).clip(CircleShape).background(if (on) p.selectionBackground else p.sheet.copy(alpha = 0.9f))
-        .border(1.5.dp, if (on) p.selectionBackground else p.outline, CircleShape), contentAlignment = Alignment.Center) {
+    Box(
+        modifier.size(24.dp).clip(CircleShape).background(if (on) p.selectionBackground else p.sheet.copy(alpha = 0.9f))
+            .border(1.5.dp, if (on) p.selectionBackground else p.outline, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
         if (on) Icon(XnotesIcons.check, p.selectionForeground, 16.dp)
     }
 }
 
-/** The sheets the explorer opens: rename, move to a folder, name a colour, empty Trash. */
+/** The sheets the explorer opens: rename, move to a folder, name a colour, PDF export, empty Trash, or delete permanently. */
 @Composable
 internal fun HomeSheets(state: HomeState) {
     val sheet = LocalSheet.current
     val actions = LocalActions.current
+    val controller = LocalUIViewController.current
     when (val s = sheet.value) {
         null -> Unit
         is HomeSheet.Rename -> {
             var error by remember(s) { mutableStateOf<String?>(null) }
             val isDoc = DocumentKind.ofName(s.item.name) != null
             val shown = if (isDoc) DocumentKind.stripSuffix(s.item.name) else s.item.name
-            NameDialog(text("rename"), shown, text("rename"), null, allowEmpty = false, error, onConfirm = { name ->
-                val full = if (isDoc) name + s.item.name.removePrefix(shown) else name
-                if (full == s.item.name) sheet.value = null
-                else actions.rename(s.item, full) { e -> if (e == null) sheet.value = null else error = e }
-            }, onDismiss = { sheet.value = null })
+            NameDialog(
+                text("rename"), shown, text("rename"), null, allowEmpty = false, error,
+                onConfirm = { name ->
+                    val full = if (isDoc) name + s.item.name.removePrefix(shown) else name
+                    if (full == s.item.name) sheet.value = null
+                    else actions.rename(s.item, full) { e -> if (e == null) sheet.value = null else error = e }
+                },
+                onDismiss = { sheet.value = null },
+            )
         }
-        is HomeSheet.NameColor -> NameDialog(text("name_this_colour"), actions.colorNames[s.color].orEmpty(), text("save"), null, allowEmpty = true, null,
-            onConfirm = { name -> sheet.value = null; actions.nameColor(s.color, name.ifBlank { null }) }, onDismiss = { sheet.value = null })
+        is HomeSheet.NameColor -> NameDialog(
+            text("name_this_colour"), actions.colorNames[s.color].orEmpty(), text("save"), null, allowEmpty = true, null,
+            onConfirm = { name -> sheet.value = null; actions.nameColor(s.color, name.ifBlank { null }) },
+            onDismiss = { sheet.value = null },
+        )
         is HomeSheet.MoveTo -> MoveDialog(state, s.items, onMove = { target -> sheet.value = null; actions.moveInto(s.items, target) }) { sheet.value = null }
-        HomeSheet.EmptyTrash -> ConfirmDialog(text("empty_trash_confirm"), text("empty_trash_body"), text("empty_trash"),
-            onConfirm = { sheet.value = null; actions.emptyTrash() }) { sheet.value = null }
-        is HomeSheet.DeleteForever -> ConfirmDialog(text("delete_permanently_confirm"), fmt("delete_permanently_body", shownName(s.item.path)), text("delete"),
-            onConfirm = { sheet.value = null; actions.deleteForever(s.item) }) { sheet.value = null }
+        HomeSheet.EmptyTrash -> ConfirmDialog(
+            text("empty_trash_confirm"), text("empty_trash_body"), text("empty_trash"),
+            onConfirm = { sheet.value = null; actions.emptyTrash() },
+        ) { sheet.value = null }
+        is HomeSheet.DeleteForever -> ConfirmDialog(
+            text("delete_permanently_confirm"),
+            fmt("delete_permanently_body", shownName(s.item.path, state.prefs.showExtensions)),
+            text("delete"),
+            onConfirm = { sheet.value = null; actions.deleteForever(s.item) },
+        ) { sheet.value = null }
+        is HomeSheet.DeleteDirect -> {
+            val body = if (s.items.size == 1) fmt("delete_permanently_body", shownName(s.items.first(), state.prefs.showExtensions))
+            else fmt("delete_permanently_body", fmt("n_selected", s.items.size))
+            ConfirmDialog(
+                text("delete_permanently_confirm"), body, text("delete"),
+                onConfirm = { sheet.value = null; actions.deleteDirect(s.items) },
+            ) { sheet.value = null }
+        }
+        is HomeSheet.ExportPdf -> ExportPdfDialog(
+            source = s.item,
+            onFinished = { out ->
+                sheet.value = null
+                if (out != null) IosShare.shareFiles(controller, listOf(out))
+                else state.say(text("export_pdf_failed"))
+            },
+            onCancel = { sheet.value = null },
+        )
+    }
+}
+
+private class CancelFlag {
+    @Volatile
+    var cancelled: Boolean = false
+}
+
+@Composable
+private fun ExportPdfDialog(source: Path, onFinished: (Path?) -> Unit, onCancel: () -> Unit) {
+    val p = LocalHome.current
+    var done by remember(source) { mutableIntStateOf(0) }
+    var total by remember(source) { mutableIntStateOf(0) }
+    val flag = remember(source) { CancelFlag() }
+    LaunchedEffect(source) {
+        val exported = IosShare.exportPdfToTemp(
+            source = source,
+            onProgress = { d, t -> done = d; total = t },
+            isCancelled = { flag.cancelled },
+        )
+        if (!flag.cancelled) onFinished(exported)
+    }
+    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    Dialog(onDismissRequest = { flag.cancelled = true; onCancel() }) {
+        Column(Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
+            Label(text("exporting_pdf"), p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)
+            Spacer(Modifier.height(Space.s12))
+            val detail = if (total > 0) "$done / $total" else shownName(source)
+            Label(detail, p.textDim, TextSize.bodyLarge)
+            if (total > 0) {
+                Spacer(Modifier.height(Space.s12))
+                val fraction = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(p.border)) {
+                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(p.text))
+                }
+            }
+            Spacer(Modifier.height(Space.s24))
+            Row(Modifier.align(Alignment.End)) {
+                DialogButton(text("cancel"), primary = false, enabled = true) { flag.cancelled = true; onCancel() }
+            }
+        }
     }
 }
 
@@ -207,7 +318,7 @@ private fun MoveDialog(state: HomeState, items: List<Path>, onMove: (Path) -> Un
     var target by remember { mutableStateOf(state.current) }
     var open by remember { mutableStateOf(setOf(state.root)) }
     val shape = RoundedCornerShape(HomeSize.sheetCorner)
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.width(HomeSize.dialogWidth + 80.dp).heightIn(max = 560.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(vertical = Space.s20)) {
             Label(plural("move_items_to", items.size), p.text, TextSize.heading, Modifier.padding(horizontal = Space.s24).semantics { heading() }, FontWeight.Medium)
             Spacer(Modifier.height(Space.s12))
@@ -240,12 +351,20 @@ private fun MoveTree(dir: Path, depth: Int, moving: List<Path>, open: Set<Path>,
 private fun MoveRow(name: String, depth: Int, chosen: Boolean, expanded: Boolean?, toggle: () -> Unit = {}, pick: () -> Unit) {
     val p = LocalHome.current
     val fg = if (chosen) p.selectionForeground else p.text
-    Row(Modifier.fillMaxWidth().padding(horizontal = HomeSize.rowInset).height(HomeSize.row).clip(RoundedCornerShape(HomeSize.rowCorner))
-        .background(if (chosen) p.selectionBackground else Color.Transparent).clickable(role = Role.Button, onClick = pick)
-        .semantics { if (chosen) selected = true }.padding(start = Space.s20 * depth), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(HomeSize.row).then(if (expanded != null) Modifier.clickable(role = Role.Button, onClick = toggle)
-            .semantics { contentDescription = fmt(if (expanded) "folder_tree_collapse" else "folder_tree_expand", name) } else Modifier),
-            contentAlignment = Alignment.Center) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = HomeSize.rowInset).height(HomeSize.row).clip(RoundedCornerShape(HomeSize.rowCorner))
+            .background(if (chosen) p.selectionBackground else Color.Transparent).clickable(role = Role.Button, onClick = pick)
+            .semantics { if (chosen) selected = true }.padding(start = Space.s20 * depth),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(HomeSize.row).then(
+                if (expanded != null) Modifier.clickable(role = Role.Button, onClick = toggle)
+                    .semantics { contentDescription = fmt(if (expanded) "folder_tree_collapse" else "folder_tree_expand", name) }
+                else Modifier
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
             if (expanded != null) Icon(if (expanded) XnotesIcons.chevronDown else XnotesIcons.next, if (chosen) fg else p.textDim, 14.dp)
         }
         Icon(if (depth == 0) XnotesIcons.home else XnotesIcons.folder, fg, HomeSize.navIcon)
@@ -259,7 +378,7 @@ private fun MoveRow(name: String, depth: Int, chosen: Boolean, expanded: Boolean
 internal fun ConfirmDialog(title: String, body: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val p = LocalHome.current
     val shape = RoundedCornerShape(HomeSize.sheetCorner)
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(title, p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)
             Spacer(Modifier.height(Space.s12))

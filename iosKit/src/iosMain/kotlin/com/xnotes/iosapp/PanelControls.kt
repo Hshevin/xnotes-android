@@ -68,16 +68,19 @@ private fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle) {
     val enabled = editor.canChangePanel
     var deleting by remember(page, revision) { mutableStateOf(false) }
     BasicText(text("pages") + " · ${rows.indexOf(page) + 1}/${rows.size}", style = style)
-    Row {
-        Action("add_page", style, enabled = enabled) { panels.add(false) }
-        Action("duplicate", style, enabled = enabled) { panels.add(true) }
-        Action("delete", style, enabled = enabled && rows.size > 1) { deleting = true }
+    if (!editor.readOnly) {
+        Row {
+            Action("add_page", style, enabled = enabled) { panels.add(false) }
+            Action("duplicate", style, enabled = enabled) { panels.add(true) }
+            Action("delete", style, enabled = enabled && rows.size > 1) { deleting = true }
+        }
     }
     if (deleting) ConfirmDelete("delete_page_prompt", style, enabled, { deleting = false }) { panels.deletePage(page); deleting = false }
     val painter = remember(doc, dark, revision) { PageImages(doc, dark) }
     DisposableEffect(painter) { onDispose { painter.close() } }
     val numbers = remember(rows) { rows.withIndex().associate { it.value to it.index } }
-    PanelList(rows, Page::uid, page, enabled, style, { text("page_label") + " ${numbers.getValue(it) + 1}" }, panels::focus, panels::movePage) {
+    PanelList(rows, Page::uid, page, enabled, style, { text("page_label") + " ${numbers.getValue(it) + 1}" }, panels::focus,
+        if (editor.readOnly) null else panels::movePage) {
         PageThumb(painter, numbers.getValue(it), style)
     }
 }

@@ -7,12 +7,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,7 +114,11 @@ internal fun HomeMenu(onDismiss: () -> Unit, above: Boolean = false, width: Dp =
     val edge = with(LocalDensity.current) { HomeSize.sheetMargin.roundToPx() }
     val shape = RoundedCornerShape(HomeSize.sheetCorner)
     Popup(popupPositionProvider = remember(edge, above) { AnchorBelow(edge, above) }, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        Column(Modifier.width(width).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(vertical = Space.s8), content = content)
+        Column(
+            Modifier.width(width).heightIn(max = 420.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape)
+                .verticalScroll(rememberScrollState()).padding(vertical = Space.s8),
+            content = content,
+        )
     }
 }
 

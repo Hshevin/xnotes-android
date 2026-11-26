@@ -23,7 +23,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun <T : Any> PanelList(rows: List<T>, keyOf: (T) -> Any, current: T, enabled: Boolean, style: TextStyle,
-                                 label: (T) -> String, select: (T) -> Unit, move: (T, T) -> Unit, thumbnail: @Composable (T) -> Unit) {
+                                 label: (T) -> String, select: (T) -> Unit, move: ((T, T) -> Unit)?, thumbnail: @Composable (T) -> Unit) {
     val state = rememberLazyListState()
     var moving by remember { mutableStateOf<Int?>(null) }
     var fingerY by remember { mutableFloatStateOf(0f) }
@@ -38,13 +38,14 @@ internal fun <T : Any> PanelList(rows: List<T>, keyOf: (T) -> Any, current: T, e
             delay(32)
         }
     }
-    LazyColumn(state = state, modifier = Modifier.fillMaxWidth().pointerInput(rows, enabled) {
-        if (!enabled) return@pointerInput
+    LazyColumn(state = state, modifier = Modifier.fillMaxWidth().pointerInput(rows, enabled, move != null) {
+        if (!enabled || move == null) return@pointerInput
         try {
             detectDragGesturesAfterLongPress(onDragStart = { point -> fingerY = point.y; moving = at(fingerY) },
                 onDragCancel = { moving = null }, onDragEnd = {
                     val from = moving; val to = at(fingerY); moving = null
-                    if (from != null && to != null && from != to) drop(rows[from], rows[to])
+                    val fn = drop
+                    if (fn != null && from != null && to != null && from != to) fn(rows[from], rows[to])
                 }) { change, _ -> change.consume(); fingerY = change.position.y }
         } finally { moving = null }
     }) {

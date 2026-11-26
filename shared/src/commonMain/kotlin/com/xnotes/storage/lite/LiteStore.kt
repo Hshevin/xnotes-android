@@ -3,6 +3,7 @@ package com.xnotes.storage.lite
 import com.xnotes.core.pal.ImageCodec
 import com.xnotes.core.pal.TextMeasurer
 import com.xnotes.core.pal.asAssetFile
+import com.xnotes.core.pal.assetPath
 import com.xnotes.core.template.TemplateCatalog
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.CoreLock
@@ -71,6 +72,38 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
     /** Imports the selected PDF into a self-contained, editable note. Call on an IO thread. */
     fun importPdf(directory: Path, baseName: String, pdf: Path): LiteOpen =
         create(directory, baseName, LiteKind.NOTE, pdf)
+
+    /**
+     * Imports an external `.xnote` or `.xcanvas` bundle into [directory] as an independent copy with
+     * a new document UUID, preserving original stroke and resource bytes. Call on an IO thread.
+     */
+    fun importBundle(directory: Path, source: Path): Path? {
+        val kind = LiteKind.of(source) ?: return null
+        if (directory != documents && !inDocuments(directory)) return null
+        if (fs.metadataOrNull(source)?.isRegularFile != true) return null
+        fs.createDirectories(directory)
+        val ext = ".${kind.extension}"
+        val stem = DocumentKind.stripSuffix(source.name).replace('/', '_').trimStart('.').ifBlank { "Untitled" }
+        val prepared = try {
+            BundleMigration.prepare(source.asAssetFile(), directory.asAssetFile(), copy = true)
+        } catch (_: Throwable) {
+            return null
+        }
+        val staged = prepared.file.assetPath()
+        try {
+            var candidate = directory / "$stem$ext"
+            var n = 2
+            while (fs.exists(candidate)) {
+                candidate = directory / "$stem ($n)$ext"
+                n++
+            }
+            fs.atomicMove(staged, candidate)
+            return candidate
+        } catch (_: Throwable) {
+            runCatching { fs.delete(staged) }
+            return null
+        }
+    }
 
     private fun create(directory: Path, baseName: String, kind: LiteKind, pdf: Path?, setup: LiteNoteSetup? = null): LiteOpen = opening {
         require(directory == documents || inDocuments(directory))

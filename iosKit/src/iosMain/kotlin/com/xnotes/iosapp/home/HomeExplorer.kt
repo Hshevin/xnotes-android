@@ -1,13 +1,11 @@
 package com.xnotes.iosapp.home
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -15,10 +13,12 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -43,17 +43,20 @@ import com.xnotes.storage.ios.IosDocumentEntry
 import kotlinx.datetime.TimeZone
 import kotlin.math.roundToInt
 
-/** A folder's contents as the explorer lays them out: folders on their own row, files under headings. */
 /**
  * A folder's listing as drawn: its folders, its files in groups, and the top folder's [pinned] notes on a shelf of
  * their own above them. A pinned note is listed in its group as well, as on Android, so counts leave the shelf out.
  */
-internal class Arranged(val folders: List<IosDocumentEntry>, val groups: List<EntryGroup<IosDocumentEntry>>,
-                        val pinned: List<IosDocumentEntry> = emptyList()) {
+internal class Arranged(
+    val folders: List<IosDocumentEntry>,
+    val groups: List<EntryGroup<IosDocumentEntry>>,
+    val pinned: List<IosDocumentEntry> = emptyList(),
+) {
     val all: List<IosDocumentEntry> get() = folders + groups.flatMap { it.items }
-    val files: Int get() = groups.sumOf { it.items.size }
-    val isEmpty: Boolean get() = folders.isEmpty() && files == 0
-    val bytes: Long get() = groups.sumOf { g -> g.items.sumOf { it.size } }
+    val files: Int get() = groups.sumOf { g -> g.items.count { !it.isFolder } }
+    val folderCount: Int get() = folders.size + groups.sumOf { g -> g.items.count { it.isFolder } }
+    val isEmpty: Boolean get() = folderCount == 0 && files == 0
+    val bytes: Long get() = groups.sumOf { g -> g.items.filterNot { it.isFolder }.sumOf { it.size } }
 
     /** The groups drawn, the pinned shelf first; [EntryGroup.key] keeps a note on the shelf apart from itself in its group. */
     fun shown(pinnedLabel: String): List<EntryGroup<IosDocumentEntry>> =
@@ -65,20 +68,56 @@ internal class Arranged(val folders: List<IosDocumentEntry>, val groups: List<En
 /** A file's key in the lazy lists: the same note can be both on the pinned shelf and in its own group. */
 internal fun entryKey(group: EntryGroup<IosDocumentEntry>, e: IosDocumentEntry): String = "${group.key}/${e.path}"
 
-internal fun arrange(entries: List<IosDocumentEntry>, view: ExplorerView, filter: EntryKind?, kind: (IosDocumentEntry) -> EntryKind, now: Long,
-                     colorName: (com.xnotes.core.model.Rgba) -> String? = { null }): Arranged {
-    val shown = entries.sortedWith(explorerComparator(view.sortKey, view.descending)).filter { filter == null || kind(it) == filter }
-    val files = shown.filterNot { it.isFolder }
-    return Arranged(shown.filter { it.isFolder },
-        groupEntries(HomeWords, files, view.groupBy, view.sortKey, view.descending, kind, colorName, now, TimeZone.currentSystemDefault()))
+internal fun arrange(
+    entries: List<IosDocumentEntry>,
+    view: ExplorerView,
+    filter: EntryKind?,
+    kind: (IosDocumentEntry) -> EntryKind,
+    now: Long,
+    colorName: (com.xnotes.core.model.Rgba) -> String? = { null },
+): Arranged {
+    val shown = entries
+        .filter { !(view.folders == FolderPlacement.HIDDEN && it.isFolder) }
+        .sortedWith(explorerComparator(view.sortKey, view.descending))
+        .filter { filter == null || kind(it) == filter }
+    return when (view.folders) {
+        FolderPlacement.MIXED -> Arranged(
+            emptyList(),
+            groupEntries(HomeWords, shown, view.groupBy, view.sortKey, view.descending, kind, colorName, now, TimeZone.currentSystemDefault()),
+        )
+        FolderPlacement.TOP, FolderPlacement.HIDDEN -> {
+            val files = shown.filterNot { it.isFolder }
+            Arranged(
+                if (view.folders == FolderPlacement.TOP) shown.filter { it.isFolder } else emptyList(),
+                groupEntries(HomeWords, files, view.groupBy, view.sortKey, view.descending, kind, colorName, now, TimeZone.currentSystemDefault()),
+            )
+        }
+    }
 }
 
 /** What the explorer needs to draw one entry. */
-internal class EntryLook(val view: ExplorerView, val now: Long, val dark: Boolean, private val clock24: Boolean,
-                         private val opened: Map<okio.Path, Long>? = null, private val root: okio.Path? = null, private val flat: Boolean = false) {
+internal class EntryLook(
+    val view: ExplorerView,
+    val now: Long,
+    val dark: Boolean,
+    private val clock24: Boolean,
+    val dateStyle: String = "day",
+    private val opened: Map<okio.Path, Long>? = null,
+    private val root: okio.Path? = null,
+    private val flat: Boolean = false,
+) {
     /** Recent shows when each was opened instead of its date. */
-    fun whenText(e: IosDocumentEntry): String = opened?.get(e.path)?.let { openedLabel(HomeWords, it, now) } ?: formatWhen(HomeWords, if (view.sortKey == ExplorerSortKey.CREATED) e.created else e.modified,
-        now, "day", view.showTime, clock24, TimeZone.currentSystemDefault())
+    fun whenText(e: IosDocumentEntry, forceTime: Boolean = false): String =
+        opened?.get(e.path)?.let { openedLabel(HomeWords, it, now) }
+            ?: formatWhen(
+                HomeWords,
+                if (view.sortKey == ExplorerSortKey.CREATED) e.created else e.modified,
+                now,
+                dateStyle,
+                forceTime || view.showTime,
+                clock24,
+                TimeZone.currentSystemDefault(),
+            )
 
     /** The folder an item is in, where items come from many folders (Recent, search, a colour); null elsewhere. */
     fun where(e: IosDocumentEntry): String? = if (!flat) null else e.path.parent?.let { if (it == root) text("app_name") else it.name }
@@ -124,19 +163,28 @@ private fun groupLabel(g: GroupBy): String = text(when (g) {
     GroupBy.COLOUR -> "colour"
 })
 
-/** Grid columns for a screen [width] wide, as Android picks them for medium tiles. */
-internal fun gridColumns(width: Dp): Int = (width.value / HomeSize.TILE_WIDTH).roundToInt().coerceIn(1, 10)
+/** Grid columns for a screen [width] wide at [size], as Android picks them. */
+internal fun gridColumns(width: Dp, size: TileSize = TileSize.M): Int {
+    val tile = when (size) {
+        TileSize.S -> 180f
+        TileSize.M -> HomeSize.TILE_WIDTH
+        TileSize.L -> 320f
+        TileSize.XL -> 420f
+    }
+    return (width.value / tile).roundToInt().coerceIn(1, 10)
+}
 
-/** The chips over the files: sort (in the grid), grouping and the kind filter, and on the right what the folder holds. */
+/** The chips over the files: sort, grouping and the kind filter, and on the right what the folder holds. */
 @Composable
 internal fun ChipRow(state: HomeState, arranged: Arranged?) {
     val p = LocalHome.current
     val view = state.view
     if (state.selecting) { SelectionBar(arranged?.all.orEmpty().map { it.path }); return }
+    val showSort = (view.layout == ExplorerLayout.GRID || view.layout == ExplorerLayout.GALLERY || view.layout == ExplorerLayout.COLUMNS) && state.pane != HomePane.RECENT
+    val showGroup = (view.layout == ExplorerLayout.GRID || view.layout == ExplorerLayout.GALLERY || view.layout == ExplorerLayout.LIST) && state.pane != HomePane.RECENT
     Row(Modifier.fillMaxWidth().height(HomeSize.chipRow).padding(top = Space.s8), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalAlignment = Alignment.CenterVertically) {
-            val flat = state.pane == HomePane.RECENT
-            if (view.layout == ExplorerLayout.GRID && !flat) {
+            if (showSort) {
                 var open by remember { mutableStateOf(false) }
                 Box {
                     HomeChip(sortLabel(view.sortKey), true, XnotesIcons.sort, if (view.descending) XnotesIcons.arrowDown else XnotesIcons.arrowUp) { open = true }
@@ -151,11 +199,13 @@ internal fun ChipRow(state: HomeState, arranged: Arranged?) {
                     }
                 }
             }
-            var groupOpen by remember { mutableStateOf(false) }
-            if (!flat) Box {
-                HomeChip(groupChip(view.groupBy), view.groupBy != GroupBy.NONE, XnotesIcons.layers, XnotesIcons.chevronDown) { groupOpen = true }
-                if (groupOpen) HomeMenu({ groupOpen = false }) {
-                    GroupBy.entries.forEach { g -> MenuRow(groupLabel(g), chosen = g == view.groupBy) { groupOpen = false; state.setView(view.copy(groupBy = g)) } }
+            if (showGroup) {
+                var groupOpen by remember { mutableStateOf(false) }
+                Box {
+                    HomeChip(groupChip(view.groupBy), view.groupBy != GroupBy.NONE, XnotesIcons.layers, XnotesIcons.chevronDown) { groupOpen = true }
+                    if (groupOpen) HomeMenu({ groupOpen = false }) {
+                        GroupBy.entries.forEach { g -> MenuRow(groupLabel(g), chosen = g == view.groupBy) { groupOpen = false; state.setView(view.copy(groupBy = g)) } }
+                    }
                 }
             }
             var kindOpen by remember { mutableStateOf(false) }
@@ -177,17 +227,21 @@ internal fun ChipRow(state: HomeState, arranged: Arranged?) {
         }
         if (arranged != null) {
             val size = if (view.layout == ExplorerLayout.LIST) arranged.bytes.takeIf { it > 0 }?.let(::formatSize) else null
-            val label = listOfNotNull(countsLabel(HomeWords, arranged.folders.size, arranged.files).ifEmpty { null }, size).joinToString(" · ")
+            val label = listOfNotNull(countsLabel(HomeWords, arranged.folderCount, arranged.files).ifEmpty { null }, size).joinToString(" · ")
             Label(label, p.textDim, TextSize.body, Modifier.padding(start = Space.s8, end = Space.s4))
         }
     }
 }
 
 @Composable
-private fun GroupHeader(label: String, count: Int, modifier: Modifier = Modifier) {
+private fun GroupHeader(label: String, count: Int, color: com.xnotes.core.model.Rgba? = null, dark: Boolean = false, modifier: Modifier = Modifier) {
     val p = LocalHome.current
-    Row(modifier.height(HomeSize.groupHeader).semantics(mergeDescendants = true) { heading() },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+    Row(
+        modifier.height(HomeSize.groupHeader).semantics(mergeDescendants = true) { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s8),
+    ) {
+        if (color != null) Box(Modifier.size(10.dp).clip(CircleShape).background(codeTint(color, dark)))
         Label(label, p.text, TextSize.body, weight = FontWeight.Medium)
         Label("$count", p.textDim, TextSize.body)
     }
@@ -195,20 +249,27 @@ private fun GroupHeader(label: String, count: Int, modifier: Modifier = Modifier
 
 /** A document's preview, loading it the first time it shows. */
 @Composable
-private fun rememberPreview(e: IosDocumentEntry, dark: Boolean): DocPreview? {
+internal fun rememberPreview(e: IosDocumentEntry, dark: Boolean): DocPreview? {
     val cached = HomeThumbs.cached(e, dark)
     if (cached == null) LaunchedEffect(e.path, e.modified, dark) { HomeThumbs.load(e, dark) }
     return cached
 }
 
-/** A thumbnail on the page colour, cropped to the top of the first page; a file icon until it loads. */
+/** A thumbnail on the page colour: cropped to the top of the first page, or with [whole] fitted entire. */
 @Composable
-private fun Thumb(preview: DocPreview?, modifier: Modifier) {
+internal fun Thumb(preview: DocPreview?, modifier: Modifier, whole: Boolean = false) {
     val p = LocalHome.current
     Box(modifier.background(p.paper), contentAlignment = Alignment.Center) {
         val image = preview?.image
-        if (image != null) Image(image, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
-        else if (preview == null) Icon(XnotesIcons.file, p.textDim, 28.dp)
+        if (image != null) {
+            Image(
+                image, null, Modifier.fillMaxSize(),
+                alignment = if (whole) Alignment.Center else Alignment.TopCenter,
+                contentScale = if (whole) ContentScale.Fit else ContentScale.Crop,
+            )
+        } else if (preview == null) {
+            Icon(XnotesIcons.file, p.textDim, 28.dp)
+        }
     }
 }
 
@@ -216,8 +277,12 @@ private fun Thumb(preview: DocPreview?, modifier: Modifier) {
 private fun TileBadge(icon: ImageVector, label: String, modifier: Modifier) {
     val p = LocalHome.current
     val shape = RoundedCornerShape(HomeSize.tileCorner)
-    Row(modifier.height(22.dp).clip(shape).background(p.sheet.copy(alpha = if (p.sheet == Color.Black) 0.78f else 0.92f)).border(HomeSize.hairline, p.border, shape)
-        .padding(start = Space.s6, end = Space.s8), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
+    Row(
+        modifier.height(22.dp).clip(shape).background(p.sheet.copy(alpha = if (p.sheet == Color.Black) 0.78f else 0.92f))
+            .border(HomeSize.hairline, p.border, shape).padding(start = Space.s6, end = Space.s8),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s4),
+    ) {
         Icon(icon, p.textDim, 13.dp)
         Label(label, p.text, TextSize.caption, weight = FontWeight.Medium)
     }
@@ -226,7 +291,7 @@ private fun TileBadge(icon: ImageVector, label: String, modifier: Modifier) {
 /** Tap opens (or, in select mode, picks); a long press starts select mode with this item; cut items fade. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Modifier.pick(e: IosDocumentEntry, open: () -> Unit): Modifier {
+internal fun Modifier.pick(e: IosDocumentEntry, open: () -> Unit): Modifier {
     val state = LocalHomeState.current
     val toggle = { state.selected = if (e.path in state.selected) state.selected - e.path else state.selected + e.path }
     return this.alpha(if (state.clip?.let { it.cut && e.path in it.items } == true) 0.4f else 1f)
@@ -240,25 +305,32 @@ private fun FileTile(e: IosDocumentEntry, look: EntryLook, open: () -> Unit) {
     val preview = rememberPreview(e, look.dark)
     val kind = kindOf(e, preview)
     val picked = e.path in state.selected
-    val code = e.color?.let { codeTint(it, look.dark) }
+    val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
+    val whole = look.view.thumb == ThumbShape.PAGE
     val shape = RoundedCornerShape(HomeSize.tileCorner)
-    Column(Modifier.pick(e, open).semantics(mergeDescendants = true) { selected = picked }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).border(if (picked) 2.dp else HomeSize.hairline, if (picked) p.text else code ?: p.border, shape)) {
-            Thumb(preview, Modifier.fillMaxSize())
+    Column(Modifier.draggableEntry(e.path).pick(e, open).semantics(mergeDescendants = true) { selected = picked }) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(if (whole) A4_RATIO else 1f)
+                .clip(shape).border(if (picked) 2.dp else HomeSize.hairline, if (picked) p.text else (code ?: p.border), shape),
+        ) {
+            Thumb(preview, Modifier.fillMaxSize(), whole = whole)
             if (picked) Box(Modifier.fillMaxSize().background(p.selectionBackground.copy(alpha = 0.3f)))
             Box(Modifier.fillMaxSize().padding(Space.s8)) {
-                if (kind == EntryKind.PDF || kind == EntryKind.CANVAS)
+                if (look.view.showKind && (kind == EntryKind.PDF || kind == EntryKind.CANVAS)) {
                     TileBadge(kindIcon(kind), if (kind == EntryKind.PDF) "PDF" else text("kind_canvas"), Modifier.align(Alignment.BottomStart))
+                }
                 val pages = preview?.pages ?: 0
-                if (pages > 1) TileBadge(XnotesIcons.pages, "$pages", Modifier.align(Alignment.BottomEnd))
+                if (look.view.showPages && pages > 1) TileBadge(XnotesIcons.pages, "$pages", Modifier.align(Alignment.BottomEnd))
                 if (state.selecting) CheckRing(picked, Modifier.align(Alignment.TopStart))
             }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = Space.s12, end = Space.s2, top = Space.s6, bottom = Space.s8),
-            verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = Space.s12, end = Space.s2, top = Space.s6, bottom = Space.s8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
-                Label(shownName(e), p.text, TextSize.bodyLarge)
-                val meta = listOfNotNull(look.whenText(e).ifEmpty { null }, formatSize(e.size).takeIf { look.view.showSize }).joinToString(" · ")
+                Label(shownName(e, state.prefs.showExtensions), p.text, TextSize.bodyLarge)
+                val meta = listOfNotNull(look.where(e), look.whenText(e).ifEmpty { null }, formatSize(e.size).takeIf { look.view.showSize }).joinToString(" · ")
                 if (meta.isNotEmpty()) Label(meta, p.textDim, TextSize.label)
             }
             if (!state.selecting) EntryMenuButton(e, p.textDim)
@@ -270,31 +342,68 @@ private fun FileTile(e: IosDocumentEntry, look: EntryLook, open: () -> Unit) {
 private fun FolderChip(e: IosDocumentEntry, look: EntryLook, open: () -> Unit) {
     val p = LocalHome.current
     val state = LocalHomeState.current
-    val active = e.path in state.selected
-    val code = e.color?.let { codeTint(it, look.dark) }
+    val active = e.path in state.selected || LocalDrag.current.hoveredFolder == e.path
+    val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
     val fg = if (active) p.selectionForeground else p.text
     val shape = RoundedCornerShape(HomeSize.chipCorner)
-    Row(Modifier.fillMaxWidth().height(HomeSize.folderChip).clip(shape).background(if (active) p.selectionBackground else Color.Transparent)
-        .border(HomeSize.hairline, if (active) p.text else code ?: p.border, shape)
-        .pick(e, open).semantics(mergeDescendants = true) { selected = active }.padding(start = Space.s12, end = Space.s2),
-        verticalAlignment = Alignment.CenterVertically) {
-        Icon(XnotesIcons.folder, if (active) fg else code ?: p.textDim, 22.dp)
+    Row(
+        Modifier.fillMaxWidth().height(HomeSize.folderChip).folderDropTarget(e.path).draggableEntry(e.path)
+            .clip(shape).background(if (active) p.selectionBackground else Color.Transparent)
+            .border(HomeSize.hairline, if (active) p.text else (code ?: p.border), shape)
+            .pick(e, open).semantics(mergeDescendants = true) { selected = e.path in state.selected }
+            .padding(start = Space.s12, end = Space.s2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(XnotesIcons.folder, if (active) fg else (code ?: p.textDim), 22.dp)
         Spacer(Modifier.width(Space.s12))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
             Label(e.name, fg, TextSize.bodyLarge)
             Label(look.folderMeta(e), if (active) fg else p.textDim, TextSize.label)
         }
         if (e.path in state.pinnedFolders) Icon(XnotesIcons.pin, if (active) fg else p.textDim, 14.dp)
-        if (!state.selecting) EntryMenuButton(e, p.textDim)
+        if (!state.selecting) EntryMenuButton(e, if (active) fg else p.textDim)
     }
 }
 
 @Composable
-internal fun GridBody(arranged: Arranged, look: EntryLook, columns: Int, chips: @Composable () -> Unit, open: (IosDocumentEntry) -> Unit) {
+internal fun FolderCardTile(e: IosDocumentEntry, look: EntryLook, open: () -> Unit) {
+    val p = LocalHome.current
+    val state = LocalHomeState.current
+    val active = e.path in state.selected || LocalDrag.current.hoveredFolder == e.path
+    val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
+    val whole = look.view.thumb == ThumbShape.PAGE
+    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    Column(Modifier.folderDropTarget(e.path).draggableEntry(e.path).pick(e, open).semantics(mergeDescendants = true) { selected = e.path in state.selected }) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(if (whole) A4_RATIO else 1f)
+                .clip(shape).background(if (active) p.selectionBackground else p.surface)
+                .border(if (active) 2.dp else HomeSize.hairline, if (active) p.text else (code ?: p.border), shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(XnotesIcons.folder, if (active) p.selectionForeground else (code ?: p.textDim), 44.dp)
+            if (state.selecting) CheckRing(e.path in state.selected, Modifier.align(Alignment.TopStart).padding(Space.s8))
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = Space.s12, end = Space.s2, top = Space.s6, bottom = Space.s8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                Label(e.name, p.text, TextSize.bodyLarge)
+                Label(look.folderMeta(e), p.textDim, TextSize.label)
+            }
+            if (!state.selecting) EntryMenuButton(e, p.textDim)
+        }
+    }
+}
+
+@Composable
+internal fun GridBody(arranged: Arranged, look: EntryLook, state: HomeState, columns: Int, chips: @Composable () -> Unit, open: (IosDocumentEntry) -> Unit) {
     LazyVerticalGrid(
-        GridCells.Fixed(columns), Modifier.fillMaxSize(),
+        GridCells.Fixed(columns),
+        Modifier.fillMaxSize().pinchTileSize(state),
         contentPadding = PaddingValues(start = HomeSize.gutter, end = HomeSize.gutter, bottom = HomeSize.bottomClearance),
-        horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s12),
+        horizontalArrangement = Arrangement.spacedBy(Space.s12),
+        verticalArrangement = Arrangement.spacedBy(Space.s12),
     ) {
         item(key = "chips", span = { GridItemSpan(maxLineSpan) }) { chips() }
         if (arranged.folders.isNotEmpty()) {
@@ -303,9 +412,11 @@ internal fun GridBody(arranged: Arranged, look: EntryLook, columns: Int, chips: 
         }
         arranged.shown(text("pinned")).forEach { g ->
             if (g.label.isNotEmpty()) item(key = "group:${g.key}", span = { GridItemSpan(maxLineSpan) }) {
-                GroupHeader(g.label, g.items.size, Modifier.padding(top = Space.s2))
+                GroupHeader(g.label, g.items.size, g.color, look.dark, Modifier.padding(top = Space.s2))
             }
-            items(g.items, key = { entryKey(g, it) }) { FileTile(it, look) { open(it) } }
+            items(g.items, key = { entryKey(g, it) }) { e ->
+                if (e.isFolder) FolderCardTile(e, look) { open(e) } else FileTile(e, look) { open(e) }
+            }
         }
     }
 }
@@ -316,10 +427,15 @@ private fun ColumnHead(label: String, key: ExplorerSortKey?, state: HomeState, m
     val view = state.view
     val active = key != null && view.sortKey == key
     val tint = if (active) p.text else p.textDim
-    Row(modifier.fillMaxHeight().then(if (key == null) Modifier else Modifier.clickable(role = Role.Button) {
-        state.setView(view.copy(sortKey = key, descending = if (active) !view.descending else key != ExplorerSortKey.NAME))
-    }.semantics { if (active) selected = true }), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (end) Arrangement.End else Arrangement.Start) {
+    Row(
+        modifier.fillMaxHeight().then(
+            if (key == null) Modifier else Modifier.clickable(role = Role.Button) {
+                state.setView(view.copy(sortKey = key, descending = if (active) !view.descending else key != ExplorerSortKey.NAME))
+            }.semantics { if (active) selected = true }
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (end) Arrangement.End else Arrangement.Start,
+    ) {
         Label(label, tint, TextSize.body, weight = FontWeight.Medium)
         if (active) { Spacer(Modifier.width(Space.s4)); Icon(if (view.descending) XnotesIcons.arrowDown else XnotesIcons.arrowUp, tint, 14.dp) }
     }
@@ -334,25 +450,40 @@ private fun ListRow(e: IosDocumentEntry, look: EntryLook, wide: Boolean, open: (
     val state = LocalHomeState.current
     val preview = if (e.isFolder) null else rememberPreview(e, look.dark)
     val kind = kindOf(e, preview)
-    val picked = e.path in state.selected
-    val code = e.color?.let { codeTint(it, look.dark) }
+    val picked = e.path in state.selected || (e.isFolder && LocalDrag.current.hoveredFolder == e.path)
+    val compact = look.view.compactRows
+    val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
     val fg = if (picked) p.selectionForeground else p.text
     val dim = if (picked) fg.copy(alpha = 0.72f) else p.textDim
     val shape = RoundedCornerShape(HomeSize.chipCorner)
-    Row(Modifier.fillMaxWidth().height(HomeSize.listRow).background(if (picked) p.selectionBackground else Color.Transparent)
-        .pick(e, open).semantics(mergeDescendants = true) { selected = picked }
-        .padding(start = Space.s8, end = Space.s4), verticalAlignment = Alignment.CenterVertically) {
-        if (state.selecting) { CheckRing(picked); Spacer(Modifier.width(Space.s16)) }
-        if (e.isFolder) Box(Modifier.size(HomeSize.listThumb).clip(shape).background(p.surface), contentAlignment = Alignment.Center) {
-            Icon(XnotesIcons.folder, code ?: p.textDim, 22.dp)
-        } else Thumb(preview, Modifier.size(HomeSize.listThumb).clip(shape).border(HomeSize.hairline, p.border, shape))
-        Row(Modifier.weight(1f).padding(start = Space.s16, end = Space.s8), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+    val boxSize = if (compact) 28.dp else HomeSize.listThumb
+    Row(
+        Modifier.fillMaxWidth().height(if (compact) 42.dp else HomeSize.listRow)
+            .then(if (e.isFolder) Modifier.folderDropTarget(e.path) else Modifier)
+            .draggableEntry(e.path)
+            .background(if (picked) p.selectionBackground else Color.Transparent)
+            .pick(e, open).semantics(mergeDescendants = true) { selected = e.path in state.selected }
+            .padding(start = Space.s8, end = Space.s4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (state.selecting) { CheckRing(e.path in state.selected); Spacer(Modifier.width(Space.s16)) }
+        if (e.isFolder || compact) {
+            Box(Modifier.size(boxSize).clip(shape).background(p.surface), contentAlignment = Alignment.Center) {
+                Icon(kindIcon(kind), code ?: dim, if (compact) 17.dp else 22.dp)
+            }
+        } else {
+            Thumb(preview, Modifier.size(boxSize).clip(shape).border(HomeSize.hairline, p.border, shape))
+        }
+        Row(
+            Modifier.weight(1f).padding(start = Space.s16, end = Space.s8),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s8),
+        ) {
             Column(Modifier.weight(1f, fill = false)) {
-                Label(shownName(e), fg, TextSize.bodyLarge)
+                Label(shownName(e, state.prefs.showExtensions), fg, TextSize.bodyLarge)
                 val where = look.where(e)
-                if (!wide) Label(listOfNotNull(where, if (e.isFolder) look.folderMeta(e) else look.whenText(e)).joinToString(" · "), dim, TextSize.label)
-                else if (where != null) Label(where, dim, TextSize.label)
+                if (!wide && !compact) Label(listOfNotNull(where, if (e.isFolder) look.folderMeta(e) else look.whenText(e)).joinToString(" · "), dim, TextSize.label)
+                else if (where != null && !compact) Label(where, dim, TextSize.label)
             }
             if (code != null && !e.isFolder) Box(Modifier.size(8.dp).clip(CircleShape).background(code))
             if (e.path in state.pinnedFolders) Icon(XnotesIcons.pin, dim, 14.dp)
@@ -364,9 +495,11 @@ private fun ListRow(e: IosDocumentEntry, look: EntryLook, wide: Boolean, open: (
             }
             val pages = if (e.isFolder || kind == EntryKind.CANVAS) "–" else preview?.pages?.takeIf { it > 0 }?.toString() ?: ""
             Label(pages, fg, TextSize.body, Modifier.width(HomeSize.listPages), align = TextAlign.End)
-            Label(if (e.isFolder) e.childCount?.let { itemsLabel(HomeWords, it) } ?: "" else formatSize(e.size),
-                if (e.isFolder) dim else fg, TextSize.body, Modifier.width(HomeSize.listSize), align = TextAlign.End)
-            Label(look.whenText(e), dim, TextSize.body, Modifier.width(HomeSize.listWhen).padding(start = Space.s32))
+            Label(
+                if (e.isFolder) e.childCount?.let { itemsLabel(HomeWords, it) } ?: "" else formatSize(e.size),
+                if (e.isFolder) dim else fg, TextSize.body, Modifier.width(HomeSize.listSize), align = TextAlign.End,
+            )
+            Label(look.whenText(e, forceTime = true), dim, TextSize.body, Modifier.width(HomeSize.listWhen).padding(start = Space.s32))
         }
         if (!state.selecting) EntryMenuButton(e, dim, 40.dp) else Spacer(Modifier.width(Space.s40))
     }
@@ -375,17 +508,21 @@ private fun ListRow(e: IosDocumentEntry, look: EntryLook, wide: Boolean, open: (
 @Composable
 internal fun ListBody(arranged: Arranged, look: EntryLook, state: HomeState, wide: Boolean, chips: @Composable () -> Unit, open: (IosDocumentEntry) -> Unit) {
     val byCreated = state.view.sortKey == ExplorerSortKey.CREATED
+    val thumbInset = if (look.view.compactRows) 28.dp else HomeSize.listThumb
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = HomeSize.gutter, end = HomeSize.gutter, bottom = HomeSize.bottomClearance)) {
         item(key = "chips") { chips() }
         item(key = "heads") {
             Row(Modifier.fillMaxWidth().height(HomeSize.listHeader).padding(end = Space.s4), verticalAlignment = Alignment.CenterVertically) {
-                ColumnHead(text("sort_name"), ExplorerSortKey.NAME, state, Modifier.weight(1f).padding(start = Space.s8 + HomeSize.listThumb + Space.s16))
+                ColumnHead(text("sort_name"), ExplorerSortKey.NAME, state, Modifier.weight(1f).padding(start = Space.s8 + thumbInset + Space.s16))
                 if (wide) {
                     ColumnHead(text("group_kind"), null, state, Modifier.width(HomeSize.listKind))
                     ColumnHead(text("pages"), null, state, Modifier.width(HomeSize.listPages), end = true)
                     ColumnHead(text("sort_size"), ExplorerSortKey.SIZE, state, Modifier.width(HomeSize.listSize), end = true)
-                    ColumnHead(text(if (byCreated) "created" else "modified"), if (byCreated) ExplorerSortKey.CREATED else ExplorerSortKey.MODIFIED,
-                        state, Modifier.width(HomeSize.listWhen).padding(start = Space.s32))
+                    ColumnHead(
+                        text(if (byCreated) "created" else "modified"),
+                        if (byCreated) ExplorerSortKey.CREATED else ExplorerSortKey.MODIFIED,
+                        state, Modifier.width(HomeSize.listWhen).padding(start = Space.s32),
+                    )
                 }
                 Spacer(Modifier.width(Space.s40))
             }
@@ -393,25 +530,28 @@ internal fun ListBody(arranged: Arranged, look: EntryLook, state: HomeState, wid
         }
         items(arranged.folders, key = { it.path.toString() }) { ListRow(it, look, wide) { open(it) }; Hairline() }
         arranged.shown(text("pinned")).forEach { g ->
-            if (g.label.isNotEmpty()) item(key = "group:${g.key}") { GroupHeader(g.label, g.items.size, Modifier.padding(start = Space.s8, top = Space.s12)) }
+            if (g.label.isNotEmpty()) item(key = "group:${g.key}") { GroupHeader(g.label, g.items.size, g.color, look.dark, Modifier.padding(start = Space.s8, top = Space.s12)) }
             items(g.items, key = { entryKey(g, it) }) { ListRow(it, look, wide) { open(it) }; Hairline() }
         }
     }
 }
 
-/** The explorer's top bar: the way back to the top folder, the folders on the way here, and the layout switcher. */
+/** The explorer's top bar: the way back to the top folder, the folders on the way here, the layout switcher and View options. */
 @Composable
 internal fun HomeHeader(state: HomeState) {
     val p = LocalHome.current
+    val inExplorer = state.pane == HomePane.FILES || state.pane == HomePane.RECENT
     Row(Modifier.fillMaxWidth().height(HomeSize.header).padding(start = Space.s8, end = HomeSize.gutter), verticalAlignment = Alignment.CenterVertically) {
         HomeIconButton(XnotesIcons.home, text("top_folder")) { state.go(state.root) }
         Spacer(Modifier.width(Space.s4))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            val title = when {
-                state.pane == HomePane.RECENT -> text("recent")
-                state.pane == HomePane.RECOVERY -> text("recovery_materials")
-                state.pane == HomePane.TRASH -> text("trash")
-                else -> null
+            val title = when (state.pane) {
+                HomePane.RECENT -> text("recent")
+                HomePane.RECOVERY -> text("recovery_materials")
+                HomePane.TRASH -> text("trash")
+                HomePane.PREFERENCES -> text("preferences")
+                HomePane.ABOUT -> text("about")
+                HomePane.FILES -> null
             }
             val color = state.colorFilter
             when {
@@ -419,17 +559,23 @@ internal fun HomeHeader(state: HomeState) {
                 state.query != null -> SearchField(state)
                 color != null -> {
                     Box(Modifier.padding(start = Space.s8).size(12.dp).clip(CircleShape).background(codeTint(color, p.sheet == Color.Black)))
-                    Label(LocalActions.current.colorNames[color] ?: hueName(HomeWords, color), p.text, TextSize.title,
-                        Modifier.padding(horizontal = Space.s8).semantics { heading() }, FontWeight.Medium)
+                    Label(
+                        LocalActions.current.colorNames[color] ?: hueName(HomeWords, color), p.text, TextSize.title,
+                        Modifier.padding(horizontal = Space.s8).semantics { heading() }, FontWeight.Medium,
+                    )
                 }
                 else -> Crumbs(state)
             }
         }
         if (state.pane == HomePane.FILES && state.query == null) {
             HomeIconButton(XnotesIcons.search, text("search_notes")) { state.query = ""; state.selected = emptySet() }
-            Spacer(Modifier.width(Space.s8))
+            Spacer(Modifier.width(Space.s4))
         }
-        if (state.pane != HomePane.RECOVERY && state.pane != HomePane.TRASH) LayoutSwitcher(state)
+        if (inExplorer) {
+            LayoutSwitcher(state)
+            Spacer(Modifier.width(Space.s6))
+            ViewOptionsButton(state)
+        }
     }
 }
 
@@ -439,12 +585,21 @@ private fun RowScope.Crumbs(state: HomeState) {
     val crumbs = listOf(state.root) + state.folders
     crumbs.forEachIndexed { i, path ->
         val last = i == crumbs.lastIndex
+        val hovered = LocalDrag.current.hoveredFolder == path
         if (i > 0) Icon(XnotesIcons.next, p.textDim, 14.dp, Modifier.padding(horizontal = Space.s2))
-        Box(Modifier.heightIn(min = HomeSize.headerButton).clip(RoundedCornerShape(HomeSize.rowCorner))
-            .clickable(enabled = !last, role = Role.Button) { state.go(path) }.padding(horizontal = Space.s8),
-            contentAlignment = Alignment.Center) {
-            Label(if (i == 0) text("app_name") else path.name, if (last) p.text else p.textDim, TextSize.title,
-                Modifier.widthIn(max = 240.dp).then(if (last) Modifier.semantics { heading() } else Modifier), FontWeight.Medium)
+        Box(
+            Modifier.heightIn(min = HomeSize.headerButton).folderDropTarget(path).clip(RoundedCornerShape(HomeSize.rowCorner))
+                .background(if (hovered) p.selectionBackground else Color.Transparent)
+                .clickable(enabled = !last, role = Role.Button) { state.go(path) }.padding(horizontal = Space.s8),
+            contentAlignment = Alignment.Center,
+        ) {
+            Label(
+                if (i == 0) text("app_name") else path.name,
+                if (hovered) p.selectionForeground else if (last) p.text else p.textDim,
+                TextSize.title,
+                Modifier.widthIn(max = 240.dp).then(if (last) Modifier.semantics { heading() } else Modifier),
+                FontWeight.Medium,
+            )
         }
     }
 }
@@ -456,17 +611,23 @@ private fun RowScope.SearchField(state: HomeState) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val shape = RoundedCornerShape(HomeSize.chipCorner)
-    Row(Modifier.weight(1f).widthIn(max = 480.dp).height(HomeSize.headerButton).clip(shape).background(p.surface).border(HomeSize.hairline, p.border, shape)
-        .padding(start = Space.s12), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.weight(1f).widthIn(max = 480.dp).height(HomeSize.headerButton).clip(shape).background(p.surface)
+            .border(HomeSize.hairline, p.border, shape).padding(start = Space.s12),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Icon(XnotesIcons.search, p.textDim, 18.dp)
         Spacer(Modifier.width(Space.s8))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             val q = state.query.orEmpty()
             if (q.isEmpty()) Label(text("search_notes"), p.textDim, TextSize.bodyLarge)
-            androidx.compose.foundation.text.BasicTextField(q, { state.query = it }, Modifier.fillMaxWidth().focusRequester(focus)
-                .semantics { contentDescription = text("search_notes") }, singleLine = true,
+            androidx.compose.foundation.text.BasicTextField(
+                q, { state.query = it },
+                Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = text("search_notes") },
+                singleLine = true,
                 textStyle = androidx.compose.ui.text.TextStyle(color = p.text, fontSize = TextSize.bodyLarge),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(p.text))
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(p.text),
+            )
         }
         HomeIconButton(XnotesIcons.close, text("clear_search"), p.textDim) { state.query = null }
     }
@@ -475,15 +636,23 @@ private fun RowScope.SearchField(state: HomeState) {
 @Composable
 private fun LayoutSwitcher(state: HomeState) {
     val p = LocalHome.current
+    val current = state.view.layout
+    val shown = remember(state.prefs.switcherLayouts, current) {
+        val base = state.prefs.switcherLayouts
+        if (current in base) base else ExplorerLayout.entries.filter { it in base || it == current }
+    }
     val shape = RoundedCornerShape(HomeSize.tileCorner)
     Row(Modifier.clip(shape).border(HomeSize.hairline, p.border, shape).background(p.sheet)) {
-        HomeLayouts.forEach { layout ->
-            val on = state.view.layout == layout
-            Box(Modifier.size(HomeSize.switcherCell + Space.s16, HomeSize.headerButton).background(if (on) p.selectionBackground else Color.Transparent)
-                .clickable(role = Role.Button) { state.setView(state.view.copy(layout = layout)) }
-                .semantics { contentDescription = text(if (layout == ExplorerLayout.GRID) "layout_grid" else "layout_list"); selected = on },
-                contentAlignment = Alignment.Center) {
-                Icon(if (layout == ExplorerLayout.GRID) XnotesIcons.layoutGrid else XnotesIcons.list, if (on) p.selectionForeground else p.text, HomeSize.navIcon)
+        shown.forEach { layout ->
+            val on = current == layout
+            Box(
+                Modifier.size(HomeSize.switcherCell, HomeSize.headerButton)
+                    .background(if (on) p.selectionBackground else Color.Transparent)
+                    .clickable(role = Role.Button) { state.setView(state.view.copy(layout = layout)) }
+                    .semantics { contentDescription = layoutLabel(layout); selected = on },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(layoutIcon(layout), if (on) p.selectionForeground else p.text, HomeSize.navIcon)
             }
         }
     }

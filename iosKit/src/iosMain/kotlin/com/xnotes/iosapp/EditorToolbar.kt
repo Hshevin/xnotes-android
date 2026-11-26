@@ -67,14 +67,32 @@ internal fun EditorToolbar(filename: String, editor: InkEditor?, dark: Boolean, 
             maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
         )
         if (editor != null) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                PanelActions(editor, palette)
-                for (button in ToolbarButton.entries) if (button.tool != null) ToolButton(editor, button, palette)
-                if (editor.tool == Tool.TEXT) editor.textSurface?.formatButtons(palette) else InkSwatches(editor, palette)
-                ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
-                ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
+            if (editor.readOnly) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    if (editor.session.note != null) {
+                        val shown = editor.panels.shown == Panel.PAGES
+                        ToolbarIcon(ToolbarButton.PAGES, palette, chosen = shown) {
+                            editor.panels.shown = if (shown) null else Panel.PAGES
+                        }
+                    }
+                    BasicText(
+                        text("read_only_other_window"),
+                        Modifier.padding(horizontal = Space.s12),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = titleStyle.copy(color = palette.secondary),
+                    )
+                }
+            } else {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    PanelActions(editor, palette)
+                    for (button in ToolbarButton.entries) if (button.tool != null) ToolButton(editor, button, palette)
+                    if (editor.tool == Tool.TEXT) editor.textSurface?.formatButtons(palette) else InkSwatches(editor, palette)
+                    ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
+                    ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
+                }
+                SettingsButton(editor, palette)
             }
-            SettingsButton(editor, palette)
         }
     }
 }
