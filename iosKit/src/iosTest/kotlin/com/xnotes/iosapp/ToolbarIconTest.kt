@@ -13,6 +13,7 @@ import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -20,14 +21,29 @@ import kotlin.test.assertTrue
 class ToolbarIconTest {
     @Test fun everyButtonUsesItsExistingLabelAndAndroidIcon() {
         val expected = mapOf(
-            "back" to XnotesIcons.prev, "pages" to XnotesIcons.sidebar, "layers" to XnotesIcons.layers,
-            "pen" to StrokeIcons.regular, "highlighter" to StrokeIcons.highlighter, "eraser" to XnotesIcons.eraser,
-            "select" to XnotesIcons.select, "lasso" to XnotesIcons.lasso, "text" to XnotesIcons.text,
-            "undo" to XnotesIcons.undo, "redo" to XnotesIcons.redo, "selection_delete" to XnotesIcons.trash,
+            "back" to XnotesIcons.prev,
+            "pages" to XnotesIcons.sidebar,
+            "contents" to XnotesIcons.contents,
+            "layers" to XnotesIcons.layers,
+            "pen" to StrokeIcons.regular,
+            "highlighter" to StrokeIcons.highlighter,
+            "eraser" to XnotesIcons.eraser,
+            "select" to XnotesIcons.select,
+            "lasso" to XnotesIcons.lasso,
+            "insert_space" to XnotesIcons.insertSpace,
+            "text" to XnotesIcons.text,
+            "markup" to XnotesIcons.markup,
+            "undo" to XnotesIcons.undo,
+            "redo" to XnotesIcons.redo,
+            "selection_delete" to XnotesIcons.trash,
             "selection_cut" to XnotesIcons.cut,
-            "selection_copy" to XnotesIcons.copy, "selection_paste" to XnotesIcons.paste,
-            "selection_duplicate" to XnotesIcons.duplicate, "text_bold" to XnotesIcons.bold,
-            "text_italic" to XnotesIcons.italic, "text_list" to XnotesIcons.listBullet, "settings" to XnotesIcons.sliders,
+            "selection_copy" to XnotesIcons.copy,
+            "selection_paste" to XnotesIcons.paste,
+            "selection_duplicate" to XnotesIcons.duplicate,
+            "text_bold" to XnotesIcons.bold,
+            "text_italic" to XnotesIcons.italic,
+            "text_list" to XnotesIcons.listBullet,
+            "settings" to XnotesIcons.sliders,
         )
         assertEquals(expected.keys.toList(), ToolbarButton.entries.map { it.labelKey })
         for (button in ToolbarButton.entries) {
@@ -35,8 +51,20 @@ class ToolbarIconTest {
             assertTrue(button.icon.root.size > 0)
             assertTrue(text(button.labelKey).isNotBlank())
         }
-        assertEquals(listOf(Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO, Tool.TEXT),
-            ToolbarButton.entries.mapNotNull { it.tool })
+        assertEquals(
+            listOf(Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO, Tool.INSERT_SPACE, Tool.TEXT, Tool.MARKUP),
+            ToolbarButton.entries.mapNotNull { it.tool },
+        )
+    }
+
+    @Test fun toolVisibilityFollowsDocumentKindAndPdfPresence() {
+        assertTrue(ToolbarButton.INSERT_SPACE.visibleFor(canvas = false, hasPdf = false))
+        assertTrue(ToolbarButton.INSERT_SPACE.visibleFor(canvas = false, hasPdf = true))
+        assertFalse(ToolbarButton.INSERT_SPACE.visibleFor(canvas = true, hasPdf = false))
+
+        assertFalse(ToolbarButton.MARKUP.visibleFor(canvas = false, hasPdf = false))
+        assertTrue(ToolbarButton.MARKUP.visibleFor(canvas = false, hasPdf = true))
+        assertFalse(ToolbarButton.MARKUP.visibleFor(canvas = true, hasPdf = true))
     }
 
     @Test fun strokeIconsKeepTheirViewportAndHighlighterCompositing() {

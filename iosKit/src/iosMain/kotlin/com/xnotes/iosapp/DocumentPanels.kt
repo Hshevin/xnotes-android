@@ -1,8 +1,10 @@
 package com.xnotes.iosapp
 
 import androidx.compose.runtime.*
+import com.xnotes.core.history.Command
 import com.xnotes.core.history.CompositeCommand
 import com.xnotes.core.history.EditLayers
+import com.xnotes.core.history.ReshapePages
 import com.xnotes.core.model.*
 import com.xnotes.edit.PageOps
 import com.xnotes.map.MapStateCommand
@@ -10,7 +12,18 @@ import com.xnotes.map.rootsOnLayer
 import com.xnotes.map.withoutSubtrees
 import com.xnotes.platform.ios.CgTextMeasurer
 
-internal enum class Panel { PAGES, LAYERS }
+internal enum class Panel { PAGES, CONTENTS, LAYERS }
+
+internal class ReshapeDocumentMargins(
+    private val doc: Document,
+    private val before: PageMargins,
+    private val after: PageMargins,
+) : Command {
+    override fun redo() { doc.margins = after }
+    override fun undo() { doc.margins = before }
+    override fun touched(locate: (CanvasItem) -> Page?): List<Pair<Page, CanvasItem>> = emptyList()
+    override fun reshaped(): List<Page> = doc.pages.toList()
+}
 
 internal class DocumentPanels(private val editor: InkEditor) {
     private val doc get() = editor.session.note
@@ -47,6 +60,38 @@ internal class DocumentPanels(private val editor: InkEditor) {
         val note = doc ?: return
         if (from === to || from !in note.pages || to !in note.pages) return
         if (editor.editPanel { PageOps.move(note, note.pages.indexOf(from), note.pages.indexOf(to)) }) showPage(from)
+    }
+
+    fun turnPage(turns: Int) {
+        val note = doc ?: return
+        val q = PageTurn.normalize(turns)
+        if (q == 0) return
+        val target = page?.takeIf(note.pages::contains) ?: note.pages.firstOrNull() ?: return
+        editor.editPanel {
+            val before = PageShape.of(target)
+            PageTurn.turn(target, note, q)
+            ReshapePages(listOf(target), listOf(before), listOf(PageShape.of(target)))
+        }
+    }
+
+    fun setMargins(allPages: Boolean, next: PageMargins) {
+        val note = doc ?: return
+        if (allPages) {
+            val before = note.margins
+            if (before == next) return
+            editor.editPanel {
+                note.margins = next
+                ReshapeDocumentMargins(note, before, next)
+            }
+        } else {
+            val target = page?.takeIf(note.pages::contains) ?: note.pages.firstOrNull() ?: return
+            if (target.margins == next) return
+            editor.editPanel {
+                val before = PageShape.bare(target)
+                target.margins = next
+                ReshapePages(listOf(target), listOf(before), listOf(PageShape.bare(target)))
+            }
+        }
     }
 
     fun selectLayer(id: String) {

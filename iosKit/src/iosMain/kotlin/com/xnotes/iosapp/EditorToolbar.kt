@@ -34,13 +34,16 @@ import com.xnotes.iosapp.ui.theme.ToolbarSize
 internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, val tool: Tool? = null) {
     BACK("back", XnotesIcons.prev),
     PAGES("pages", XnotesIcons.sidebar),
+    CONTENTS("contents", XnotesIcons.contents),
     LAYERS("layers", XnotesIcons.layers),
     PEN(Tool.PEN, StrokeIcons.regular),
     HIGHLIGHTER(Tool.HIGHLIGHTER, StrokeIcons.highlighter),
     ERASER(Tool.ERASER, XnotesIcons.eraser),
     SELECT(Tool.SELECT, XnotesIcons.select),
     LASSO(Tool.LASSO, XnotesIcons.lasso),
+    INSERT_SPACE(Tool.INSERT_SPACE, XnotesIcons.insertSpace),
     TEXT(Tool.TEXT, XnotesIcons.text),
+    MARKUP(Tool.MARKUP, XnotesIcons.markup),
     UNDO("undo", XnotesIcons.undo),
     REDO("redo", XnotesIcons.redo),
     DELETE("selection_delete", XnotesIcons.trash),
@@ -54,6 +57,16 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     SETTINGS("settings", XnotesIcons.sliders);
 
     constructor(tool: Tool, icon: ImageVector) : this(tool.id, icon, tool)
+
+    /** Exhaustive per-document tool placement matching shared ToolbarLayout scopes. */
+    fun visibleFor(canvas: Boolean, hasPdf: Boolean): Boolean = when (this) {
+        PEN, HIGHLIGHTER, ERASER, SELECT, LASSO, TEXT -> true
+        INSERT_SPACE -> !canvas
+        MARKUP -> !canvas && hasPdf
+        BACK, PAGES, CONTENTS, LAYERS, UNDO, REDO,
+        DELETE, CUT, COPY, PASTE, DUPLICATE,
+        BOLD, ITALIC, LIST, SETTINGS -> false
+    }
 }
 
 @Composable
@@ -70,9 +83,15 @@ internal fun EditorToolbar(filename: String, editor: InkEditor?, dark: Boolean, 
             if (editor.readOnly) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     if (editor.session.note != null) {
-                        val shown = editor.panels.shown == Panel.PAGES
-                        ToolbarIcon(ToolbarButton.PAGES, palette, chosen = shown) {
-                            editor.panels.shown = if (shown) null else Panel.PAGES
+                        val pagesShown = editor.panels.shown == Panel.PAGES
+                        ToolbarIcon(ToolbarButton.PAGES, palette, chosen = pagesShown) {
+                            editor.panels.shown = if (pagesShown) null else Panel.PAGES
+                        }
+                        if (editor.hasPdf) {
+                            val contentsShown = editor.panels.shown == Panel.CONTENTS
+                            ToolbarIcon(ToolbarButton.CONTENTS, palette, chosen = contentsShown) {
+                                editor.panels.shown = if (contentsShown) null else Panel.CONTENTS
+                            }
                         }
                     }
                     BasicText(
@@ -84,9 +103,13 @@ internal fun EditorToolbar(filename: String, editor: InkEditor?, dark: Boolean, 
                     )
                 }
             } else {
+                val isCanvas = editor.session.canvas != null
+                val hasPdf = editor.hasPdf
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     PanelActions(editor, palette)
-                    for (button in ToolbarButton.entries) if (button.tool != null) ToolButton(editor, button, palette)
+                    for (button in ToolbarButton.entries) {
+                        if (button.tool != null && button.visibleFor(isCanvas, hasPdf)) ToolButton(editor, button, palette)
+                    }
                     if (editor.tool == Tool.TEXT) editor.textSurface?.formatButtons(palette) else InkSwatches(editor, palette)
                     ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
                     ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }

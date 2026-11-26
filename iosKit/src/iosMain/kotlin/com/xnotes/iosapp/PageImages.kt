@@ -4,10 +4,12 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.*
 import com.xnotes.core.pdf.MarkupPainter
+import com.xnotes.core.pdf.PageText
 import com.xnotes.core.template.TemplateCatalog
 import com.xnotes.core.text.*
-import com.xnotes.kio.KFiles
 import com.xnotes.nativelibs.Pdfium
+import com.xnotes.nativelibs.PdfiumDocument
+import com.xnotes.nativelibs.PdfiumLink
 import com.xnotes.platform.ios.*
 import com.xnotes.storage.lite.LiteNoteSetup
 import platform.UIKit.UIImage
@@ -29,6 +31,9 @@ internal class PageImages(private val doc: Document, private val dark: Boolean, 
     val slotHeight get() = drawing.slotHeight
     private var previewPages = emptyList<Page>()
     val displayPages get() = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+    private val textCache = LinkedHashMap<Pair<Int, Int>, PageText?>()
+    private val linkCache = LinkedHashMap<Pair<Int, Int>, List<PdfiumLink>>()
+
     fun invalidateFlow() = frames.clear()
     fun flow(night: Boolean) = frames.getOrPut(night) {
         drawing.layoutFlow(displayPages, if (night) white else black)
@@ -46,7 +51,35 @@ internal class PageImages(private val doc: Document, private val dark: Boolean, 
         }
         return previewPages.also { if (!preview) clearPreviewPages() }
     }
-    private var pdf: com.xnotes.nativelibs.PdfiumDocument? = null
+    private var pdf: PdfiumDocument? = null
+    private fun openPdf(): PdfiumDocument? {
+        val file = doc.pdfFile ?: return null
+        return pdf ?: Pdfium.openFile(file.toString())?.also { pdf = it }
+    }
+
+    fun pageText(index: Int): PageText? {
+        val page = displayPages.getOrNull(index) ?: return null
+        val pdfIndex = page.pdfPage ?: return null
+        val turn = PageTurn.normalize(page.pdfTurn)
+        val key = pdfIndex to turn
+        if (textCache.containsKey(key)) return textCache[key]
+        val loaded = openPdf()?.pageText(pdfIndex, turn)?.let { PageText(it.codepoints, it.boxes, it.flags, it.angles) }
+        if (textCache.size >= 8) textCache.keys.firstOrNull()?.let(textCache::remove)
+        textCache[key] = loaded
+        return loaded
+    }
+
+    fun pageLinks(index: Int): List<PdfiumLink> {
+        val page = displayPages.getOrNull(index) ?: return emptyList()
+        val pdfIndex = page.pdfPage ?: return emptyList()
+        val turn = PageTurn.normalize(page.pdfTurn)
+        val key = pdfIndex to turn
+        linkCache[key]?.let { return it }
+        val loaded = openPdf()?.pageLinks(pdfIndex, turn).orEmpty()
+        if (linkCache.size >= 8) linkCache.keys.firstOrNull()?.let(linkCache::remove)
+        linkCache[key] = loaded
+        return loaded
+    }
 
     fun page(index: Int, edge: Int, upper: Boolean? = null): UIImage {
         val page = displayPages[index]
@@ -68,16 +101,15 @@ internal class PageImages(private val doc: Document, private val dark: Boolean, 
             if (upper == true) {
                 items.forEach { it.paint(renderer) }; return surface.image()
             }
+            paintPaperStrips(raw, page.paperStrips(doc, paper))
             drawing.paintTemplate(page, renderer, cover)
             val pdfIndex = page.pdfPage
             if (pdfIndex != null) {
-                val source = pdf ?: checkNotNull(Pdfium.openFile(checkNotNull(doc.pdfFile).toString())).also { pdf = it }
+                val source = checkNotNull(openPdf())
                 val turn = PageTurn.normalize(page.pdfTurn)
                 val wide = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
                 val high = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
-                val width = if (turn % 2 == 0) wide else high
-                val height = if (turn % 2 == 0) high else wide
-                val original = CgSurfaceFactory.opaqueArgb(source.render(pdfIndex, width, height), width, height, turn)
+                val original = CgSurfaceFactory.opaqueArgb(source.renderRegion(pdfIndex, turn, wide, high, 0, 0, wide, high), wide, high)
                 try {
                     for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) renderer.withSave {
                         renderer.clipRect(tile.display); renderer.translate(tile.dx, tile.dy)
@@ -99,5 +131,5 @@ internal class PageImages(private val doc: Document, private val dark: Boolean, 
         } finally { surface.recycle() }
     }
 
-    override fun close() { pdf?.close(); pdf = null; drawing.close() }
+    override fun close() { pdf?.close(); pdf = null; textCache.clear(); linkCache.clear(); drawing.close() }
 }

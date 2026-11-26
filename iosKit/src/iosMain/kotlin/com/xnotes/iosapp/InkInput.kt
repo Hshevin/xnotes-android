@@ -30,11 +30,15 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
     private var owner: UITouch? = null
     private var ink: InkGesture? = null
     var layered: LayeredInk? = null
+    var pdf: PdfPageController? = null
+    var insertSpace: InsertSpaceController? = null
     private fun refreshInk() { layered?.update(ink); setNeedsDisplay() }
     private var hover: Pt? = null
     private var detached = false
     private val selection = ItemSelection(editor, space, ::setNeedsDisplay)
     private var selecting = false
+    private var markingPdf = false
+    private var spacingPage = false
     private val pencilDelegate = object : NSObject(), UIPencilInteractionDelegateProtocol {
         override fun pencilInteraction(interaction: UIPencilInteraction, didReceiveTap: UIPencilInteractionTap) {
             editor.gesture(PencilGesture.DOUBLE_TAP, preferred(UIPencilInteraction.preferredTapAction))
@@ -66,20 +70,43 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
     private fun predicted(touch: UITouch, event: UIEvent?) = event?.predictedTouchesForTouch(touch)?.filterIsInstance<UITouch>().orEmpty().map(::sample)
 
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {
-        if (detached || editor.readOnly || editor.tool == Tool.TEXT || (owner?.type == UITouchTypePencil && !selecting)) return
+        if (detached || editor.readOnly || editor.tool == Tool.TEXT || (owner?.type == UITouchTypePencil && !selecting && !markingPdf && !spacingPage)) return
         val candidates = touches.filterIsInstance<UITouch>()
         val pencil = candidates.firstOrNull { it.type == UITouchTypePencil }
         val fingers = withEvent?.touchesForView(this)?.filterIsInstance<UITouch>().orEmpty().count { it.type == UITouchTypeDirect }
-        if (fingers >= 2 && editor.tool.selectsItems) {
-            if (selecting) finish(emptyList(), true)
+        if (fingers >= 2 && (editor.tool.selectsItems || editor.tool == Tool.MARKUP || editor.tool == Tool.INSERT_SPACE)) {
+            if (selecting || markingPdf || spacingPage) finish(emptyList(), true)
             return
         }
-        if (selecting && owner?.type == UITouchTypePencil) return
+        if ((selecting || markingPdf || spacingPage) && owner?.type == UITouchTypePencil) return
         if (owner != null && (pencil != null || fingers > 1)) finish(emptyList(), true)
         val next = pencil ?: candidates.singleOrNull { it.type == UITouchTypeDirect && fingers == 1 && editor.finger } ?: return
         if (owner != null || editor.active) return
-        owner = next; hover = null
         val batch = actual(next, withEvent)
+        if (editor.tool == Tool.MARKUP) {
+            val ctrl = pdf ?: return
+            owner = next; hover = null; markingPdf = true
+            if (pencil != null) navigate(false)
+            ctrl.begin(batch.first().point, ::cancelPointer)
+            if (!ctrl.tracking) {
+                // NoteIcon tap opened modal immediately without holding an active drag.
+                markingPdf = false; owner = null; if (pencil != null) navigate(true)
+            }
+            setNeedsDisplay()
+            return
+        }
+        if (editor.tool == Tool.INSERT_SPACE) {
+            val ctrl = insertSpace ?: return
+            owner = next; hover = null; spacingPage = true
+            if (pencil != null) navigate(false)
+            ctrl.begin(batch.first().point, ::cancelPointer)
+            if (!ctrl.tracking) {
+                spacingPage = false; owner = null; if (pencil != null) navigate(true)
+            }
+            setNeedsDisplay()
+            return
+        }
+        owner = next; hover = null
         if (editor.tool.selectsItems) {
             selecting = true; selection.begin(batch.first().point, ::cancelPointer); navigate(true); setNeedsDisplay(); return
         }
@@ -90,6 +117,14 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
 
     override fun touchesMoved(touches: Set<*>, withEvent: UIEvent?) {
         val touch = owner?.takeIf { it in touches } ?: return
+        if (markingPdf) {
+            pdf?.move(actual(touch, withEvent).last().point)
+            return
+        }
+        if (spacingPage) {
+            insertSpace?.move(actual(touch, withEvent).last().point)
+            return
+        }
         if (selecting) {
             val batch = actual(touch, withEvent)
             if (editor.tool == Tool.LASSO && selection.ring.isNotEmpty()) batch.forEach { selection.move(it.point) }
@@ -100,7 +135,7 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
     }
 
     override fun touchesEstimatedPropertiesUpdated(touches: Set<*>) {
-        if (owner?.type != UITouchTypePencil) return
+        if (owner?.type != UITouchTypePencil || markingPdf || spacingPage) return
         touches.filterIsInstance<UITouch>().filter { it.type == UITouchTypePencil && it.estimatedPropertiesExpectingUpdates and UITouchPropertyForce == 0L }.forEach {
             it.estimationUpdateIndex?.let { index -> ink?.update(index.longLongValue, it.force, it.maximumPossibleForce) }
         }
@@ -119,6 +154,14 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
     private fun finish(last: List<PencilSample>, cancelled: Boolean) {
         val pencil = owner?.type == UITouchTypePencil
         val gesture = ink; ink = null; owner = null
+        if (markingPdf) {
+            markingPdf = false
+            if (cancelled || last.isEmpty()) pdf?.cancel() else pdf?.finish(last.last().point)
+        }
+        if (spacingPage) {
+            spacingPage = false
+            if (cancelled || last.isEmpty()) insertSpace?.cancel() else insertSpace?.finish(last.last().point)
+        }
         if (selecting) {
             selecting = false
             if (cancelled || last.isEmpty()) selection.cancel() else {
@@ -148,15 +191,24 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
             CGContextSetLineWidth(context, 1.0); CGContextSetStrokeColorWithColor(context, UIColor.blackColor.CGColor); CGContextStrokeEllipseInRect(context, ring)
         }
         if (editor.tool.selectsItems) selection.place()
-        if (ink == null && !editor.tool.selectsItems) return
-        CGContextSaveGState(context)
-        CGContextScaleCTM(context, space.zoom, space.zoom); CGContextTranslateCTM(context, -space.origin.x, -space.origin.y)
-        if (editor.tool.selectsItems) {
-            val viewport = bounds.useContents { Rect(space.origin.x, space.origin.y, size.width / space.zoom, size.height / space.zoom) }
-            selection.paint(context, space, editor.tool, viewport, editor.session.note?.pages?.size ?: 0)
+        val hasPdfChrome = pdf?.hasVisibleChrome == true
+        val hasInsertSpace = editor.tool == Tool.INSERT_SPACE && insertSpace != null
+        if (ink == null && !editor.tool.selectsItems && !hasPdfChrome && !hasInsertSpace) {
+            pdf?.place()
+            return
         }
-        ink?.preview { page, stroke -> ribbon(context, page, stroke) }
-        CGContextRestoreGState(context)
+        val viewport = bounds.useContents { Rect(space.origin.x, space.origin.y, size.width / space.zoom, size.height / space.zoom) }
+        if (ink != null || editor.tool.selectsItems) {
+            CGContextSaveGState(context)
+            CGContextScaleCTM(context, space.zoom, space.zoom); CGContextTranslateCTM(context, -space.origin.x, -space.origin.y)
+            if (editor.tool.selectsItems) {
+                selection.paint(context, space, editor.tool, viewport, editor.session.note?.pages?.size ?: 0)
+            }
+            ink?.preview { page, stroke -> ribbon(context, page, stroke) }
+            CGContextRestoreGState(context)
+        }
+        if (hasInsertSpace) insertSpace?.paint(context, viewport)
+        if (hasPdfChrome) pdf?.paint(context, viewport) else pdf?.place()
     }
 
     private fun ribbon(context: CGContextRef, page: Int, stroke: Stroke) {

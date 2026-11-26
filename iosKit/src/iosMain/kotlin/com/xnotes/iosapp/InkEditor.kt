@@ -6,7 +6,6 @@ import com.xnotes.core.history.*
 import com.xnotes.core.infinite.AddCanvasItem
 import com.xnotes.core.infinite.EraseSession
 import com.xnotes.core.infinite.Waypoint
-import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.tools.*
 import com.xnotes.edit.PageSpace
@@ -34,6 +33,7 @@ internal class InkEditor(
     val tools = ToolSettings()
     var dark by mutableStateOf(false)
     val finger: Boolean get() = prefs.fingerDrawing
+    val hasPdf: Boolean get() = session.note?.let { doc -> doc.pdfFile != null && doc.pages.any { it.pdfPage != null } } == true
     var warning by mutableStateOf<String?>(null); private set
     var canLeaveProtected by mutableStateOf(false); private set
     /** A write is running off the main thread; editing carries on and the next save waits for it. */
@@ -44,19 +44,23 @@ internal class InkEditor(
     var liveCanvasView: MetalViewport? = null
     var liveCanvasWaypoint: Waypoint? = null
     var selection by mutableStateOf<ItemSelection?>(null)
+    var pdfInteraction by mutableStateOf<PdfPageController?>(null)
+    var insertSpace by mutableStateOf<InsertSpaceController?>(null)
     val selectionClipboard = SelectionClipboard()
     var textSurface by mutableStateOf<TextSurface?>(null)
     fun recordText(command: Command) { if (readOnly) return; history.push(command); edited() }
     val panels = DocumentPanels(this)
-    val canChangePanel get() = !active || selection?.tracking == true
+    val canChangePanel get() = !active || selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true
     private var cancelPointer: (() -> Unit)? = null
     private class PanelCommand(command: Command) : Command by command
 
     fun preparePanelChange(): Boolean {
         if (!canChangePanel) return false
         textSurface?.finishEditing()
-        if (selection?.tracking == true) cancelPointer?.invoke()
+        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true) cancelPointer?.invoke()
         selection?.clear()
+        pdfInteraction?.clear()
+        insertSpace?.cancel()
         return !active
     }
 
@@ -69,7 +73,15 @@ internal class InkEditor(
     private var released = false
     fun attachSurface() { check(!released); surfaces++ }
     fun releaseSurface() { surfaces--; closeIfDone() }
-    fun releaseOwner() { cancelPointer?.invoke(); selection?.clear(); textSurface?.close(); released = true; closeIfDone() }
+    fun releaseOwner() {
+        cancelPointer?.invoke()
+        selection?.clear()
+        pdfInteraction?.clear()
+        insertSpace?.cancel()
+        textSurface?.close()
+        released = true
+        closeIfDone()
+    }
     private fun closeIfDone() { if (surfaces == 0 && released && !saving) session.close() }
 
     fun select(next: Tool) {
@@ -77,11 +89,16 @@ internal class InkEditor(
         if (next != tool) { cancelPointer?.invoke(); if (!active) leaveTool() }
         if (!active) { gestures.manualSelect(next.id); tool = next; popup = null }
     }
-    private fun leaveTool() { selection?.clear(); textSurface?.close() }
+    private fun leaveTool() {
+        selection?.clear()
+        pdfInteraction?.clear()
+        insertSpace?.cancel()
+        textSurface?.close()
+    }
     fun toggleFinger() { if (!active) prefs.updateFingerDrawing(!prefs.fingerDrawing) }
     fun gesture(event: PencilGesture, action: PencilPreferredAction) {
         if (readOnly) return
-        if (selection?.tracking == true) cancelPointer?.invoke()
+        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true) cancelPointer?.invoke()
         val binding = if (event == PencilGesture.DOUBLE_TAP) prefs.doubleTapBinding else prefs.squeezeBinding
         apply(gestures.onGesture(event, action, binding, strokeActive = active))
     }
@@ -112,12 +129,13 @@ internal class InkEditor(
 
     fun replay(undo: Boolean) {
         if (readOnly) return
-        if (selection?.tracking == true) cancelPointer?.invoke()
+        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true) cancelPointer?.invoke()
         textSurface?.settle()
         if (active || !(if (undo) canUndo else canRedo)) return
         if ((if (undo) history.nextUndo else history.nextRedo) is PanelCommand) textSurface?.finishEditing()
         selection?.clear()
         if (undo) history.undo() else history.redo()
+        pdfInteraction?.refreshModels()
         edited(); invalidate?.invoke(); textSurface?.replayed()
     }
 
@@ -132,7 +150,9 @@ internal class InkEditor(
             if (back) leave()
             return
         }
-        if ((back || background) && selection?.tracking == true) cancelPointer?.invoke()
+        if ((back || background) && (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true)) {
+            cancelPointer?.invoke()
+        }
         if (active) { pendingBack = pendingBack || back; pendingBackground = pendingBackground || background; return }
         val text = textSurface
         if (text?.target?.input?.marked != null) {
