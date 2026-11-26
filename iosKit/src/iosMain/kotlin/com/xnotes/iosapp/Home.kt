@@ -27,6 +27,10 @@ import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.kio.KFiles
+import com.xnotes.kio.Uuids
+import com.xnotes.map.NodeId
+import com.xnotes.map.SourceRef
+import com.xnotes.map.source.*
 import com.xnotes.platform.ios.CgImageCodec
 import com.xnotes.platform.ios.CgTextMeasurer
 import com.xnotes.storage.ios.IosStorageLocations
@@ -37,7 +41,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.Path
+import okio.Path.Companion.toPath
 import platform.Foundation.*
+import platform.UIKit.UIPasteboard
 import platform.UIKit.UISceneDidActivateNotification
 import platform.UIKit.UISceneDidEnterBackgroundNotification
 import platform.UIKit.UIView
@@ -62,12 +68,21 @@ private fun DocumentsHome(sceneId: String) {
     val prefs = AppPreferences
     val home = remember(sceneId) { HomeState(prefs = prefs) }
     val lastStore = remember { LastPresentationStore() }
+    val sourceTrip = remember(sceneId) { SourceTrip() }
+    var tripBookmarkId by remember(sceneId) { mutableStateOf<String?>(null) }
+    var pendingMapReturn by remember(sceneId) { mutableStateOf<MapReturn?>(null) }
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf<Path?>(null) }
     var initialPage by remember { mutableIntStateOf(0) }
     val created = remember { CreatedDocument() }
     var recovery by remember { mutableStateOf<LiteRecovery?>(null) }
     val now = { (NSDate().timeIntervalSince1970 * 1000).toLong() }
+
+    fun clearTrip() {
+        sourceTrip.forget()
+        tripBookmarkId = null
+        pendingMapReturn = null
+    }
 
     // Cold-start reopen of the scene's last open clean document, plus expired Trash purge.
     LaunchedEffect(sceneId) {
@@ -97,7 +112,9 @@ private fun DocumentsHome(sceneId: String) {
             scope.launch {
                 val (target, opened) = withContext(Dispatchers.Default) { SceneUrlOpener.resolveIncomingUrl(url, home.current) }
                 if (target != null) {
+                    clearTrip()
                     if (opened != null) created.adopt(opened)
+                    withContext(Dispatchers.Default) { runCatching { documentIndex.record(target) } }
                     home.opened(target, now())
                     initialPage = 0
                     recovery = null
@@ -118,14 +135,87 @@ private fun DocumentsHome(sceneId: String) {
     }
 
     selected?.let { path ->
+        val mapRestoreForThisOpen = pendingMapReturn?.takeIf { it.canvasLocation == path.toString() }
         key(path, recovery) {
-            Viewer(sceneId, path, initialPage, recovery, created, lastStore, dark, background, nameStyle, detailStyle) {
-                lastStore.clear(sceneId)
-                selected = null
-                initialPage = 0
-                recovery = null
-                home.revision++
-            }
+            Viewer(
+                sceneId = sceneId,
+                path = path,
+                initialPage = initialPage,
+                recovery = recovery,
+                created = created,
+                lastStore = lastStore,
+                dark = dark,
+                background = background,
+                nameStyle = nameStyle,
+                detailStyle = detailStyle,
+                restoreMap = mapRestoreForThisOpen,
+                tripBookmarkId = tripBookmarkId,
+                onFollowSource = { _, ref, from, editor ->
+                    scope.launch {
+                        val status = withContext(Dispatchers.Default) {
+                            runCatching { SourceResolver(documentIndex).resolve(ref) }.getOrNull()
+                        }
+                        if (status !is SourceStatus.Ready) {
+                            val key = sourceProblemKey(status) ?: "map2_open_failed"
+                            editor.notice = text(key)
+                            return@launch
+                        }
+                        editor.saveAndThen {
+                            scope.launch {
+                                withContext(Dispatchers.Default) { runCatching { documentIndex.record(path) } }
+                                sourceTrip.leave(from)
+                                tripBookmarkId = from.canvasDocumentId
+                                pendingMapReturn = null
+                                val targetPath = status.location.toPath()
+                                val pageIdx = ((status.pageNumber ?: 1) - 1).coerceAtLeast(0)
+                                home.opened(targetPath, now())
+                                lastStore.save(sceneId, targetPath, pageIdx)
+                                initialPage = pageIdx
+                                recovery = null
+                                selected = targetPath
+                            }
+                        }
+                    }
+                },
+                onBackToMap = { editor ->
+                    val pending = sourceTrip.pending
+                    if (pending != null) {
+                        editor.saveAndThen {
+                            scope.launch {
+                                val actualCanvasId = withContext(Dispatchers.Default) {
+                                    runCatching {
+                                        documentIndex.read(pending.canvasLocation)
+                                            ?.takeIf { it.kind == SourceCatalog.Kind.CANVAS }
+                                            ?.documentId
+                                    }.getOrNull()
+                                }
+                                val check = sourceTrip.back { loc -> actualCanvasId.takeIf { loc == pending.canvasLocation } }
+                                tripBookmarkId = null
+                                when (check) {
+                                    is ReturnCheck.Go -> {
+                                        val targetPath = check.to.canvasLocation.toPath()
+                                        pendingMapReturn = check.to
+                                        home.opened(targetPath, now())
+                                        lastStore.save(sceneId, targetPath, 0)
+                                        initialPage = 0
+                                        recovery = null
+                                        selected = targetPath
+                                    }
+                                    else -> editor.notice = text("map2_map_gone")
+                                }
+                            }
+                        }
+                    }
+                },
+                back = {
+                    clearTrip()
+                    lastStore.clear(sceneId)
+                    selected = null
+                    initialPage = 0
+                    recovery = null
+                    home.revision++
+                },
+            )
         }
         return
     }
@@ -133,23 +223,28 @@ private fun DocumentsHome(sceneId: String) {
         state = home,
         dark = dark,
         open = {
+            clearTrip()
             initialPage = 0
             home.opened(it, now())
             lastStore.save(sceneId, it, 0)
             selected = it
         },
         restore = {
+            clearTrip()
             initialPage = 0
             recovery = it
             selected = it.original
         },
     ) { opened ->
         if (selected != null) false else {
+            clearTrip()
             created.adopt(opened)
+            val createdPath = opened.session.path
+            scope.launch(Dispatchers.Default) { runCatching { documentIndex.record(createdPath) } }
             initialPage = 0
-            home.opened(opened.session.path, now())
-            lastStore.save(sceneId, opened.session.path, 0)
-            selected = opened.session.path
+            home.opened(createdPath, now())
+            lastStore.save(sceneId, createdPath, 0)
+            selected = createdPath
             ActiveDocuments.notifyChange()
             true
         }
@@ -169,6 +264,10 @@ private fun Viewer(
     background: Color,
     nameStyle: TextStyle,
     detailStyle: TextStyle,
+    restoreMap: MapReturn?,
+    tripBookmarkId: String?,
+    onFollowSource: (NodeId, SourceRef, MapReturn, InkEditor) -> Unit,
+    onBackToMap: (InkEditor) -> Unit,
     back: () -> Unit,
 ) {
     var result by remember { mutableStateOf<LiteOpen?>(null) }
@@ -176,6 +275,7 @@ private fun Viewer(
     var editor by remember { mutableStateOf<InkEditor?>(null) }
     var activePage by remember { mutableIntStateOf(initialPage) }
     var leaseEpoch by remember { mutableIntStateOf(0) }
+    var pendingPageIdsCopyIdx by remember { mutableStateOf<Int?>(null) }
 
     val crossLeaseRevision = ActiveDocuments.revision
     LaunchedEffect(crossLeaseRevision, editor) {
@@ -187,6 +287,17 @@ private fun Viewer(
     }
 
     LaunchedEffect(sceneId, path, recovery, leaseEpoch) {
+        val upgradeIdx = pendingPageIdsCopyIdx
+        var upgradeFailed = false
+        if (upgradeIdx != null) {
+            pendingPageIdsCopyIdx = null
+            val upgraded = withContext(Dispatchers.Default) {
+                val ok = store.enablePageIds(path)
+                if (ok) runCatching { documentIndex.record(path) }
+                ok
+            }
+            if (upgraded) activePage = upgradeIdx else upgradeFailed = true
+        }
         val lease = ActiveDocuments.acquire(sceneId, path)
         var owned: LiteOpen? = if (lease.writable) created.take(path) else {
             created.close()
@@ -200,8 +311,31 @@ private fun Viewer(
             }
             result = owned
             editor = (owned as? LiteOpen.Opened)?.let { open ->
+                withContext(Dispatchers.Default) { runCatching { documentIndex.record(path) } }
                 InkEditor(open.session, readOnly = !lease.writable) { back() }.also { ed ->
                     open.session.note?.pages?.getOrNull(activePage)?.let { page -> ed.panels.page = page }
+                    ed.onRequestEnablePageIds = { pageIdx ->
+                        ed.saveAndThen {
+                            activePage = pageIdx
+                            pendingPageIdsCopyIdx = pageIdx
+                            leaseEpoch++
+                        }
+                    }
+                    if (upgradeFailed) {
+                        ed.notice = text("map2_enable_failed")
+                    } else if (upgradeIdx != null) {
+                        val doc = open.session.note
+                        val targetPage = doc?.pages?.getOrNull(upgradeIdx)
+                        if (doc != null && targetPage != null) {
+                            when (val offer = SourceLinks.forPage(doc, targetPage) { Uuids.random() }) {
+                                is PageLinkOffer.Ready -> {
+                                    UIPasteboard.generalPasteboard.string = PageLink.encode(offer.ref)
+                                    ed.notice = text("map2_link_copied")
+                                }
+                                else -> ed.notice = text("map2_enable_failed")
+                            }
+                        }
+                    }
                 }
             }
             awaitCancellation()
@@ -216,6 +350,12 @@ private fun Viewer(
     val model = editor
     if (model != null) {
         SideEffect { model.dark = dark }
+        LaunchedEffect(model.notice) {
+            if (model.notice != null) {
+                delay(3500)
+                model.notice = null
+            }
+        }
         val controller = LocalUIViewController.current
         DisposableEffect(model, controller) {
             val center = NSNotificationCenter.defaultCenter
@@ -231,18 +371,33 @@ private fun Viewer(
         LaunchedEffect(model, model.revision, model.active, model.saving) {
             if (!model.readOnly && model.session.dirty && !model.active && !model.saving) {
                 delay(3000)
-                if (!model.active && !model.saving && model.session.dirty && model.warning == null) model.save()
+                if (!model.active && !model.saving && model.session.dirty && model.warning == null) {
+                    model.saveAndThen {
+                        kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch { runCatching { documentIndex.record(path) } }
+                    }
+                }
             }
         }
     }
+    val openDocId = model?.session?.note?.identity?.documentId ?: model?.session?.canvas?.identity?.documentId
+    val showBackToMap = model != null && tripBookmarkId != null && tripBookmarkId != openDocId
     val shownTitle = if (AppPreferences.showExtensions) path.name else DocumentKind.stripSuffix(path.name)
     Column(Modifier.fillMaxSize().background(background).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        EditorToolbar(shownTitle, model, dark, nameStyle) { if (model == null) back() else model.save(back = true) }
+        EditorToolbar(
+            filename = shownTitle,
+            editor = model,
+            dark = dark,
+            titleStyle = nameStyle,
+            backToMap = if (showBackToMap) ({ onBackToMap(model!!) }) else null,
+        ) { if (model == null) back() else model.save(back = true) }
         val opened = result
         if (model != null) {
             model.warning?.let { message ->
                 BasicText(message, Modifier.padding(horizontal = Space.s12), style = detailStyle)
                 if (model.canLeaveProtected) Action("leave_protected", nameStyle, enabled = !model.active) { model.leaveProtected() }
+            }
+            model.notice?.let { noteMsg ->
+                BasicText(noteMsg, Modifier.padding(horizontal = Space.s16, vertical = Space.s4), style = detailStyle)
             }
         }
         if (model != null && !renderFailed) key(dark, model) {
@@ -250,8 +405,16 @@ private fun Viewer(
                 UIKitView(
                     factory = {
                         try {
-                            val surface: UIView = if (model.session.canvas != null) CanvasView(model, dark) { renderFailed = true }
-                            else PagedView(model, dark, activePage) { renderFailed = true }
+                            val surface: UIView = if (model.session.canvas != null) {
+                                CanvasView(
+                                    editor = model,
+                                    dark = dark,
+                                    restoreMap = restoreMap,
+                                    onFollowMapSource = { node, ref, from -> onFollowSource(node, ref, from, model) },
+                                ) { renderFailed = true }
+                            } else {
+                                PagedView(model, dark, activePage) { renderFailed = true }
+                            }
                             model.attachSurface(); surface
                         } catch (_: Exception) { renderFailed = true; UIView() }
                     },

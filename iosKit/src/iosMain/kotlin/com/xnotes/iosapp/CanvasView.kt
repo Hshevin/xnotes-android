@@ -7,7 +7,11 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.*
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.NightInk
+import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.theme.Space
+import com.xnotes.map.NodeId
+import com.xnotes.map.SourceRef
+import com.xnotes.map.source.MapReturn
 import com.xnotes.map.ui.*
 import com.xnotes.platform.ios.*
 import kotlinx.cinterop.*
@@ -19,7 +23,13 @@ import platform.darwin.NSObject
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal class CanvasView(private val editor: InkEditor, dark: Boolean, private val fail: () -> Unit) : UIView(frame = CGRectZero.readValue()) {
+internal class CanvasView(
+    private val editor: InkEditor,
+    dark: Boolean,
+    private val restoreMap: MapReturn? = null,
+    private val onFollowMapSource: ((NodeId, SourceRef, MapReturn) -> Unit)? = null,
+    private val fail: () -> Unit,
+) : UIView(frame = CGRectZero.readValue()) {
     private val doc = checkNotNull(editor.session.canvas)
     private val metal = CAMetalLayer()
     private val ink = checkNotNull(MetalInk.createOrNull())
@@ -27,7 +37,7 @@ internal class CanvasView(private val editor: InkEditor, dark: Boolean, private 
     private val paper = doc.background.paperColor ?: if (dark) black else white
     private val night = NightInk.enabled(dark, paper)
     private val cache = mutableMapOf<CanvasItem, List<MetalPart>>()
-    private val maps = PanelMapScene(wantsMeshes = true) { cache.remove(it) }
+    private val mapSession = CanvasMapSession(editor, doc, { night }) { cache.remove(it) }
     private val geometry = object : InfiniteDocument.Listener {
         override fun onItemChanged(item: CanvasItem) { cache.remove(item) }
         override fun onItemRemoved(item: CanvasItem) { cache.remove(item) }
@@ -37,6 +47,7 @@ internal class CanvasView(private val editor: InkEditor, dark: Boolean, private 
     private var focus = Pt(0.0, 0.0)
     private val panGesture = UIPanGestureRecognizer(this, NSSelectorFromString("pan:"))
     private val pinchGesture = UIPinchGestureRecognizer(this, NSSelectorFromString("pinch:"))
+    private val blankTapGesture = UITapGestureRecognizer(this, NSSelectorFromString("blankTap:"))
     private val navigationDelegate = object : NSObject(), UIGestureRecognizerDelegateProtocol {
         override fun gestureRecognizer(gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWithGestureRecognizer: UIGestureRecognizer): Boolean =
             setOf(gestureRecognizer, shouldRecognizeSimultaneouslyWithGestureRecognizer) == setOf(panGesture, pinchGesture)
@@ -58,29 +69,65 @@ internal class CanvasView(private val editor: InkEditor, dark: Boolean, private 
         override fun toPage(page: Int, content: Pt) = content
         override fun fromPage(page: Int, local: Pt) = local
     }
-    private val input = InkInput(editor, space) { enabled -> configure(editor.finger); panGesture.enabled = enabled; pinchGesture.enabled = enabled }
+    private val input = InkInput(
+        editor = editor,
+        space = space,
+        panByViewDelta = { dv ->
+            val density = window?.screen?.scale ?: contentScaleFactor
+            view.panByViewport(dv.x * density, dv.y * density)
+            redraw()
+        },
+    ) { enabled -> configure(editor.finger); panGesture.enabled = enabled; pinchGesture.enabled = enabled }
     private val textInput = TextSurface(editor, space) { paper.luminance() < 0.5 }
     private val invalidateItems: () -> Unit = ::refreshItems
 
     init {
+        editor.mapSession = mapSession
+        mapSession.onFollowSource = { node, ref ->
+            onFollowMapSource?.invoke(
+                node,
+                ref,
+                MapReturn(
+                    canvasDocumentId = doc.identity.documentId,
+                    canvasLocation = editor.session.path.toString(),
+                    node = node,
+                    viewX = view.scrollX,
+                    viewY = view.scrollY,
+                    zoom = view.zoom,
+                ),
+            )
+        }
         ink.attach(metal); layer.addSublayer(metal)
         doc.listener = geometry; refreshItems()
         addSubview(input); addSubview(textInput.view)
         addGestureRecognizer(panGesture.apply { allowedTouchTypes = fingerTypes; delegate = navigationDelegate })
         addGestureRecognizer(pinchGesture.apply { allowedTouchTypes = fingerTypes; delegate = navigationDelegate })
+        addGestureRecognizer(blankTapGesture.apply {
+            allowedTouchTypes = fingerTypes
+            cancelsTouchesInView = false
+            delaysTouchesBegan = false
+            delaysTouchesEnded = false
+        })
         configure(editor.finger); editor.invalidate = invalidateItems
         input.layered = LayeredInk({ doc.layers.writable && (doc.layers.entries.size > 1 || doc.map.state.nodes.isNotEmpty()) }) { next ->
             wet = next[0].orEmpty().onEach { it.layerId = doc.layers.activeId }; redraw()
         }
     }
 
+    @ObjCAction fun blankTap(sender: UITapGestureRecognizer) {
+        if (editor.readOnly || editor.finger || editor.tool == Tool.TEXT || editor.active || sender.state != UIGestureRecognizerStateEnded) return
+        val v = sender.locationInView(input).useContents { Pt(x, y) }
+        val content = space.origin + v / space.zoom
+        mapSession.controller.tapBlank(content, mapTool = editor.tool == Tool.MAP)
+    }
+
     private fun refreshItems() {
-        val mapItems = maps.update(doc.map.state, doc.map.collapsed, doc.layers.entries.map { it.id }, night)
-        items = doc.layers.stacked(doc.items + mapItems); setNeedsLayout()
+        items = doc.layers.stacked(doc.items + mapSession.parts); setNeedsLayout()
     }
     fun configure(finger: Boolean) {
         textInput.configure()
-        panGesture.minimumNumberOfTouches = if (finger || !textInput.view.hidden || editor.selection?.tracking == true) 2u else 1u
+        val busy = editor.selection?.tracking == true || mapSession.controller.gestureActive
+        panGesture.minimumNumberOfTouches = if (finger || !textInput.view.hidden || busy) 2u else 1u
         panGesture.maximumNumberOfTouches = 2u
         updateSidebarCover()
     }
@@ -88,7 +135,9 @@ internal class CanvasView(private val editor: InkEditor, dark: Boolean, private 
         view.insetRight = if (editor.panels.shown == Panel.LAYERS) Space.sidebar.value * (window?.screen?.scale ?: contentScaleFactor) else 0.0
     }
     fun close() {
-        textInput.close(); input.close(); if (doc.listener === geometry) doc.listener = null
+        textInput.close(); input.close(); mapSession.close()
+        if (editor.mapSession === mapSession) editor.mapSession = null
+        if (doc.listener === geometry) doc.listener = null
         if (editor.invalidate === invalidateItems) editor.invalidate = null
     }
 
@@ -111,13 +160,21 @@ internal class CanvasView(private val editor: InkEditor, dark: Boolean, private 
         if (first) {
             val live = editor.liveCanvasView
             val saved = doc.lastView
-            if (live != null) {
-                view.scrollX = live.originX; view.scrollY = live.originY; view.zoom = live.scale
-            } else if (saved != null) view.apply(saved) else {
-                val extent = items.map { it.paintBounds() }.reduceOrNull(Rect::union)
-                if (extent == null) view.centerOn(0.0, 0.0) else {
-                    view.fit(extent, minOf(view.widthPx, view.heightPx) * 0.08)
-                    view.zoom = minOf(view.zoom, 4.0 * density); view.centerOn(extent.centerX, extent.centerY)
+            when {
+                restoreMap != null -> {
+                    view.scrollX = restoreMap.viewX; view.scrollY = restoreMap.viewY; view.zoom = restoreMap.zoom
+                    if (mapSession.controller.shown.rectOf(restoreMap.node) != null) mapSession.controller.select(restoreMap.node)
+                }
+                live != null -> {
+                    view.scrollX = live.originX; view.scrollY = live.originY; view.zoom = live.scale
+                }
+                saved != null -> view.apply(saved)
+                else -> {
+                    val extent = items.map { it.paintBounds() }.reduceOrNull(Rect::union)
+                    if (extent == null) view.centerOn(0.0, 0.0) else {
+                        view.fit(extent, minOf(view.widthPx, view.heightPx) * 0.08)
+                        view.zoom = minOf(view.zoom, 4.0 * density); view.centerOn(extent.centerX, extent.centerY)
+                    }
                 }
             }
         }
@@ -143,6 +200,9 @@ internal class CanvasView(private val editor: InkEditor, dark: Boolean, private 
     private fun redraw() {
         textInput.view.setNeedsDisplay()
         if (view.widthPx == 0 || editor.invalidate !== invalidateItems) return
+        val density = window?.screen?.scale ?: contentScaleFactor
+        mapSession.viewportZoomPx = view.zoom
+        mapSession.viewportDensity = density
         val viewport = MetalViewport(view.scrollX, view.scrollY, view.zoom)
         editor.liveCanvasView = viewport
         editor.liveCanvasWaypoint = view.toWaypoint()
@@ -154,16 +214,24 @@ internal class CanvasView(private val editor: InkEditor, dark: Boolean, private 
             grid(area)?.let(parts::add)
             val visible = items.filter { it.paintBounds().intersects(area) }
             cache.keys.retainAll(visible.toSet())
-            val stack = if (wet.isEmpty()) visible else doc.layers.stacked(visible.filterNot { it is MapPart } + wet + visible.filterIsInstance<MapPart>())
+            val stack = when {
+                wet.isEmpty() -> visible
+                editor.writingIntoMapNode -> doc.layers.stacked(visible + wet)
+                else -> doc.layers.stacked(visible.filterNot { it is MapPart } + wet + visible.filterIsInstance<MapPart>())
+            }
             for (item in stack) if (doc.layers.visible(item)) {
                 parts.addAll(if (item in wet) prepare(item) else cache.getOrPut(item) { prepare(item) })
+            }
+            val accent = if (paper.luminance() > 0.5) black else white
+            for (chromePart in mapSession.chromeMeshes(accent)) {
+                parts.add(MetalMesh(chromePart.mesh, chromePart.color, false))
             }
             ink.present(metal, paper, viewport, parts)
         } catch (_: Exception) { fail() }
     }
 
     private fun prepare(item: CanvasItem): List<MetalPart> {
-        val parts = maps.meshes[item] ?: ItemMesher.mesh(item)?.parts
+        val parts = mapSession.meshes[item] ?: ItemMesher.mesh(item)?.parts
         if (parts != null && (item as? Labelled)?.label == null && parts.all { it.pass == InkPass.OPAQUE }) {
             return parts.map { part -> MetalMesh(part.mesh, part.color, night) }
         }

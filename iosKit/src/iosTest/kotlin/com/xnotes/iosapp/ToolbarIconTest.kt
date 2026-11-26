@@ -31,6 +31,7 @@ class ToolbarIconTest {
             "select" to XnotesIcons.select,
             "lasso" to XnotesIcons.lasso,
             "insert_space" to XnotesIcons.insertSpace,
+            "map" to XnotesIcons.mindMap,
             "text" to XnotesIcons.text,
             "markup" to XnotesIcons.markup,
             "undo" to XnotesIcons.undo,
@@ -52,7 +53,7 @@ class ToolbarIconTest {
             assertTrue(text(button.labelKey).isNotBlank())
         }
         assertEquals(
-            listOf(Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO, Tool.INSERT_SPACE, Tool.TEXT, Tool.MARKUP),
+            listOf(Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO, Tool.INSERT_SPACE, Tool.MAP, Tool.TEXT, Tool.MARKUP),
             ToolbarButton.entries.mapNotNull { it.tool },
         )
     }
@@ -65,6 +66,10 @@ class ToolbarIconTest {
         assertFalse(ToolbarButton.MARKUP.visibleFor(canvas = false, hasPdf = false))
         assertTrue(ToolbarButton.MARKUP.visibleFor(canvas = false, hasPdf = true))
         assertFalse(ToolbarButton.MARKUP.visibleFor(canvas = true, hasPdf = true))
+
+        assertFalse(ToolbarButton.MAP.visibleFor(canvas = false, hasPdf = false))
+        assertFalse(ToolbarButton.MAP.visibleFor(canvas = false, hasPdf = true))
+        assertTrue(ToolbarButton.MAP.visibleFor(canvas = true, hasPdf = false))
     }
 
     @Test fun strokeIconsKeepTheirViewportAndHighlighterCompositing() {

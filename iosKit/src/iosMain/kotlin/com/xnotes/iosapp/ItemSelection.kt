@@ -9,6 +9,7 @@ import com.xnotes.core.model.*
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
+import com.xnotes.map.ui.MapPasteboard
 import com.xnotes.platform.ios.CgTextMeasurer
 import kotlin.math.atan2
 
@@ -31,7 +32,8 @@ internal class ItemSelection(private val editor: InkEditor, private val space: I
     val tracking get() = down != null
     private var destination by mutableStateOf<Pt?>(null)
     private var clipboard by editor.selectionClipboard::items
-    val canPaste get() = clipboard.isNotEmpty() && destination?.let(space::pageAt)?.let(space::writable) == true
+    val canPaste get() = (clipboard.isNotEmpty() || (canvas != null && MapPasteboard.fragment != null)) &&
+        destination?.let(space::pageAt)?.let(space::writable) == true
     /** Where the floating bar points, in view points: the frame and its grip, or the paste spot; null while a drag is under way. */
     var anchor by mutableStateOf<Rect?>(null); private set
 
@@ -141,7 +143,10 @@ internal class ItemSelection(private val editor: InkEditor, private val space: I
             if (edits.isNotEmpty()) transfer()?.let(edits::add)
             edits.oneEdit()
         } else {
-            select(if (moved) enclosed() else pick(at)); null
+            select(if (moved) enclosed() else pick(at))
+            if (members.isNotEmpty()) editor.mapSession?.controller?.clearSelection()
+            else if (!moved) editor.mapSession?.controller?.tapBlank(at, mapTool = false)
+            null
         }
         destination = members.firstOrNull()?.let { space.fromPage(it.pageIndex, it.item.centroid()) } ?: at
         reset(); editor.end(command, false); redraw()
@@ -223,6 +228,7 @@ internal class ItemSelection(private val editor: InkEditor, private val space: I
 
     fun copy() {
         if (editor.active || !validMembers()) return
+        MapPasteboard.fragment = null
         clipboard = members.map(Selected::item).deepCopyAll(CgTextMeasurer).onEachIndexed { index, clone ->
             val origin = offset(members[index].pageIndex); clone.translate(origin.x, origin.y)
         }
@@ -230,6 +236,12 @@ internal class ItemSelection(private val editor: InkEditor, private val space: I
 
     fun insert(duplicate: Boolean) {
         if (editor.active) return
+        if (!duplicate && canvas != null && clipboard.isEmpty() && MapPasteboard.fragment != null) {
+            val at = destination ?: return
+            if (space.writable(0)) editor.mapSession?.pasteAt(at)
+            destination = null; place(); redraw()
+            return
+        }
         val copies = if (duplicate) {
             if (!validMembers()) return
             val clones = members.map(Selected::item).deepCopyAll(CgTextMeasurer)

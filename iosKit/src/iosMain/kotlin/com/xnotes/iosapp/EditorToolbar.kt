@@ -4,16 +4,20 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -23,11 +27,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.icons.StrokeIcons
 import com.xnotes.iosapp.ui.icons.XnotesIcons
+import com.xnotes.iosapp.ui.theme.MenuSize
+import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
+import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
 
@@ -42,6 +51,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     SELECT(Tool.SELECT, XnotesIcons.select),
     LASSO(Tool.LASSO, XnotesIcons.lasso),
     INSERT_SPACE(Tool.INSERT_SPACE, XnotesIcons.insertSpace),
+    MAP(Tool.MAP, XnotesIcons.mindMap),
     TEXT(Tool.TEXT, XnotesIcons.text),
     MARKUP(Tool.MARKUP, XnotesIcons.markup),
     UNDO("undo", XnotesIcons.undo),
@@ -63,6 +73,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
         PEN, HIGHLIGHTER, ERASER, SELECT, LASSO, TEXT -> true
         INSERT_SPACE -> !canvas
         MARKUP -> !canvas && hasPdf
+        MAP -> canvas
         BACK, PAGES, CONTENTS, LAYERS, UNDO, REDO,
         DELETE, CUT, COPY, PASTE, DUPLICATE,
         BOLD, ITALIC, LIST, SETTINGS -> false
@@ -70,10 +81,35 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
 }
 
 @Composable
-internal fun EditorToolbar(filename: String, editor: InkEditor?, dark: Boolean, titleStyle: TextStyle, back: () -> Unit) {
+internal fun EditorToolbar(
+    filename: String,
+    editor: InkEditor?,
+    dark: Boolean,
+    titleStyle: TextStyle,
+    backToMap: (() -> Unit)? = null,
+    back: () -> Unit,
+) {
     val palette = ToolbarPalette.forTheme(dark)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         ToolbarIcon(ToolbarButton.BACK, palette, onClick = back)
+        if (backToMap != null) {
+            val pill = RoundedCornerShape(Space.s8)
+            Row(
+                Modifier.padding(end = Space.s8).heightIn(min = MinTouchTarget).clip(pill)
+                    .background(palette.fill).border(MenuSize.hairline, palette.border, pill)
+                    .clickable(enabled = editor?.active != true, role = Role.Button, onClick = backToMap)
+                    .padding(horizontal = Space.s12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s6),
+            ) {
+                Image(XnotesIcons.mindMap, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(palette.text))
+                BasicText(
+                    text("map2_back_to_map"),
+                    maxLines = 1,
+                    style = titleStyle.copy(fontSize = TextSize.body, fontWeight = FontWeight.Medium),
+                )
+            }
+        }
         val titleWidth = if (editor == null) Modifier.weight(1f) else Modifier.widthIn(max = ToolbarSize.maxFilename)
         BasicText(
             filename, titleWidth.padding(end = Space.s12),

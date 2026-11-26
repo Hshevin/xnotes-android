@@ -147,8 +147,34 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
                 }
                 ToolPopup.MARKUP -> MarkupPopupSection(editor, palette, style)
                 ToolPopup.INSERT_SPACE -> InsertSpacePopupSection(editor, palette, style)
+                ToolPopup.MAP -> {
+                    val mapSession = editor.mapSession
+                    if (mapSession != null) {
+                        SwitchRow("map2_connect_topic", mapSession.relatingMode, !editor.active, palette, style) {
+                            mapSession.relatingMode = !mapSession.relatingMode
+                        }
+                        if (com.xnotes.map.ui.MapPasteboard.fragment != null) {
+                            Spacer(Modifier.height(Space.s4))
+                            ModeChip("selection_paste", false, palette, style) {
+                                val view = editor.liveCanvasView
+                                val density = 2.0
+                                val center = if (view != null) com.xnotes.core.geometry.Pt(view.originX + 200.0 / (view.scale / density).coerceAtLeast(0.1), view.originY + 200.0 / (view.scale / density).coerceAtLeast(0.1))
+                                    else com.xnotes.core.geometry.Pt.ZERO
+                                mapSession.pasteAt(center)
+                                editor.popup = null
+                            }
+                        }
+                    }
+                }
                 ToolPopup.SETTINGS -> {
                     SwitchRow("finger_drawing", editor.finger, !editor.active, palette, style) { editor.toggleFinger() }
+                    if (editor.session.canvas != null) {
+                        Spacer(Modifier.height(Space.s8))
+                        ModeChip("map2_copy_canvas_link", false, palette, style) {
+                            copyOpenCanvasLink(editor)
+                            editor.popup = null
+                        }
+                    }
                     if (editor.session.note != null) {
                         Spacer(Modifier.height(Space.s8))
                         Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))

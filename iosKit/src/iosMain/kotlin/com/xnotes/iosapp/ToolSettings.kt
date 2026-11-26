@@ -18,6 +18,7 @@ internal enum class ToolPopup(val tool: Tool?) {
     ERASER(Tool.ERASER),
     MARKUP(Tool.MARKUP),
     INSERT_SPACE(Tool.INSERT_SPACE),
+    MAP(Tool.MAP),
     SETTINGS(null);
 
     companion object { fun of(tool: Tool) = entries.firstOrNull { it.tool == tool } }

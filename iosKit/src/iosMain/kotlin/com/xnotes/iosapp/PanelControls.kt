@@ -74,6 +74,7 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
         surface()
         SelectionMenu(editor, palette)
         PdfMarkupChrome(editor, palette)
+        CanvasMapChrome(editor, palette)
         val panel = editor.panels.shown ?: return@Box
         Column(Modifier.align(Alignment.CenterEnd).width(Space.sidebar).fillMaxHeight()
             .background(if (dark) Color.Black else Color.White).border(Dp.Hairline, Color.Gray)
@@ -97,14 +98,30 @@ private fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle, palett
     val page = panels.page?.takeIf(rows::contains) ?: rows.first()
     val enabled = editor.canChangePanel
     var deleting by remember(page, revision) { mutableStateOf(false) }
+    var confirmEnablePageIds by remember(page, revision) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         BasicText(text("pages") + " · ${rows.indexOf(page) + 1}/${rows.size}", style = style)
-        if (!editor.readOnly) {
-            Row {
+        Row {
+            PanelIconAction(text("map2_copy_page_link"), XnotesIcons.link, enabled, palette) {
+                copyOpenPageLink(editor, page) { confirmEnablePageIds = true }
+            }
+            if (!editor.readOnly) {
                 PanelIconAction(text("rotate_left"), XnotesIcons.rotateLeft, enabled, palette) { panels.turnPage(-1) }
                 PanelIconAction(text("rotate_right"), XnotesIcons.rotateRight, enabled, palette) { panels.turnPage(1) }
             }
         }
+    }
+    if (confirmEnablePageIds) {
+        EnablePageIdsDialog(
+            palette = palette,
+            style = style,
+            onDismiss = { confirmEnablePageIds = false },
+            onConfirm = {
+                confirmEnablePageIds = false
+                val idx = rows.indexOf(page).coerceAtLeast(0)
+                editor.onRequestEnablePageIds?.invoke(idx)
+            },
+        )
     }
     if (!editor.readOnly) {
         Row {

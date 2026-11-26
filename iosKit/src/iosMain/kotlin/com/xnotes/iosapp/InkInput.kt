@@ -25,8 +25,12 @@ internal interface InkSpace : PageSpace {
 
 internal val fingerTypes = listOf(UITouchTypeDirect)
 
-internal class InkInput(private val editor: InkEditor, private val space: InkSpace,
-                        private val navigate: (Boolean) -> Unit) : UIView(frame = CGRectZero.readValue()) {
+internal class InkInput(
+    private val editor: InkEditor,
+    private val space: InkSpace,
+    private val panByViewDelta: ((Pt) -> Unit)? = null,
+    private val navigate: (Boolean) -> Unit,
+) : UIView(frame = CGRectZero.readValue()) {
     private var owner: UITouch? = null
     private var ink: InkGesture? = null
     var layered: LayeredInk? = null
@@ -39,6 +43,10 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
     private var selecting = false
     private var markingPdf = false
     private var spacingPage = false
+    private var mapOperating = false
+    private var mapBlankStartView: Pt? = null
+    private var mapBlankLastView: Pt? = null
+    private var mapBlankPanned = false
     private val pencilDelegate = object : NSObject(), UIPencilInteractionDelegateProtocol {
         override fun pencilInteraction(interaction: UIPencilInteraction, didReceiveTap: UIPencilInteractionTap) {
             editor.gesture(PencilGesture.DOUBLE_TAP, preferred(UIPencilInteraction.preferredTapAction))
@@ -69,27 +77,57 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
         .orEmpty().ifEmpty { listOf(touch) }.map(::sample)
     private fun predicted(touch: UITouch, event: UIEvent?) = event?.predictedTouchesForTouch(touch)?.filterIsInstance<UITouch>().orEmpty().map(::sample)
 
+    private val specialTracking: Boolean
+        get() = selecting || markingPdf || spacingPage || mapOperating || mapBlankStartView != null
+
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {
-        if (detached || editor.readOnly || editor.tool == Tool.TEXT || (owner?.type == UITouchTypePencil && !selecting && !markingPdf && !spacingPage)) return
+        if (detached || editor.readOnly || editor.tool == Tool.TEXT || (owner?.type == UITouchTypePencil && !specialTracking)) return
         val candidates = touches.filterIsInstance<UITouch>()
         val pencil = candidates.firstOrNull { it.type == UITouchTypePencil }
         val fingers = withEvent?.touchesForView(this)?.filterIsInstance<UITouch>().orEmpty().count { it.type == UITouchTypeDirect }
-        if (fingers >= 2 && (editor.tool.selectsItems || editor.tool == Tool.MARKUP || editor.tool == Tool.INSERT_SPACE)) {
-            if (selecting || markingPdf || spacingPage) finish(emptyList(), true)
+        if (fingers >= 2 && (editor.tool.selectsItems || editor.tool == Tool.MARKUP || editor.tool == Tool.INSERT_SPACE || mapOperating || mapBlankStartView != null)) {
+            if (specialTracking) finish(emptyList(), true)
             return
         }
-        if ((selecting || markingPdf || spacingPage) && owner?.type == UITouchTypePencil) return
+        if (specialTracking && owner?.type == UITouchTypePencil) return
         if (owner != null && (pencil != null || fingers > 1)) finish(emptyList(), true)
-        val next = pencil ?: candidates.singleOrNull { it.type == UITouchTypeDirect && fingers == 1 && editor.finger } ?: return
+
+        val singleFinger = candidates.singleOrNull { it.type == UITouchTypeDirect && fingers == 1 }
+        val map = editor.mapSession
+        if (owner == null && !editor.active && map != null) {
+            val probe = pencil ?: singleFinger
+            if (probe != null) {
+                val firstPoint = actual(probe, withEvent).first().point
+                if (map.pressFromInput(firstPoint, finger = pencil == null)) {
+                    owner = probe; hover = null; mapOperating = true
+                    editor.begin(::cancelPointer)
+                    navigate(false)
+                    setNeedsDisplay()
+                    return
+                }
+            }
+        }
+
+        val next = pencil ?: singleFinger?.takeIf { editor.finger } ?: return
         if (owner != null || editor.active) return
         val batch = actual(next, withEvent)
+
+        if (editor.tool == Tool.MAP) {
+            val viewPt = next.locationInView(this).useContents { Pt(x, y) }
+            owner = next; hover = null
+            mapBlankStartView = viewPt
+            mapBlankLastView = viewPt
+            mapBlankPanned = false
+            editor.begin(::cancelPointer)
+            if (pencil != null) navigate(false)
+            return
+        }
         if (editor.tool == Tool.MARKUP) {
             val ctrl = pdf ?: return
             owner = next; hover = null; markingPdf = true
             if (pencil != null) navigate(false)
             ctrl.begin(batch.first().point, ::cancelPointer)
             if (!ctrl.tracking) {
-                // NoteIcon tap opened modal immediately without holding an active drag.
                 markingPdf = false; owner = null; if (pencil != null) navigate(true)
             }
             setNeedsDisplay()
@@ -117,6 +155,21 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
 
     override fun touchesMoved(touches: Set<*>, withEvent: UIEvent?) {
         val touch = owner?.takeIf { it in touches } ?: return
+        if (mapOperating) {
+            editor.mapSession?.moveFromInput(actual(touch, withEvent).last().point)
+            return
+        }
+        val blankStart = mapBlankStartView
+        if (blankStart != null) {
+            val nowView = touch.locationInView(this).useContents { Pt(x, y) }
+            if (!mapBlankPanned && blankStart.distanceTo(nowView) >= 6.0) mapBlankPanned = true
+            if (mapBlankPanned) {
+                val prev = mapBlankLastView ?: nowView
+                panByViewDelta?.invoke(Pt(nowView.x - prev.x, nowView.y - prev.y))
+            }
+            mapBlankLastView = nowView
+            return
+        }
         if (markingPdf) {
             pdf?.move(actual(touch, withEvent).last().point)
             return
@@ -135,7 +188,7 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
     }
 
     override fun touchesEstimatedPropertiesUpdated(touches: Set<*>) {
-        if (owner?.type != UITouchTypePencil || markingPdf || spacingPage) return
+        if (owner?.type != UITouchTypePencil || specialTracking) return
         touches.filterIsInstance<UITouch>().filter { it.type == UITouchTypePencil && it.estimatedPropertiesExpectingUpdates and UITouchPropertyForce == 0L }.forEach {
             it.estimationUpdateIndex?.let { index -> ink?.update(index.longLongValue, it.force, it.maximumPossibleForce) }
         }
@@ -152,8 +205,22 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
     }
 
     private fun finish(last: List<PencilSample>, cancelled: Boolean) {
-        val pencil = owner?.type == UITouchTypePencil
+        val wasOwned = owner != null
         val gesture = ink; ink = null; owner = null
+        if (mapOperating) {
+            mapOperating = false
+            if (cancelled || last.isEmpty()) editor.mapSession?.cancelFromInput()
+            else editor.mapSession?.releaseFromInput(last.last().point)
+            editor.end(null, cancelled)
+        }
+        if (mapBlankStartView != null) {
+            val panned = mapBlankPanned
+            mapBlankStartView = null; mapBlankLastView = null; mapBlankPanned = false
+            if (!cancelled && !panned && last.isNotEmpty()) {
+                editor.mapSession?.controller?.tapBlank(last.last().point, mapTool = true)
+            }
+            editor.end(null, cancelled)
+        }
         if (markingPdf) {
             markingPdf = false
             if (cancelled || last.isEmpty()) pdf?.cancel() else pdf?.finish(last.last().point)
@@ -171,7 +238,7 @@ internal class InkInput(private val editor: InkEditor, private val space: InkSpa
         }
         layered?.update(null)
         gesture?.finish(last, cancelled)
-        if (pencil && !detached) navigate(true)
+        if (wasOwned && !detached) navigate(true)
         setNeedsDisplay()
     }
 

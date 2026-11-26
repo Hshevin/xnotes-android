@@ -10,6 +10,7 @@ import com.xnotes.core.model.Stroke
 import com.xnotes.core.tools.*
 import com.xnotes.edit.PageSpace
 import com.xnotes.edit.PagedStrokeCapture
+import com.xnotes.map.NodeId
 import com.xnotes.pen.pencil.*
 import com.xnotes.platform.ios.MetalViewport
 import com.xnotes.storage.lite.*
@@ -22,42 +23,67 @@ internal class InkEditor(
     private val prefs: IosPreferencesState = AppPreferences,
     private val leave: () -> Unit,
 ) {
-    private val history = History()
+    internal val history = History()
     private val gestures = PencilGestures(Tool.PEN.id)
     var tool by mutableStateOf(Tool.PEN); private set
     var active by mutableStateOf(false); private set
     var revision by mutableIntStateOf(0); private set
     var canUndo by mutableStateOf(false); private set
     var canRedo by mutableStateOf(false); private set
+
+    init {
+        history.onPush = { cmd ->
+            if (cmd is com.xnotes.map.MapStateCommand && !readOnly) {
+                session.markEdited()
+                revision++
+                canUndo = true
+                canRedo = false
+                canLeaveProtected = false
+                warning = null
+                invalidate?.invoke()
+            }
+        }
+    }
     var popup by mutableStateOf<ToolPopup?>(null)
     val tools = ToolSettings()
     var dark by mutableStateOf(false)
     val finger: Boolean get() = prefs.fingerDrawing
     val hasPdf: Boolean get() = session.note?.let { doc -> doc.pdfFile != null && doc.pages.any { it.pdfPage != null } } == true
     var warning by mutableStateOf<String?>(null); private set
+    var notice by mutableStateOf<String?>(null)
     var canLeaveProtected by mutableStateOf(false); private set
     /** A write is running off the main thread; editing carries on and the next save waits for it. */
     var saving by mutableStateOf(false); private set
     private var pendingBack = false
     private var pendingBackground = false
+    private var pendingAfterSave: (() -> Unit)? = null
     var invalidate: (() -> Unit)? = null
     var liveCanvasView: MetalViewport? = null
     var liveCanvasWaypoint: Waypoint? = null
     var selection by mutableStateOf<ItemSelection?>(null)
     var pdfInteraction by mutableStateOf<PdfPageController?>(null)
     var insertSpace by mutableStateOf<InsertSpaceController?>(null)
+    var mapSession by mutableStateOf<CanvasMapSession?>(null)
+    var writingIntoMapNode by mutableStateOf(false)
+    var onRequestEnablePageIds: ((Int) -> Unit)? = null
     val selectionClipboard = SelectionClipboard()
     var textSurface by mutableStateOf<TextSurface?>(null)
+
     fun recordText(command: Command) { if (readOnly) return; history.push(command); edited() }
+    internal fun syncHistoryFromMap() { if (readOnly) return; edited(); invalidate?.invoke() }
+
     val panels = DocumentPanels(this)
-    val canChangePanel get() = !active || selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true
+    val canChangePanel get() = !active || selection?.tracking == true || pdfInteraction?.tracking == true ||
+        insertSpace?.tracking == true || mapSession?.controller?.gestureActive == true
     private var cancelPointer: (() -> Unit)? = null
     private class PanelCommand(command: Command) : Command by command
 
     fun preparePanelChange(): Boolean {
         if (!canChangePanel) return false
         textSurface?.finishEditing()
-        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true) cancelPointer?.invoke()
+        mapSession?.controller?.commitTitle()
+        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
+            mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
         selection?.clear()
         pdfInteraction?.clear()
         insertSpace?.cancel()
@@ -66,7 +92,9 @@ internal class InkEditor(
 
     fun editPanel(edit: () -> Command?): Boolean {
         if (readOnly || !preparePanelChange()) return false
-        edit()?.let { history.push(PanelCommand(it)) }; edited(); invalidate?.invoke()
+        edit()?.let { history.push(PanelCommand(it)) }; edited()
+        mapSession?.reprojectForLayersOrTheme()
+        invalidate?.invoke()
         return true
     }
     private var surfaces = 0
@@ -78,6 +106,7 @@ internal class InkEditor(
         selection?.clear()
         pdfInteraction?.clear()
         insertSpace?.cancel()
+        mapSession?.controller?.commitTitle()
         textSurface?.close()
         released = true
         closeIfDone()
@@ -93,12 +122,15 @@ internal class InkEditor(
         selection?.clear()
         pdfInteraction?.clear()
         insertSpace?.cancel()
+        mapSession?.relatingMode = false
+        mapSession?.controller?.commitTitle()
         textSurface?.close()
     }
     fun toggleFinger() { if (!active) prefs.updateFingerDrawing(!prefs.fingerDrawing) }
     fun gesture(event: PencilGesture, action: PencilPreferredAction) {
         if (readOnly) return
-        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true) cancelPointer?.invoke()
+        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
+            mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
         val binding = if (event == PencilGesture.DOUBLE_TAP) prefs.doubleTapBinding else prefs.squeezeBinding
         apply(gestures.onGesture(event, action, binding, strokeActive = active))
     }
@@ -117,6 +149,7 @@ internal class InkEditor(
 
     fun begin(cancel: (() -> Unit)? = null) { check(!active && !readOnly); cancelPointer = cancel; active = true; revision++ }
     fun end(command: Command?, cancelled: Boolean) {
+        writingIntoMapNode = false
         if (command != null) {
             if (cancelled || readOnly) command.undo() else { history.push(command); edited() }
             invalidate?.invoke()
@@ -124,18 +157,21 @@ internal class InkEditor(
         cancelPointer = null; active = false
         if (cancelled) revision++
         apply(gestures.onStrokeEnd(cancelled))
-        if (pendingBack || pendingBackground) save(pendingBack, pendingBackground)
+        if (pendingBack || pendingBackground || pendingAfterSave != null) save(pendingBack, pendingBackground)
     }
 
     fun replay(undo: Boolean) {
         if (readOnly) return
-        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true) cancelPointer?.invoke()
+        if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
+            mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
         textSurface?.settle()
+        mapSession?.controller?.settleForHistory()
         if (active || !(if (undo) canUndo else canRedo)) return
         if ((if (undo) history.nextUndo else history.nextRedo) is PanelCommand) textSurface?.finishEditing()
         selection?.clear()
         if (undo) history.undo() else history.redo()
         pdfInteraction?.refreshModels()
+        mapSession?.syncAfterUndoRedo()
         edited(); invalidate?.invoke(); textSurface?.replayed()
     }
 
@@ -145,14 +181,27 @@ internal class InkEditor(
         canLeaveProtected = false; warning = null
     }
 
+    fun saveAndThen(after: () -> Unit) {
+        if (readOnly) {
+            after()
+            return
+        }
+        mapSession?.controller?.commitTitle()
+        pendingAfterSave = after
+        save()
+    }
+
     fun save(back: Boolean = false, background: Boolean = false) {
         if (readOnly) {
             if (back) leave()
             return
         }
-        if ((back || background) && (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true)) {
+        if ((back || background || pendingAfterSave != null) &&
+            (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
+                mapSession?.controller?.gestureActive == true)) {
             cancelPointer?.invoke()
         }
+        if (back || background || pendingAfterSave != null) mapSession?.controller?.commitTitle()
         if (active) { pendingBack = pendingBack || back; pendingBackground = pendingBackground || background; return }
         val text = textSurface
         if (text?.target?.input?.marked != null) {
@@ -176,7 +225,6 @@ internal class InkEditor(
     }
 
     private fun finishSave(result: LiteSave?, back: Boolean, background: Boolean) {
-        // Edits made while the file was being written stay unsaved; going to the background keeps them in a private copy.
         val recovery = if (background && !released && session.dirty) session.beginRecovery() else null
         if (recovery == null) return report(result, back, recovered = false)
         saving = true
@@ -201,8 +249,17 @@ internal class InkEditor(
             !canLeaveProtected -> text("save_unverified") + " " + displayPath
             else -> text(if (result is LiteSave.Conflict) "save_conflict" else "save_failed") + " " + displayPath
         }
+        if (result != LiteSave.Saved) pendingAfterSave = null
         if (released) return closeIfDone()
-        if (back && result == LiteSave.Saved && !session.dirty) return leave()
+        if (result == LiteSave.Saved && !session.dirty) {
+            val after = pendingAfterSave
+            if (after != null) {
+                pendingAfterSave = null
+                after()
+                return
+            }
+            if (back) return leave()
+        }
         if (pendingBack || pendingBackground || (back && result == LiteSave.Saved)) save(pendingBack || back, pendingBackground)
     }
 
@@ -217,15 +274,26 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     private var finished = false
     private val capture = PagedStrokeCapture(space)
     private val retired = mutableListOf<PagedStrokeCapture.Segment>()
-    private val canvasEraser = if (tool == Tool.ERASER) session.canvas?.let(::EraseSession) else null
+    private val canvasEraser = if (tool == Tool.ERASER) session.canvas?.let { EraseSession(it, editor.mapSession?.newInkEraser()) } else null
     private val pagedEraser = if (tool == Tool.ERASER) session.note?.let(::PageEraser) else null
+    private var mapNodeTarget: NodeId? = null
+    private var mapNodeStart: Pt? = null
 
     fun begin(sample: PencilSample, cancel: () -> Unit = { finish(emptyList(), true) }) {
         editor.begin(cancel)
         val first = feed.begin(sample)
         val point = Pt(first.x, first.y)
-        if (tool == Tool.ERASER) { if (erase(point)) editor.invalidate?.invoke() }
-        else capture.begin(point, first.pressure, tool, config, first.timeMs, space.zoom)
+        if (tool == Tool.ERASER) {
+            if (erase(point)) editor.invalidate?.invoke()
+        } else {
+            if (session.canvas != null && tool.isStroke) {
+                val target = editor.mapSession?.controller?.inkTarget(point)
+                mapNodeTarget = target
+                mapNodeStart = if (target != null) point else null
+                editor.writingIntoMapNode = target != null
+            }
+            capture.begin(point, first.pressure, tool, config, first.timeMs, space.zoom)
+        }
     }
 
     fun move(actual: List<PencilSample>, predicted: List<PencilSample>) { if (!finished) accept(feed.move(actual, predicted)) }
@@ -236,17 +304,22 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
 
     fun preview(draw: (Int, Stroke) -> Unit) {
         if (finished) return
-        retired.forEach { draw(it.page, it.stroke) }
+        fun emit(page: Int, stroke: Stroke) {
+            val start = mapNodeStart
+            val shown = if (start != null) editor.mapSession?.clippedWetStroke(start, stroke) ?: stroke else stroke
+            draw(page, shown)
+        }
+        retired.forEach { emit(it.page, it.stroke) }
         val live = capture.live ?: return
         val page = checkNotNull(capture.page)
-        draw(page, live)
+        emit(page, live)
         val tail = feed.wetTail()
         if (tail.isEmpty()) return
         val last = live.samples.last()
         val preview = PagedStrokeCapture(space)
         preview.beginOnPage(page, space.fromPage(page, last.pos), last.pressure, tool, live.config, tail.first().timeMs, live.speedScale)
-        tail.forEach { sample -> preview.move(Pt(sample.x, sample.y), sample.pressure, sample.timeMs, force = true)?.let { draw(it.fromPage, it.retired) } }
-        draw(checkNotNull(preview.page), checkNotNull(preview.live))
+        tail.forEach { sample -> preview.move(Pt(sample.x, sample.y), sample.pressure, sample.timeMs, force = true)?.let { emit(it.fromPage, it.retired) } }
+        emit(checkNotNull(preview.page), checkNotNull(preview.live))
     }
 
     private fun accept(points: List<PencilFeed.Released>, up: Boolean = false) {
@@ -270,15 +343,27 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     fun finish(last: List<PencilSample>, cancelled: Boolean) {
         if (finished) return
         finished = true
+        val targetNode = mapNodeTarget
+        mapNodeTarget = null; mapNodeStart = null
         val command = if (cancelled) {
             feed.cancel(); capture.cancel(); null
         } else {
             accept(feed.end(last), up = true)
-            val additions = capture.finish().filter { space.writable(it.page) }.map { (stroke, index) ->
-                stroke.trimToSize()
-                (session.note?.let { AddItem(it.pages[index], stroke) } ?: AddCanvasItem(checkNotNull(session.canvas), stroke)).also { it.redo() }
+            val segments = capture.finish().filter { space.writable(it.page) }
+            if (targetNode != null && editor.mapSession != null) {
+                val mapCtrl = editor.mapSession!!.controller
+                segments.forEach { (stroke, _) ->
+                    stroke.trimToSize()
+                    mapCtrl.writeInk(targetNode, stroke)
+                }
+                null
+            } else {
+                val additions = segments.map { (stroke, index) ->
+                    stroke.trimToSize()
+                    (session.note?.let { AddItem(it.pages[index], stroke) } ?: AddCanvasItem(checkNotNull(session.canvas), stroke)).also { it.redo() }
+                }
+                additions.takeIf { it.isNotEmpty() }?.let(::CompositeCommand)
             }
-            additions.takeIf { it.isNotEmpty() }?.let(::CompositeCommand)
         }
         editor.end(command ?: canvasEraser?.buildCommand() ?: pagedEraser?.command(), cancelled)
     }
