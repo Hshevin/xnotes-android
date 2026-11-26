@@ -135,7 +135,7 @@ int32_t Codepoint(unsigned int u, bool hyphen) {
     // PDFium swaps a hyphen that ends a line, a hyphen-minus or soft hyphen, for U+0002.
     if (hyphen) return '-';
     switch (u) {
-        case 0x2: case 0x3: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: case 0x98: case 0xFFFE:
+        case 0x2: case 0x3: case 0x93: case 0x94: case 0x96: case 0x97: case 0x98: case 0xFFFE:
             return 0;
         default:
             break;
