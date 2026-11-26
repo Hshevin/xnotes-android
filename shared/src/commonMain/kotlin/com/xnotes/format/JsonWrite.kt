@@ -64,6 +64,12 @@ class JsonWrite(private val out: JsonOutput) {
         return this
     }
 
+    fun value(v: Long): JsonWrite {
+        element()
+        out.write(v.toString())
+        return this
+    }
+
     fun value(v: Int): JsonWrite {
         element()
         out.write(v.toString())

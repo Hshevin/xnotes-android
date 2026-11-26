@@ -49,6 +49,9 @@ class BundleHeader private constructor(
             check(!cancelled()) {"Bundle header cancelled"}
             val directory=ZipTail.read(channel, allowComment = true) ?: return null
             check(!cancelled())
+            return read(channel, directory, cancelled)
+        }
+        internal fun read(channel: PositionedFile, directory: ZipTail.Directory, cancelled: () -> Boolean = { false }): BundleHeader? {
             if (directory.entries.any { it.name == AnchorMetadata.ENTRY }) require(directory.entries.none { it.name == "manifest.json" && it.size > AnchorManifest.MAX_BYTES })
             val identities=directory.entries.filter {it.name==BundleIdentity.ENTRY}
             val anchors=directory.entries.filter {it.name==AnchorMetadata.ENTRY}

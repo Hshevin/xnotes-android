@@ -45,7 +45,15 @@ kotlin {
         compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
     iosArm64()
-    iosSimulatorArm64()
+    iosSimulatorArm64 {
+        // Simulator securityd reads entitlements from the executable's Mach-O section.
+        // Give the standalone Kotlin test executable its own private keychain group.
+        binaries.getTest("DEBUG").apply {
+            val entitlements = project.file("src/iosTest/Keychain.entitlements")
+            linkerOpts("-sectcreate", "__TEXT", "__entitlements", entitlements.absolutePath)
+            linkTaskProvider.configure { inputs.file(entitlements) }
+        }
+    }
 
     sourceSets {
         commonMain { kotlin.srcDir(generateEmojiAliases) }
