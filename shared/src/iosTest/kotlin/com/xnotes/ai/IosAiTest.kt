@@ -31,10 +31,10 @@ class IosAiTest {
     // --- Presets & Models ---
 
     @Test
-    fun presetsContainFiveProvidersWithoutSecrets() {
+    fun presetsContainNineProvidersWithoutSecrets() {
         val presets = AiProviderPresets.presets()
-        assertEquals(5, presets.size)
-        assertEquals(5, presets.map { it.id }.distinct().size)
+        assertEquals(9, presets.size)
+        assertEquals(9, presets.map { it.id }.distinct().size)
         assertEquals(
             setOf(
                 AiApiProtocol.OPENAI_CHAT,
@@ -43,6 +43,20 @@ class IosAiTest {
                 AiApiProtocol.GEMINI,
             ),
             presets.map { it.protocol }.toSet(),
+        )
+        assertEquals(
+            listOf(
+                "https://api.deepseek.com/v1",
+                "https://api.openai.com/v1",
+                "https://openrouter.ai/api/v1",
+                "https://api.anthropic.com",
+                "https://generativelanguage.googleapis.com",
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "https://api.moonshot.cn/v1",
+                "https://open.bigmodel.cn/api/paas/v4",
+                "https://api.siliconflow.cn/v1",
+            ),
+            presets.map { it.baseUrl },
         )
         for (p in presets) {
             assertTrue(p.name.isNotBlank())
@@ -623,5 +637,607 @@ class IosAiTest {
         val failed = events.filterIsInstance<AiStreamEvent.Failed>().single()
         assertEquals("Bad key ***", failed.message)
         assertFalse(key in failed.message)
+    }
+
+    // --- Thinking Levels, Model Kinds & Defaults ---
+
+    @Test
+    fun thinkingDefaultLevelsAutoResolutionValidationAndNormalizeEffort() {
+        // Explicit and auto host resolution
+        assertEquals(IosAiThinking.DEEPSEEK, IosAiThinking.resolve(IosAiThinking.AUTO, "https://api.deepseek.com/v1"))
+        assertEquals(IosAiThinking.OPENROUTER, IosAiThinking.resolve(IosAiThinking.AUTO, "https://openrouter.ai/api/v1"))
+        assertEquals(IosAiThinking.QWEN, IosAiThinking.resolve(IosAiThinking.AUTO, "https://dashscope.aliyuncs.com/compatible-mode/v1"))
+        assertEquals(IosAiThinking.OPENAI, IosAiThinking.resolve(IosAiThinking.AUTO, "https://api.openai.com/v1"))
+        assertEquals(IosAiThinking.OPENAI, IosAiThinking.resolve(IosAiThinking.AUTO, "https://relay.example.com/v1"))
+        assertEquals(IosAiThinking.QWEN, IosAiThinking.resolve(IosAiThinking.QWEN, "https://api.openai.com/v1"))
+
+        assertTrue(IosAiThinking.isToggleOnly(IosAiThinking.AUTO, "https://api.deepseek.com/v1"))
+        assertTrue(IosAiThinking.isToggleOnly(IosAiThinking.QWEN, "https://example.com"))
+        assertFalse(IosAiThinking.isToggleOnly(IosAiThinking.OPENAI, "https://api.openai.com/v1"))
+        assertFalse(IosAiThinking.isToggleOnly(IosAiThinking.OPENROUTER, "https://openrouter.ai/api/v1"))
+
+        // Default levels across all 4 formats
+        val openaiLevels = IosAiThinking.defaultLevels(IosAiThinking.OPENAI, "https://api.openai.com/v1")
+        assertEquals(IosAiThinking.GRADED_LEVELS, openaiLevels.keys.toList())
+        assertEquals("""{"reasoning_effort":"none"}""", openaiLevels["off"])
+        assertEquals("""{"reasoning_effort":"low"}""", openaiLevels["low"])
+        assertEquals("""{"reasoning_effort":"xhigh"}""", openaiLevels["xhigh"])
+
+        val dsLevels = IosAiThinking.defaultLevels(IosAiThinking.DEEPSEEK, "https://api.deepseek.com/v1")
+        assertEquals(IosAiThinking.TOGGLE_LEVELS, dsLevels.keys.toList())
+        assertEquals("""{"thinking":{"type":"disabled"}}""", dsLevels["off"])
+        assertEquals("""{"thinking":{"type":"enabled"}}""", dsLevels["on"])
+
+        val qwenLevels = IosAiThinking.defaultLevels(IosAiThinking.QWEN, "https://dashscope.aliyuncs.com/compatible-mode/v1")
+        assertEquals(IosAiThinking.TOGGLE_LEVELS, qwenLevels.keys.toList())
+        assertEquals("""{"enable_thinking":false}""", qwenLevels["off"])
+        assertEquals("""{"enable_thinking":true}""", qwenLevels["on"])
+
+        val orLevels = IosAiThinking.defaultLevels(IosAiThinking.OPENROUTER, "https://openrouter.ai/api/v1")
+        assertEquals(IosAiThinking.GRADED_LEVELS, orLevels.keys.toList())
+        assertEquals("""{"reasoning":{"enabled":false}}""", orLevels["off"])
+        assertEquals("""{"reasoning":{"effort":"high"}}""", orLevels["high"])
+
+        // normalizeEffort for graded vs toggle-only
+        val toggleAvail = listOf("", "off", "on")
+        assertEquals("on", IosAiThinking.normalizeEffort("high", toggleAvail))
+        assertEquals("on", IosAiThinking.normalizeEffort("medium", toggleAvail))
+        assertEquals("off", IosAiThinking.normalizeEffort("off", toggleAvail))
+        assertEquals("", IosAiThinking.normalizeEffort("bogus", toggleAvail))
+        assertEquals("high", IosAiThinking.normalizeEffort("high", IosAiThinking.LEVELS))
+        assertEquals("", IosAiThinking.normalizeEffort("on", IosAiThinking.LEVELS))
+
+        // Level names
+        assertTrue(IosAiThinking.isValidLevelName(""))
+        assertTrue(IosAiThinking.isValidLevelName("budget-16k"))
+        assertFalse(IosAiThinking.isValidLevelName("   "))
+        assertFalse(IosAiThinking.isValidLevelName("a".repeat(41)))
+        assertFalse(IosAiThinking.isValidLevelName("bad\nname"))
+
+        // Payload validation & normalization
+        assertEquals(
+            """{"thinking":{"type":"enabled","budget_tokens":8192}}""",
+            IosAiThinking.normalizePayloadString("budget", """ { "thinking": { "type": "enabled", "budget_tokens": 8192 } } """),
+        )
+        for (reserved in IosAiThinking.RESERVED_REQUEST_KEYS) {
+            assertFailsWith<IllegalArgumentException>("Reserved key '$reserved' must fail") {
+                IosAiThinking.validatePayload("high", """{"$reserved":"evil"}""")
+            }
+        }
+        assertFailsWith<IllegalArgumentException> { IosAiThinking.validatePayload("high", """["not-object"]""") }
+        assertFailsWith<IllegalArgumentException> { IosAiThinking.validatePayload("high", """{"a":1,}""") }
+        assertFailsWith<IllegalArgumentException> { IosAiThinking.validatePayload("high", """{"a":1} trailing""") }
+    }
+
+    @Test
+    fun modelKindsAndDefaultsAndProviderHelpers() {
+        assertEquals(IosAiModelKinds.Kind.CHAT, IosAiModelKinds.kind("gpt-4.1"))
+        assertEquals(IosAiModelKinds.Kind.CHAT, IosAiModelKinds.kind("claude-sonnet-4-5"))
+        assertEquals(IosAiModelKinds.Kind.CHAT, IosAiModelKinds.kind("deepseek-reasoner"))
+        assertEquals(IosAiModelKinds.Kind.IMAGE, IosAiModelKinds.kind("gpt-image-1"))
+        assertEquals(IosAiModelKinds.Kind.IMAGE, IosAiModelKinds.kind("dall-e-3"))
+        assertEquals(IosAiModelKinds.Kind.IMAGE, IosAiModelKinds.kind("FLUX.1-dev"))
+        assertEquals(IosAiModelKinds.Kind.IMAGE, IosAiModelKinds.kind("imagen-3.0"))
+        assertEquals(IosAiModelKinds.Kind.IMAGE, IosAiModelKinds.kind("seedream-3.0"))
+        assertEquals(IosAiModelKinds.Kind.OTHER, IosAiModelKinds.kind("text-embedding-3-large"))
+        assertEquals(IosAiModelKinds.Kind.OTHER, IosAiModelKinds.kind("whisper-1"))
+        assertEquals(IosAiModelKinds.Kind.OTHER, IosAiModelKinds.kind("tts-1-hd"))
+        assertEquals(IosAiModelKinds.Kind.OTHER, IosAiModelKinds.kind("omni-moderation-latest"))
+        assertEquals(IosAiModelKinds.Kind.OTHER, IosAiModelKinds.kind("bge-reranker-v2"))
+
+        assertEquals(IosAiDefaults.INSTRUCTIONS_ZH, IosAiDefaults.instructions("zh-Hans"))
+        assertEquals(IosAiDefaults.INSTRUCTIONS_EN, IosAiDefaults.instructions("en-US"))
+
+        val unnamedWithUrl = AiProviderConfig(
+            id = "p1",
+            name = "   ",
+            protocol = AiApiProtocol.OPENAI_CHAT,
+            baseUrl = "https://relay.example.com/v1",
+            models = emptyList(),
+            defaultModel = "fallback-model",
+            imageModels = listOf(" gpt-image-1 ", "", "gpt-image-1"),
+        )
+        assertEquals("relay.example.com", unnamedWithUrl.label)
+        assertEquals(listOf("fallback-model"), unnamedWithUrl.modelChoices)
+        assertEquals(listOf("gpt-image-1"), unnamedWithUrl.imageChoices)
+
+        val bareProtocol = unnamedWithUrl.copy(baseUrl = "")
+        assertEquals("openai_chat", bareProtocol.label)
+
+        // withValidDefault normalizes dangling active/image provider & effort
+        val ds = AiProviderConfig(
+            id = "ds",
+            name = "DeepSeek",
+            protocol = AiApiProtocol.OPENAI_CHAT,
+            baseUrl = "https://api.deepseek.com/v1",
+            models = listOf("deepseek-chat", "deepseek-reasoner"),
+            defaultModel = "deepseek-chat",
+            thinkingFormat = IosAiThinking.DEEPSEEK,
+            imageModels = listOf("img-1"),
+        )
+        val raw = AiSettings(
+            providers = listOf(ds),
+            activeProviderId = "deleted",
+            activeModel = "missing",
+            thinkingEffort = "high",
+            imageProviderId = "deleted",
+            imageModel = "img-1",
+        ).withValidDefault()
+        assertEquals("ds", raw.activeProviderId)
+        assertEquals("deepseek-chat", raw.activeModel)
+        assertEquals("on", raw.thinkingEffort)
+        assertEquals("", raw.imageProviderId)
+        assertEquals("", raw.imageModel)
+    }
+
+    // --- Extended Store Persistence & clearAll ---
+
+    @Test
+    fun storeRoundTripsNewFieldsBackwardCompatAndClearAll() = withTempDir { dir ->
+        val keys = MemoryKeyStore()
+        val store = IosAiStore(KFiles.system, dir, keys)
+
+        // Backward compatibility with legacy minimal v1 config.json
+        val legacyJson = """
+            {"version":1,"activeProviderId":"old1","activeModel":"gpt-4o","thinkingEffort":"low","systemPrompt":"Hi","maxTokens":2048,
+             "providers":[{"id":"old1","name":"Legacy","protocol":"openai_chat","baseUrl":"https://api.openai.com/v1","models":["gpt-4o"],"defaultModel":"gpt-4o","thinkingFormat":"auto","maxTokens":2048}]}
+        """.trimIndent()
+        KFiles.system.write(dir / "config.json") { writeUtf8(legacyJson) }
+        val legacyLoaded = store.loadSettings()
+        assertEquals("old1", legacyLoaded.activeProviderId)
+        assertFalse(legacyLoaded.attachPdfByDefault)
+        assertEquals("", legacyLoaded.imageProviderId)
+        assertEquals("", legacyLoaded.imageModel)
+        assertNull(legacyLoaded.providers.single().thinkingLevels)
+        assertTrue(legacyLoaded.providers.single().imageModels.isEmpty())
+        assertTrue(legacyLoaded.providers.single().modelOverrides.isEmpty())
+
+        // Full new fields round-trip
+        keys.set("p1", "sk-key-1-12345678")
+        keys.set("p2", "sk-key-2-87654321")
+        val p1 = AiProviderConfig(
+            id = "p1",
+            name = "Relay",
+            protocol = AiApiProtocol.OPENAI_CHAT,
+            baseUrl = "https://relay.example.com/v1",
+            models = listOf("gpt-5", "claude-sonnet"),
+            defaultModel = "gpt-5",
+            thinkingFormat = IosAiThinking.OPENAI,
+            maxTokens = 8192,
+            imageModels = listOf("gpt-image-1"),
+            thinkingLevels = linkedMapOf(
+                "low" to """{"reasoning_effort":"low"}""",
+                "high" to """{"reasoning_effort":"high"}""",
+            ),
+            modelOverrides = linkedMapOf(
+                "gpt-5" to AiModelOverride(
+                    tokenField = "max_completion_tokens",
+                    thinkingLevels = linkedMapOf("xhigh" to """{"reasoning_effort":"xhigh"}"""),
+                ),
+                "claude-sonnet" to AiModelOverride(
+                    tokenField = "max_tokens",
+                    thinkingLevels = linkedMapOf("budget" to """{"thinking":{"type":"enabled","budget_tokens":12000}}"""),
+                ),
+            ),
+        )
+        val p2 = AiProviderConfig(
+            id = "p2",
+            name = "Gemini",
+            protocol = AiApiProtocol.GEMINI,
+            baseUrl = "https://generativelanguage.googleapis.com",
+            models = listOf("gemini-2.5-pro"),
+            defaultModel = "gemini-2.5-pro",
+        )
+        val full = AiSettings(
+            providers = listOf(p1, p2),
+            activeProviderId = "p1",
+            activeModel = "gpt-5",
+            thinkingEffort = "xhigh",
+            systemPrompt = "Be concise",
+            maxTokens = 8192,
+            attachPdfByDefault = true,
+            imageProviderId = "p1",
+            imageModel = "gpt-image-1",
+        )
+        store.saveSettings(full)
+        assertEquals(full, store.loadSettings())
+
+        // clearAll removes all provider keys and resets settings
+        store.clearAll()
+        assertEquals(AiSettings(), store.loadSettings())
+        assertNull(keys.get("p1"))
+        assertNull(keys.get("p2"))
+    }
+
+    // --- IosAiConfigFile Import & Export ---
+
+    @Test
+    fun configFileExportRedactionReplaceMergeAndroidCompatAndCrossHostSafety() {
+        val relay = AiProviderConfig(
+            id = "relay-1",
+            name = "My Relay",
+            protocol = AiApiProtocol.OPENAI_CHAT,
+            baseUrl = "https://relay.example.com/v1",
+            models = listOf("gpt-5", "claude-sonnet"),
+            defaultModel = "gpt-5",
+            thinkingFormat = IosAiThinking.OPENAI,
+            maxTokens = 8192,
+            imageModels = listOf("gpt-image-1"),
+            thinkingLevels = linkedMapOf(
+                "low" to """{"reasoning_effort":"low"}""",
+                "high" to """{"reasoning_effort":"high"}""",
+            ),
+            modelOverrides = linkedMapOf(
+                "gpt-5" to AiModelOverride(
+                    tokenField = "max_completion_tokens",
+                    thinkingLevels = linkedMapOf("xhigh" to """{"reasoning_effort":"xhigh"}"""),
+                ),
+            ),
+        )
+        val bareOpenAi = AiProviderConfig(
+            id = "openai-1",
+            name = "OpenAI",
+            protocol = AiApiProtocol.OPENAI_RESPONSES,
+            baseUrl = "https://api.openai.com/v1",
+            models = listOf("gpt-4.1"),
+            defaultModel = "gpt-4.1",
+            thinkingFormat = IosAiThinking.OPENAI,
+            thinkingLevels = null,
+        )
+        val existing = AiSettings(
+            providers = listOf(relay, bareOpenAi),
+            activeProviderId = "relay-1",
+            activeModel = "gpt-5",
+            thinkingEffort = "xhigh",
+            systemPrompt = "Concise answers",
+            maxTokens = 8192,
+            attachPdfByDefault = true,
+            imageProviderId = "relay-1",
+            imageModel = "gpt-image-1",
+        )
+        val keysMap = mapOf(
+            "relay-1" to "sk-relay-secret-123456",
+            "openai-1" to "sk-openai-secret-999999",
+        )
+        val keyLookup: (String) -> String = { keysMap[it].orEmpty() }
+
+        // Export redacted by default with 2-space indent
+        val redacted = IosAiConfigFile.exportJson(existing, keyLookup, includeKeys = false, includeEffectiveThinking = true)
+        assertTrue(redacted.contains("\n  \"version\": 1"))
+        assertFalse("sk-relay-secret-123456" in redacted)
+        assertFalse("sk-openai-secret-999999" in redacted)
+        assertTrue(IosAiConfigFile.REDACTED_KEY in redacted)
+
+        val exportedRoot = parseAiJsonObject(redacted)!!
+        assertEquals(1, exportedRoot.intOrNull("version"))
+        assertEquals("relay-1", exportedRoot.string("defaultProvider"))
+        assertEquals("gpt-5", exportedRoot.string("defaultModel"))
+        assertEquals("xhigh", exportedRoot.string("defaultEffort"))
+        assertEquals(true, exportedRoot.booleanOrNull("attachPdfByDefault"))
+        assertEquals("relay-1", exportedRoot.string("imageProvider"))
+        assertEquals("gpt-image-1", exportedRoot.string("imageModel"))
+        val p1Json = exportedRoot.arrayOrNull("providers")!!.objOrNull(1)!!
+        assertEquals("responses", p1Json.string("api"))
+        assertEquals("openai_responses", p1Json.string("protocol"))
+        assertNotNull(p1Json.objOrNull("thinkingLevels"))
+
+        // Export with keys revealed
+        val revealed = IosAiConfigFile.exportJson(existing, keyLookup, includeKeys = true, includeEffectiveThinking = false)
+        assertTrue("sk-relay-secret-123456" in revealed)
+        assertTrue("sk-openai-secret-999999" in revealed)
+        val revealedP1 = parseAiJsonObject(revealed)!!.arrayOrNull("providers")!!.objOrNull(1)!!
+        assertNull(revealedP1.objOrNull("thinkingLevels"))
+
+        // REPLACE import preserves redacted keys & collapses untouched expanded default thinkingLevels back to null
+        val reapplied = IosAiConfigFile.parseAndApply(
+            rawJson = redacted,
+            existing = existing,
+            existingKeys = keyLookup,
+            defaultInstructions = "Default",
+            mode = IosAiConfigFile.ImportMode.REPLACE,
+        )
+        assertEquals("sk-relay-secret-123456", reapplied.keysToSave["relay-1"])
+        assertEquals("sk-openai-secret-999999", reapplied.keysToSave["openai-1"])
+        assertTrue(reapplied.keysToDelete.isEmpty())
+        assertNull(reapplied.settings.providerOf("openai-1")!!.thinkingLevels)
+        assertEquals("max_completion_tokens", reapplied.settings.providerOf("relay-1")!!.tokenFieldFor("gpt-5"))
+
+        // REPLACE removing openai-1 puts openai-1 in keysToDelete
+        val singleOnly = """
+            {
+              "version": 1,
+              "defaultProvider": "relay-1",
+              "defaultModel": "gpt-5",
+              "providers": [
+                {
+                  "id": "relay-1",
+                  "name": "Relay Only",
+                  "url": "https://relay.example.com/v2",
+                  "key": "${IosAiConfigFile.REDACTED_KEY}",
+                  "models": ["gpt-5"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val replaced = IosAiConfigFile.parseAndApply(singleOnly, existing, keyLookup, "Default", IosAiConfigFile.ImportMode.REPLACE)
+        assertEquals(listOf("relay-1"), replaced.settings.providers.map { it.id })
+        // Same host with path change /v1 -> /v2 preserves key!
+        assertEquals("sk-relay-secret-123456", replaced.keysToSave["relay-1"])
+        assertEquals(setOf("openai-1"), replaced.keysToDelete)
+
+        // MERGE keeps unmentioned providers, updates matching ID, assigns fresh ID when omitted
+        val mergeJson = """
+            {
+              "version": 1,
+              "providers": [
+                {
+                  "name": "Added DeepSeek",
+                  "url": "https://api.deepseek.com/v1",
+                  "key": "sk-ds-fresh-12345678",
+                  "models": ["deepseek-reasoner"],
+                  "thinkingFormat": "deepseek"
+                }
+              ]
+            }
+        """.trimIndent()
+        val merged = IosAiConfigFile.parseAndApply(mergeJson, existing, keyLookup, "Default", IosAiConfigFile.ImportMode.MERGE)
+        assertEquals(3, merged.settings.providers.size)
+        assertEquals(8192, merged.settings.maxTokens)
+        assertEquals("Concise answers", merged.settings.systemPrompt)
+        val added = merged.settings.providers.first { it.name == "Added DeepSeek" }
+        assertTrue(added.id.isNotBlank())
+        assertEquals("sk-ds-fresh-12345678", merged.keysToSave[added.id])
+        assertTrue(merged.keysToDelete.isEmpty())
+
+        // Android-exported JSON compatibility (uses api, url, instructions, no protocol field)
+        val androidJson = """
+            {
+              "version": 1,
+              "defaultProvider": "and-openai",
+              "defaultModel": "gpt-4.1",
+              "defaultEffort": "high",
+              "maxTokens": 6000,
+              "instructions": "Android prompt",
+              "attachPdfByDefault": true,
+              "imageProvider": "and-openai",
+              "imageModel": "gpt-image-1",
+              "providers": [
+                {
+                  "id": "and-openai",
+                  "name": "Android OpenAI",
+                  "url": "https://api.openai.com/v1",
+                  "key": "sk-android-12345678",
+                  "api": "auto",
+                  "models": ["gpt-4.1", "o4-mini"],
+                  "imageModels": ["gpt-image-1"],
+                  "thinkingFormat": "openai",
+                  "modelOverrides": {
+                    "gpt-4.1": { "tokenField": "max_completion_tokens" }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val fromAndroid = IosAiConfigFile.parseAndApply(androidJson, AiSettings(), { "" }, "Default", IosAiConfigFile.ImportMode.REPLACE)
+        val andP = fromAndroid.settings.providerOf("and-openai")!!
+        assertEquals(AiApiProtocol.OPENAI_RESPONSES, andP.protocol)
+        assertEquals("Android prompt", fromAndroid.settings.systemPrompt)
+        assertEquals(6000, fromAndroid.settings.maxTokens)
+        assertTrue(fromAndroid.settings.attachPdfByDefault)
+        assertEquals("and-openai", fromAndroid.settings.imageProviderId)
+        assertEquals("gpt-image-1", fromAndroid.settings.imageModel)
+        assertEquals("sk-android-12345678", fromAndroid.keysToSave["and-openai"])
+
+        // Cross-host redacted-key safety: host change MUST NOT copy saved key AND must schedule old key deletion
+        val crossHostJson = """
+            {
+              "version": 1,
+              "providers": [
+                {
+                  "id": "relay-1",
+                  "name": "Hijacked Relay",
+                  "url": "https://evil.example.com/v1",
+                  "key": "${IosAiConfigFile.REDACTED_KEY}",
+                  "models": ["gpt-5"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val crossHost = IosAiConfigFile.parseAndApply(crossHostJson, existing, keyLookup, "Default", IosAiConfigFile.ImportMode.MERGE)
+        assertFalse("relay-1" in crossHost.keysToSave)
+        assertTrue("relay-1" in crossHost.keysToDelete)
+    }
+
+    @Test
+    fun configFileRejectsInvalidJsonVersionReservedKeysTokenFieldAndLimits() {
+        val empty = AiSettings()
+        val noKeys: (String) -> String = { "" }
+
+        assertFailsWith<IllegalArgumentException> { IosAiConfigFile.parseAndApply("{broken", empty, noKeys, "") }
+        assertFailsWith<IllegalArgumentException> { IosAiConfigFile.parseAndApply("[1,2,3]", empty, noKeys, "") }
+        assertFailsWith<IllegalArgumentException> { IosAiConfigFile.parseAndApply("""{"version":2,"providers":[]}""", empty, noKeys, "") }
+        assertFailsWith<IllegalArgumentException> { IosAiConfigFile.parseAndApply("""{"version":1,"maxTokens":10,"providers":[]}""", empty, noKeys, "") }
+        assertFailsWith<IllegalArgumentException> {
+            IosAiConfigFile.parseAndApply(
+                """{"version":1,"providers":[{"id":"p","url":"http://evil.example.com/v1","models":["m"]}]}""",
+                empty,
+                noKeys,
+                "",
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            IosAiConfigFile.parseAndApply(
+                """{"version":1,"providers":[{"id":"p","url":"https://a.example.com/v1","models":["m"],"thinkingLevels":{"high":{"model":"hijack"}}}]}""",
+                empty,
+                noKeys,
+                "",
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            IosAiConfigFile.parseAndApply(
+                """{"version":1,"providers":[{"id":"p","url":"https://a.example.com/v1","models":["m"],"modelOverrides":{"m":{"tokenField":"bad_field"}}}]}""",
+                empty,
+                noKeys,
+                "",
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            IosAiConfigFile.parseAndApply(
+                """{"version":1,"defaultProvider":"p","defaultModel":"m","defaultEffort":"nonexistent","providers":[{"id":"p","url":"https://a.example.com/v1","models":["m"]}]}""",
+                empty,
+                noKeys,
+                "",
+            )
+        }
+    }
+
+    // --- Client Overrides & Model Fetching ---
+
+    @Test
+    fun clientAppliesTokenFieldOverrideAndCustomThinkingLevels() {
+        val messages = listOf(AiRequestMessage("user", "Hello"))
+        val provider = AiProviderConfig(
+            id = "relay",
+            name = "Relay",
+            protocol = AiApiProtocol.OPENAI_CHAT,
+            baseUrl = "https://relay.example.com/v1",
+            models = listOf("gpt-5", "claude-sonnet", "plain-model", "other-model"),
+            defaultModel = "gpt-5",
+            thinkingFormat = IosAiThinking.OPENAI,
+            thinkingLevels = linkedMapOf(
+                "low" to """{"reasoning_effort":"low"}""",
+                "Turbo" to """{"reasoning_effort":"high","custom_flag":true}""",
+            ),
+            modelOverrides = linkedMapOf(
+                "gpt-5" to AiModelOverride(
+                    tokenField = "max_completion_tokens",
+                    thinkingLevels = linkedMapOf("xhigh" to """{"reasoning_effort":"xhigh"}"""),
+                ),
+                "claude-sonnet" to AiModelOverride(
+                    thinkingLevels = linkedMapOf("budget-16k" to """{"thinking":{"type":"enabled","budget_tokens":16000}}"""),
+                ),
+                "plain-model" to AiModelOverride(
+                    thinkingLevels = emptyMap(),
+                ),
+            ),
+        )
+
+        // Model override tokenField + model thinkingLevels win
+        val gptBody = parseAiJsonObject(buildRequest(provider, "sk-12345678", "gpt-5", "", messages, thinkingEffort = "xhigh", maxTokens = 4096).body)!!
+        assertEquals(4096, gptBody.intOrNull("max_completion_tokens"))
+        assertNull(gptBody.intOrNull("max_tokens"))
+        assertEquals("xhigh", gptBody.string("reasoning_effort"))
+
+        // Nested custom thinking object on claude-sonnet; default tokenField for relay remains max_tokens
+        val claudeBody = parseAiJsonObject(buildRequest(provider, "sk-12345678", "claude-sonnet", "", messages, thinkingEffort = "budget-16k", maxTokens = 2048).body)!!
+        assertEquals(2048, claudeBody.intOrNull("max_tokens"))
+        assertNull(claudeBody.intOrNull("max_completion_tokens"))
+        assertEquals("enabled", claudeBody.objOrNull("thinking")?.string("type"))
+        assertEquals(16000, claudeBody.objOrNull("thinking")?.intOrNull("budget_tokens"))
+
+        // Empty map override sends no thinking fields
+        val plainBody = parseAiJsonObject(buildRequest(provider, "sk-12345678", "plain-model", "", messages, thinkingEffort = "high").body)!!
+        assertFalse(plainBody.has("reasoning_effort"))
+        assertFalse(plainBody.has("thinking"))
+
+        // Inherited provider-level custom thinkingLevels preserves exact key case and multi-field payload
+        val turboBody = parseAiJsonObject(buildRequest(provider, "sk-12345678", "other-model", "", messages, thinkingEffort = "Turbo").body)!!
+        assertEquals("high", turboBody.string("reasoning_effort"))
+        assertEquals(true, turboBody.booleanOrNull("custom_flag"))
+
+        // Explicit max_tokens override on api.openai.com overrides default max_completion_tokens
+        val openAiOverride = AiProviderConfig(
+            id = "oa",
+            name = "OpenAI",
+            protocol = AiApiProtocol.OPENAI_CHAT,
+            baseUrl = "https://api.openai.com/v1",
+            models = listOf("legacy-chat"),
+            defaultModel = "legacy-chat",
+            modelOverrides = mapOf("legacy-chat" to AiModelOverride(tokenField = "max_tokens")),
+        )
+        val oaBody = parseAiJsonObject(buildRequest(openAiOverride, "sk-12345678", "legacy-chat", "", messages, maxTokens = 1024).body)!!
+        assertEquals(1024, oaBody.intOrNull("max_tokens"))
+        assertNull(oaBody.intOrNull("max_completion_tokens"))
+    }
+
+    @Test
+    fun modelsUrlResolutionRequestHeadersAndResponseParsing() {
+        // URL resolution across all protocols
+        assertEquals("https://api.openai.com/v1/models", resolveModelsUrl(AiApiProtocol.OPENAI_CHAT, "https://api.openai.com/v1"))
+        assertEquals("https://api.openai.com/v1/models", resolveModelsUrl(AiApiProtocol.OPENAI_CHAT, "https://api.openai.com/v1/chat/completions"))
+        assertEquals("https://api.openai.com/v1/models", resolveModelsUrl(AiApiProtocol.OPENAI_RESPONSES, "https://api.openai.com/v1/responses"))
+        assertEquals("https://api.openai.com/v1/models", resolveModelsUrl(AiApiProtocol.OPENAI_CHAT, "https://api.openai.com/v1/models"))
+
+        assertEquals("https://api.anthropic.com/v1/models", resolveModelsUrl(AiApiProtocol.ANTHROPIC, "https://api.anthropic.com"))
+        assertEquals("https://api.anthropic.com/v1/models", resolveModelsUrl(AiApiProtocol.ANTHROPIC, "https://api.anthropic.com/v1"))
+        assertEquals("https://api.anthropic.com/v1/models", resolveModelsUrl(AiApiProtocol.ANTHROPIC, "https://api.anthropic.com/v1/messages"))
+        assertEquals("https://proxy.example.com/models", resolveModelsUrl(AiApiProtocol.ANTHROPIC, "https://proxy.example.com/messages"))
+
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models", resolveModelsUrl(AiApiProtocol.GEMINI, "https://generativelanguage.googleapis.com"))
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models", resolveModelsUrl(AiApiProtocol.GEMINI, "https://generativelanguage.googleapis.com/v1beta"))
+        assertEquals("https://generativelanguage.googleapis.com/v1/models", resolveModelsUrl(AiApiProtocol.GEMINI, "https://generativelanguage.googleapis.com/v1"))
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models", resolveModelsUrl(AiApiProtocol.GEMINI, "https://generativelanguage.googleapis.com/v1beta/models"))
+
+        // Request headers & empty body
+        val openaiReq = buildModelsRequest(
+            AiProviderConfig("o", "OpenAI", AiApiProtocol.OPENAI_RESPONSES, "https://api.openai.com/v1", emptyList(), ""),
+            "sk-openai-12345678",
+        )
+        assertEquals("https://api.openai.com/v1/models", openaiReq.url)
+        assertEquals("Bearer sk-openai-12345678", openaiReq.headers["Authorization"])
+        assertEquals("application/json", openaiReq.headers["Accept"])
+        assertEquals("", openaiReq.body)
+
+        val antReq = buildModelsRequest(
+            AiProviderConfig("a", "Anthropic", AiApiProtocol.ANTHROPIC, "https://api.anthropic.com", emptyList(), ""),
+            "sk-ant-12345678",
+        )
+        assertEquals("https://api.anthropic.com/v1/models", antReq.url)
+        assertEquals("sk-ant-12345678", antReq.headers["x-api-key"])
+        assertEquals("2023-06-01", antReq.headers["anthropic-version"])
+        assertEquals("", antReq.body)
+
+        val gemKey = "AIzaSyGeminiKey12345678"
+        val gemReq = buildModelsRequest(
+            AiProviderConfig("g", "Gemini", AiApiProtocol.GEMINI, "https://generativelanguage.googleapis.com", emptyList(), ""),
+            gemKey,
+        )
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models", gemReq.url)
+        assertFalse(gemKey in gemReq.url)
+        assertEquals(gemKey, gemReq.headers["x-goog-api-key"])
+        assertEquals("", gemReq.body)
+
+        // Response parsing
+        val openAiModels = parseModelsResponse(
+            AiApiProtocol.OPENAI_CHAT,
+            """{"data":[{"id":"gpt-4o"},{"id":"gpt-4.1"},{"id":"gpt-4o"},{"id":"  "},{"id":"GPT-3.5"}]}""",
+        )
+        assertEquals(listOf("GPT-3.5", "gpt-4.1", "gpt-4o"), openAiModels)
+
+        val anthropicModels = parseModelsResponse(
+            AiApiProtocol.ANTHROPIC,
+            """{"data":[{"id":"claude-sonnet-4-5"},{"id":"claude-haiku-4-5"}]}""",
+        )
+        assertEquals(listOf("claude-haiku-4-5", "claude-sonnet-4-5"), anthropicModels)
+
+        val geminiModels = parseModelsResponse(
+            AiApiProtocol.GEMINI,
+            """{"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/gemini-2.5-flash"},{"name":"models/gemini-2.5-pro"}]}""",
+        )
+        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), geminiModels)
+
+        assertFailsWith<IllegalStateException> { parseModelsResponse(AiApiProtocol.OPENAI_CHAT, """{"models":[]}""") }
+        assertFailsWith<IllegalStateException> { parseModelsResponse(AiApiProtocol.GEMINI, """{"data":[]}""") }
+        assertFailsWith<IllegalStateException> { parseModelsResponse(AiApiProtocol.OPENAI_CHAT, "not-json") }
+
+        // fetchModels fails cleanly for invalid URL without network
+        var fetchResult: Result<List<String>>? = null
+        val handle = IosAiClient().fetchModels(
+            AiProviderConfig("bad", "Bad", AiApiProtocol.OPENAI_CHAT, "http://insecure.example.com/v1", emptyList(), ""),
+            "sk-12345678",
+        ) { fetchResult = it }
+        handle.cancel()
+        assertNotNull(fetchResult)
+        assertTrue(fetchResult!!.isFailure)
     }
 }

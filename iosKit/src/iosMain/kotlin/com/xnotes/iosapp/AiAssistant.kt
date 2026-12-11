@@ -12,10 +12,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -33,8 +34,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xnotes.ai.*
@@ -46,6 +45,9 @@ import com.xnotes.iosapp.ui.theme.*
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.storage.ios.IosStorageLocations
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.reinterpret
 import platform.Foundation.NSData
 import platform.Foundation.NSDataBase64DecodingIgnoreUnknownCharacters
 import platform.Foundation.NSDate
@@ -53,9 +55,8 @@ import platform.Foundation.NSOperationQueue
 import platform.Foundation.create
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIPasteboard
-import kotlinx.cinterop.ByteVar
-import kotlinx.cinterop.readBytes
-import kotlinx.cinterop.reinterpret
+
+private const val SEARCH_MODELS_AFTER = 8
 
 private fun decodeAttachmentPreview(base64: String): ImageBitmap? = runCatching {
     val nsData = NSData.create(base64EncodedString = base64, options = NSDataBase64DecodingIgnoreUnknownCharacters) ?: return null
@@ -97,17 +98,22 @@ internal class AiController(
 
     fun keyFor(providerId: String): String = store.keys.get(providerId).orEmpty()
 
-    fun saveProvider(config: AiProviderConfig, apiKey: String) {
+    fun saveProvider(config: AiProviderConfig, apiKey: String, clearKeyWhenBlank: Boolean = false) {
         val cleanModels = config.models.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        val resolvedDefault = config.defaultModel.trim().ifBlank { cleanModels.firstOrNull().orEmpty() }
+        val cleanImages = config.imageModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val resolvedDefault = config.defaultModel.trim().takeIf { it in cleanModels } ?: cleanModels.firstOrNull().orEmpty()
         val normalized = config.copy(
-            name = config.name.trim().ifBlank { config.protocol.id },
+            name = config.name.trim().ifBlank { config.label },
             baseUrl = config.baseUrl.trim(),
             models = if (resolvedDefault.isNotEmpty() && resolvedDefault !in cleanModels) listOf(resolvedDefault) + cleanModels else cleanModels,
             defaultModel = resolvedDefault,
+            imageModels = cleanImages,
         )
-        if (apiKey.isNotEmpty()) {
-            store.keys.set(normalized.id, apiKey)
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isNotEmpty()) {
+            store.keys.set(normalized.id, trimmedKey)
+        } else if (clearKeyWhenBlank) {
+            store.keys.delete(normalized.id)
         }
         val existing = settings.providers.indexOfFirst { it.id == normalized.id }
         val nextProviders = if (existing >= 0) {
@@ -125,7 +131,7 @@ internal class AiController(
             providers = nextProviders,
             activeProviderId = activeId,
             activeModel = nextModel,
-        )
+        ).withValidDefault()
         store.saveSettings(settings)
     }
 
@@ -136,8 +142,13 @@ internal class AiController(
 
     fun selectProvider(providerId: String, model: String? = null) {
         val target = settings.providers.firstOrNull { it.id == providerId } ?: return
-        val resolvedModel = model?.takeIf { it.isNotBlank() } ?: target.defaultModel
-        settings = settings.copy(activeProviderId = target.id, activeModel = resolvedModel)
+        val resolvedModel = model?.takeIf { it.isNotBlank() } ?: target.defaultModel.ifBlank { target.modelChoices.firstOrNull().orEmpty() }
+        val validEffort = IosAiThinking.normalizeEffort(settings.thinkingEffort, target.availableEfforts(resolvedModel))
+        settings = settings.copy(
+            activeProviderId = target.id,
+            activeModel = resolvedModel,
+            thinkingEffort = validEffort,
+        )
         store.saveSettings(settings)
     }
 
@@ -146,8 +157,72 @@ internal class AiController(
         store.saveSettings(settings)
     }
 
+    fun updateSettings(transform: (AiSettings) -> AiSettings) {
+        settings = transform(settings).withValidDefault()
+        store.saveSettings(settings)
+    }
+
+    fun exportConfigJson(includeKeys: Boolean = false, includeEffectiveThinking: Boolean = true): String =
+        IosAiConfigFile.exportJson(
+            settings = settings,
+            keyLookup = ::keyFor,
+            includeKeys = includeKeys,
+            includeEffectiveThinking = includeEffectiveThinking,
+        )
+
+    fun applyConfigJson(
+        rawJson: String,
+        mode: IosAiConfigFile.ImportMode = IosAiConfigFile.ImportMode.REPLACE,
+        defaultInstructions: String = defaultSystemInstructions(),
+    ): Result<AiSettings> = runCatching {
+        val imported = IosAiConfigFile.parseAndApply(
+            rawJson = rawJson,
+            existing = settings,
+            existingKeys = ::keyFor,
+            defaultInstructions = defaultInstructions,
+            mode = mode,
+        )
+        for (removedId in imported.keysToDelete) {
+            store.keys.delete(removedId)
+        }
+        for ((id, key) in imported.keysToSave) {
+            if (key.isNotEmpty()) store.keys.set(id, key) else store.keys.delete(id)
+        }
+        settings = imported.settings
+        store.saveSettings(settings)
+        settings
+    }
+
+    fun clearAllSettings() {
+        stop()
+        store.clearAll()
+        settings = store.loadSettings()
+        testMessage = null
+        liveError = null
+    }
+
     fun clearTestMessage() {
         testMessage = null
+    }
+
+    fun humanizeError(httpStatus: Int?, rawMessage: String): String = when {
+        httpStatus == 401 || httpStatus == 403 -> fmt("ai_err_auth", httpStatus)
+        httpStatus == 404 -> text("ai_err_not_found")
+        httpStatus == 429 -> text("ai_err_rate_limit")
+        httpStatus != null && httpStatus >= 500 -> fmt("ai_err_server", httpStatus)
+        rawMessage.isNotBlank() -> rawMessage
+        else -> text("ai_err_network_generic")
+    }
+
+    fun fetchModels(
+        config: AiProviderConfig,
+        apiKey: String,
+        onResult: (Result<List<String>>) -> Unit,
+    ): AiCallHandle {
+        val key = apiKey.ifBlank { keyFor(config.id) }
+        return client.fetchModels(config, key) { result ->
+            dispatchMain { onResult(result) }
+        }
     }
 
     fun testConnection(config: AiProviderConfig, apiKey: String) {
@@ -255,6 +330,7 @@ internal class AiController(
         liveError = null
 
         val targetSessionId = updated.id
+        val effectiveMaxTokens = settings.maxTokens.takeIf { it > 0 } ?: provider.maxTokens
         activeCall = client.stream(
             provider = provider,
             apiKey = apiKey,
@@ -262,7 +338,7 @@ internal class AiController(
             systemPrompt = settings.systemPrompt,
             messages = requestMessages,
             thinkingEffort = settings.thinkingEffort,
-            maxTokens = provider.maxTokens,
+            maxTokens = effectiveMaxTokens,
         ) { event ->
             dispatchMain {
                 when (event) {
@@ -286,17 +362,18 @@ internal class AiController(
                     is AiStreamEvent.Failed -> {
                         val partialText = liveText
                         val partialReasoning = liveReasoning
+                        val friendly = humanizeError(event.httpStatus, event.message)
                         streaming = false
                         activeCall = null
                         liveText = ""
                         liveReasoning = ""
-                        liveError = event.message
+                        liveError = friendly
                         appendAssistantTurn(
                             sessionId = targetSessionId,
                             text = partialText,
                             reasoning = partialReasoning,
                             usage = null,
-                            error = event.message,
+                            error = friendly,
                         )
                     }
                 }
@@ -362,60 +439,58 @@ internal fun HomeAiPane(
 ) {
     val palette = ToolbarPalette.forTheme(dark)
     val hp = LocalHome.current
-    var showProviders by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(hp.backdrop)) {
-        // Header bar
+        // Uniform 56 dp header bar matching Android AskAi
         Row(
             Modifier
                 .fillMaxWidth()
                 .height(HomeSize.header)
-                .padding(horizontal = Space.s16),
+                .padding(horizontal = Space.s12),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s8),
+            horizontalArrangement = Arrangement.spacedBy(Space.s4),
         ) {
             BasicText(
-                text("ai_label"),
-                Modifier.weight(1f).semantics { heading() },
+                text(if (showSettings) "ai_settings" else "ai_label"),
+                Modifier.weight(1f).padding(start = Space.s4).semantics { heading() },
                 style = TextStyle(color = hp.text, fontSize = TextSize.heading, fontWeight = FontWeight.SemiBold),
             )
-            AiHeaderChip(
-                label = text(if (showProviders) "ai_back_to_chat" else "ai_providers"),
-                chosen = showProviders,
-                palette = palette,
-            ) { showProviders = !showProviders }
-            if (!showProviders) {
-                AiHeaderChip(label = text("ai_new_chat"), chosen = false, palette = palette) {
+            if (!showSettings) {
+                AiIconAction(XnotesIcons.edit, text("ai_new_chat"), palette) {
                     controller.newSession()
                 }
             }
+            AiIconAction(
+                icon = if (showSettings) XnotesIcons.close else XnotesIcons.sliders,
+                label = text(if (showSettings) "ai_back_to_chat" else "ai_settings"),
+                palette = palette,
+                chosen = showSettings,
+            ) { showSettings = !showSettings }
         }
         Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
 
-        if (showProviders) {
-            AiProvidersView(
+        if (showSettings) {
+            AiSettingsPane(
                 controller = controller,
                 palette = palette,
-                onDone = { showProviders = false },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         } else {
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                // Session list sidebar
                 AiSessionList(
                     controller = controller,
                     palette = palette,
-                    modifier = Modifier.width(220.dp).fillMaxHeight(),
+                    modifier = Modifier.width(240.dp).fillMaxHeight(),
                 )
                 Box(Modifier.width(MenuSize.hairline).fillMaxHeight().background(palette.border))
-                // Chat workspace
                 AiChatArea(
                     controller = controller,
                     palette = palette,
                     attachments = emptyList(),
                     onRemoveAttachment = {},
                     onAttachPage = null,
-                    onOpenProviders = { showProviders = true },
+                    onOpenSettings = { showSettings = true },
                     onCopyNotice = { state.say(text("copied")) },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
@@ -434,10 +509,9 @@ internal fun EditorAiOverlay(
 ) {
     if (!editor.aiOpen) return
     val palette = ToolbarPalette.forTheme(dark)
-    var showProviders by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var attachments by remember { mutableStateOf(emptyList<AiAttachment>()) }
 
-    // Adopt screenshot attachments handed over by the Screenshot tool.
     LaunchedEffect(editor.pendingAiAttachment) {
         val pending = editor.pendingAiAttachment ?: return@LaunchedEffect
         editor.pendingAiAttachment = null
@@ -462,8 +536,8 @@ internal fun EditorAiOverlay(
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = MinTouchTarget)
-                .padding(horizontal = Space.s8, vertical = Space.s4),
+                .height(HomeSize.header)
+                .padding(horizontal = Space.s8),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.s2),
         ) {
@@ -471,12 +545,12 @@ internal fun EditorAiOverlay(
             Image(
                 XnotesIcons.ai,
                 contentDescription = null,
-                modifier = Modifier.size(ToolbarSize.icon),
+                modifier = Modifier.size(20.dp),
                 colorFilter = ColorFilter.tint(palette.text),
             )
             Spacer(Modifier.width(Space.s4))
             BasicText(
-                controller.activeSession?.title?.ifBlank { text("ai_label") } ?: text("ai_label"),
+                if (showSettings) text("ai_settings") else controller.activeSession?.title?.ifBlank { text("ai_label") } ?: text("ai_label"),
                 Modifier.weight(1f).semantics { heading() },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -489,7 +563,7 @@ internal fun EditorAiOverlay(
                     editor.select(com.xnotes.core.tools.Tool.SCREENSHOT)
                 }
             }
-            if (!showProviders) {
+            if (!showSettings) {
                 AiIconAction(XnotesIcons.edit, text("ai_new_chat"), palette) {
                     editor.aiCollapsed = false
                     controller.newSession()
@@ -497,12 +571,12 @@ internal fun EditorAiOverlay(
             }
             AiIconAction(
                 XnotesIcons.sliders,
-                text(if (showProviders) "ai_back_to_chat" else "ai_providers"),
+                text(if (showSettings) "ai_back_to_chat" else "ai_settings"),
                 palette,
-                chosen = showProviders,
+                chosen = showSettings,
             ) {
                 editor.aiCollapsed = false
-                showProviders = !showProviders
+                showSettings = !showSettings
             }
             AiIconAction(
                 if (collapsed) XnotesIcons.chevronDown else XnotesIcons.chevronUp,
@@ -518,11 +592,10 @@ internal fun EditorAiOverlay(
         if (collapsed) return
         Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
 
-        if (showProviders) {
-            AiProvidersView(
+        if (showSettings) {
+            AiSettingsPane(
                 controller = controller,
                 palette = palette,
-                onDone = { showProviders = false },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         } else {
@@ -546,7 +619,7 @@ internal fun EditorAiOverlay(
                 attachPageLabelKey = if (editor.session.canvas != null) "ai_attach_view" else "ai_attach_page",
                 inDocument = true,
                 onSentClearAttachments = { attachments = emptyList() },
-                onOpenProviders = { showProviders = true },
+                onOpenSettings = { showSettings = true },
                 onCopyNotice = { editor.notice = text("copied") },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
@@ -585,7 +658,7 @@ private fun AiSessionList(
                     .background(if (chosen) palette.selectionBackground else Color.Transparent)
                     .clickable(role = Role.Button) { controller.selectSession(session.id) }
                     .semantics { selected = chosen }
-                    .padding(horizontal = Space.s12, vertical = Space.s6),
+                    .padding(start = Space.s12, end = Space.s4),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicText(
@@ -628,58 +701,34 @@ private fun AiChatArea(
     attachPageLabelKey: String = "ai_attach_page",
     inDocument: Boolean = false,
     onSentClearAttachments: () -> Unit = {},
-    onOpenProviders: () -> Unit,
+    onOpenSettings: () -> Unit,
     onCopyNotice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val provider = controller.settings.activeProvider()
-    val resolvedModel = controller.settings.resolvedModel()
     val turns = controller.activeSession?.turns.orEmpty()
     val listState = rememberLazyListState()
     var draft by remember { mutableStateOf("") }
+    var modelMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(turns.size, controller.liveText.length) {
         val total = turns.size + if (controller.streaming) 1 else 0
         if (total > 0) runCatching { listState.scrollToItem(total - 1) }
     }
 
-    Column(modifier) {
-        // Model & thinking bar
-        if (provider != null) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = Space.s12, vertical = Space.s8),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.s6),
-            ) {
-                // Provider cycle / selector chips
-                for (p in controller.settings.providers) {
-                    val active = p.id == provider.id
-                    AiHeaderChip(p.name, active, palette) { controller.selectProvider(p.id) }
-                }
-                if (provider.models.size > 1) {
-                    Box(Modifier.width(MenuSize.hairline).height(20.dp).background(palette.border))
-                    for (m in provider.models) {
-                        AiHeaderChip(m, m == resolvedModel, palette) { controller.selectProvider(provider.id, m) }
-                    }
-                }
-                Box(Modifier.width(MenuSize.hairline).height(20.dp).background(palette.border))
-                BasicText(
-                    text("ai_thinking_label"),
-                    style = TextStyle(color = palette.secondary, fontSize = TextSize.label),
-                )
-                val efforts = listOf("" to "ai_effort_default", "off" to "ai_effort_off", "low" to "ai_effort_low", "medium" to "ai_effort_medium", "high" to "ai_effort_high")
-                for ((effort, key) in efforts) {
-                    AiHeaderChip(text(key), controller.settings.thinkingEffort == effort, palette) {
-                        controller.setThinkingEffort(effort)
-                    }
-                }
-            }
-            Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
-        }
+    if (modelMenuOpen) {
+        AiModelQuickPickerDialog(
+            controller = controller,
+            palette = palette,
+            onOpenSettings = {
+                modelMenuOpen = false
+                onOpenSettings()
+            },
+            onDismiss = { modelMenuOpen = false },
+        )
+    }
 
+    Column(modifier) {
         // Messages list
         if (provider == null) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(Space.s24), contentAlignment = Alignment.Center) {
@@ -692,7 +741,7 @@ private fun AiChatArea(
                         text("ai_empty_hint"),
                         style = TextStyle(color = palette.secondary, fontSize = TextSize.body),
                     )
-                    AiPrimaryButton(text("ai_configure_provider"), palette, onClick = onOpenProviders)
+                    AiActionButton(text("ai_configure_provider"), palette, primary = true, onClick = onOpenSettings)
                 }
             }
         } else {
@@ -747,8 +796,8 @@ private fun AiChatArea(
             }
         }
 
-        // Attachment chips + attach-page button (only when a provider is configured)
-        if (provider != null && (attachments.isNotEmpty() || onAttachPage != null)) {
+        // Pending image attachments row
+        if (provider != null && attachments.isNotEmpty()) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -757,17 +806,14 @@ private fun AiChatArea(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s6),
             ) {
-                if (onAttachPage != null) {
-                    AiHeaderChip(text(attachPageLabelKey), false, palette, onClick = onAttachPage)
-                }
                 attachments.forEachIndexed { idx, att ->
                     val thumb = remember(att.base64Data) { decodeAttachmentPreview(att.base64Data) }
                     Row(
                         Modifier
-                            .heightIn(min = 40.dp)
+                            .height(MinTouchTarget)
                             .clip(RoundedCornerShape(Space.s8))
                             .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8))
-                            .padding(horizontal = Space.s6, vertical = Space.s4),
+                            .padding(start = Space.s6, end = Space.s4),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Space.s6),
                     ) {
@@ -784,12 +830,17 @@ private fun AiChatArea(
                             att.label.ifBlank { text("ai_screenshot_tag") },
                             style = TextStyle(color = palette.text, fontSize = TextSize.label),
                         )
-                        Image(
-                            XnotesIcons.close,
-                            contentDescription = text("cancel"),
-                            modifier = Modifier.size(14.dp).clickable(role = Role.Button) { onRemoveAttachment(idx) },
-                            colorFilter = ColorFilter.tint(palette.secondary),
-                        )
+                        Box(
+                            Modifier.size(32.dp).clickable(role = Role.Button) { onRemoveAttachment(idx) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                XnotesIcons.close,
+                                contentDescription = text("cancel"),
+                                modifier = Modifier.size(14.dp),
+                                colorFilter = ColorFilter.tint(palette.secondary),
+                            )
+                        }
                     }
                 }
             }
@@ -798,23 +849,22 @@ private fun AiChatArea(
         if (provider == null) return
         Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
 
-        // Composer row
-        Row(
+        // Android-style two-part composer card: text input on top, action row (attach / model pill / send) below
+        val composerShape = RoundedCornerShape(Space.s12)
+        Column(
             Modifier
                 .fillMaxWidth()
-                .padding(Space.s12),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(Space.s8),
+                .padding(Space.s12)
+                .clip(composerShape)
+                .border(MenuSize.hairline, palette.border, composerShape)
+                .padding(start = Space.s12, end = Space.s8, top = Space.s12, bottom = Space.s4),
         ) {
-            val fieldShape = RoundedCornerShape(Space.s12)
             Box(
                 Modifier
-                    .weight(1f)
-                    .heightIn(min = MinTouchTarget, max = 140.dp)
-                    .clip(fieldShape)
-                    .border(MenuSize.hairline, palette.border, fieldShape)
-                    .padding(horizontal = Space.s12, vertical = Space.s12),
-                contentAlignment = Alignment.CenterStart,
+                    .fillMaxWidth()
+                    .heightIn(min = 32.dp, max = 140.dp)
+                    .padding(end = Space.s4),
+                contentAlignment = Alignment.TopStart,
             ) {
                 if (draft.isEmpty()) {
                     BasicText(
@@ -830,33 +880,188 @@ private fun AiChatArea(
                     cursorBrush = SolidColor(palette.text),
                 )
             }
-            val canSend = !controller.streaming && (draft.isNotBlank() || attachments.isNotEmpty())
-            val actionShape = RoundedCornerShape(Space.s12)
-            Box(
-                Modifier
-                    .size(MinTouchTarget)
-                    .clip(actionShape)
-                    .background(if (controller.streaming || canSend) palette.selectionBackground else Color.Transparent)
-                    .border(MenuSize.hairline, palette.border, actionShape)
-                    .clickable(enabled = controller.streaming || canSend, role = Role.Button) {
-                        if (controller.streaming) {
-                            controller.stop()
-                        } else if (controller.send(draft, attachments)) {
-                            draft = ""
-                            onSentClearAttachments()
-                        }
-                    },
-                contentAlignment = Alignment.Center,
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s4),
             ) {
-                Image(
-                    if (controller.streaming) XnotesIcons.stop else XnotesIcons.arrowUp,
-                    contentDescription = text(if (controller.streaming) "ai_stop" else "ai_send"),
-                    modifier = Modifier.size(ToolbarSize.icon),
-                    colorFilter = ColorFilter.tint(
-                        if (controller.streaming || canSend) palette.selectionForeground else palette.disabled,
-                    ),
-                )
+                if (onAttachPage != null) {
+                    AiCompactPill(
+                        label = text(attachPageLabelKey),
+                        palette = palette,
+                        leading = XnotesIcons.paperclip,
+                        onClick = onAttachPage,
+                    )
+                }
+                val modelLabel = remember(controller.settings) {
+                    val s = controller.settings
+                    val p = s.activeProvider()
+                    val m = s.resolvedModel().ifBlank { text("ai_settings_no_model") }
+                    listOfNotNull(
+                        p?.label?.takeIf { s.providers.size > 1 },
+                        m,
+                        s.thinkingEffort.takeIf { it.isNotEmpty() }?.let(::aiEffortLabel),
+                    ).joinToString(" · ")
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    AiCompactPill(
+                        label = modelLabel,
+                        palette = palette,
+                        trailing = XnotesIcons.chevronDown,
+                        onClick = { modelMenuOpen = true },
+                    )
+                }
+                val canSend = !controller.streaming && (draft.isNotBlank() || attachments.isNotEmpty())
+                AiSendCircleButton(
+                    busy = controller.streaming,
+                    enabled = controller.streaming || canSend,
+                    palette = palette,
+                ) {
+                    if (controller.streaming) {
+                        controller.stop()
+                    } else if (controller.send(draft, attachments)) {
+                        draft = ""
+                        onSentClearAttachments()
+                    }
+                }
             }
+        }
+    }
+}
+
+/** Android AskAi.kt AiModelChip menu: provider-grouped models, search (>8), settings link, thinking effort bar. */
+@Composable
+private fun AiModelQuickPickerDialog(
+    controller: AiController,
+    palette: ToolbarPalette,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val settings = controller.settings
+    var query by remember { mutableStateOf("") }
+    val groups = remember(settings.providers) {
+        settings.providers.filter { it.modelChoices.isNotEmpty() }
+    }
+    val total = remember(groups) { groups.sumOf { it.modelChoices.size } }
+    val needle = query.trim()
+
+    AiChoiceDialog(title = text("ai_model_chip"), palette = palette, onDismiss = onDismiss) {
+        if (total > SEARCH_MODELS_AFTER) {
+            Box(Modifier.padding(bottom = Space.s8)) {
+                val shape = RoundedCornerShape(Space.s8)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(MinTouchTarget)
+                        .clip(shape)
+                        .background(palette.fill)
+                        .border(MenuSize.hairline, palette.border, shape)
+                        .padding(horizontal = Space.s12),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.s8),
+                ) {
+                    Image(XnotesIcons.search, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(palette.secondary))
+                    Box(Modifier.weight(1f)) {
+                        if (query.isEmpty()) BasicText(text("ai_models_filter"), style = TextStyle(color = palette.disabled, fontSize = TextSize.body))
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = TextStyle(color = palette.text, fontSize = TextSize.body),
+                            cursorBrush = SolidColor(palette.text),
+                        )
+                    }
+                }
+            }
+        }
+        var shown = 0
+        for (p in groups) {
+            val matches = p.modelChoices.filter {
+                needle.isEmpty() || it.contains(needle, ignoreCase = true) || p.label.contains(needle, ignoreCase = true)
+            }
+            if (matches.isEmpty()) continue
+            shown += matches.size
+            BasicText(
+                p.label,
+                Modifier.padding(horizontal = Space.s12, vertical = Space.s4),
+                style = TextStyle(color = palette.secondary, fontSize = TextSize.label, fontWeight = FontWeight.Medium),
+            )
+            for (m in matches) {
+                val active = p.id == settings.activeProviderId && m == settings.resolvedModel()
+                AiSelectListRow(m, active, palette) {
+                    controller.selectProvider(p.id, m)
+                    onDismiss()
+                }
+            }
+        }
+        if (total > 0 && shown == 0) {
+            BasicText(
+                text("ai_models_no_match"),
+                Modifier.padding(Space.s12),
+                style = TextStyle(color = palette.secondary, fontSize = TextSize.body),
+            )
+        }
+        Spacer(Modifier.height(Space.s8))
+        Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
+        Spacer(Modifier.height(Space.s8))
+        BasicText(
+            text("ai_settings_thinking"),
+            Modifier.padding(horizontal = Space.s4, vertical = Space.s4),
+            style = TextStyle(color = palette.secondary, fontSize = TextSize.label, fontWeight = FontWeight.Medium),
+        )
+        val efforts = settings.availableEfforts()
+        AiSegmentedBar(
+            options = efforts.map { it to aiEffortLabel(it) },
+            selected = settings.thinkingEffort,
+            palette = palette,
+            modifier = Modifier.fillMaxWidth(),
+        ) { controller.setThinkingEffort(it) }
+        BasicText(
+            text("ai_thinking_menu_note"),
+            Modifier.padding(horizontal = Space.s4, vertical = Space.s6),
+            style = TextStyle(color = palette.secondary, fontSize = TextSize.caption),
+        )
+        AiActionButton(
+            label = text(if (total == 0) "ai_models_set_up" else "ai_models_manage"),
+            palette = palette,
+            icon = XnotesIcons.sliders,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpenSettings,
+        )
+    }
+}
+
+/** Round send/stop button matching Android AskAi.kt AiSendButton (36 dp circle inside 48 dp touch target). */
+@Composable
+private fun AiSendCircleButton(
+    busy: Boolean,
+    enabled: Boolean,
+    palette: ToolbarPalette,
+    onClick: () -> Unit,
+) {
+    val label = text(if (busy) "ai_stop" else "ai_send")
+    val fg = if (enabled) palette.selectionForeground else palette.disabled
+    Box(
+        Modifier
+            .size(MinTouchTarget)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(if (enabled) palette.selectionBackground else palette.fill),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                if (busy) XnotesIcons.stop else XnotesIcons.arrowUp,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                colorFilter = ColorFilter.tint(fg),
+            )
         }
     }
 }
@@ -892,20 +1097,11 @@ private fun AiTurnBubble(
                 )
             }
             if (!isUser && turn.reasoning.isNotBlank()) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(Space.s6))
-                        .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s6))
-                        .clickable(role = Role.Button) { showReasoning = !showReasoning }
-                        .padding(horizontal = Space.s8, vertical = Space.s4),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.s4),
-                ) {
-                    BasicText(
-                        text(if (showReasoning) "ai_hide_thinking" else "ai_show_thinking"),
-                        style = TextStyle(color = palette.secondary, fontSize = TextSize.label),
-                    )
-                }
+                AiCompactPill(
+                    label = text(if (showReasoning) "ai_hide_thinking" else "ai_show_thinking"),
+                    palette = palette,
+                    trailing = if (showReasoning) XnotesIcons.chevronUp else XnotesIcons.chevronDown,
+                ) { showReasoning = !showReasoning }
                 if (showReasoning) {
                     BasicText(
                         turn.reasoning,
@@ -959,28 +1155,13 @@ private fun AiTurnBubble(
                         Spacer(Modifier.weight(1f))
                     }
                     if (turn.text.isNotBlank()) {
-                        Row(
-                            Modifier
-                                .heightIn(min = 36.dp)
-                                .clip(RoundedCornerShape(Space.s6))
-                                .clickable(role = Role.Button) {
-                                    UIPasteboard.generalPasteboard.string = turn.text
-                                    onCopyNotice()
-                                }
-                                .padding(horizontal = Space.s8),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Space.s4),
+                        AiCompactPill(
+                            label = text("selection_copy"),
+                            palette = palette,
+                            leading = XnotesIcons.copy,
                         ) {
-                            Image(
-                                XnotesIcons.copy,
-                                contentDescription = text("selection_copy"),
-                                modifier = Modifier.size(16.dp),
-                                colorFilter = ColorFilter.tint(palette.secondary),
-                            )
-                            BasicText(
-                                text("selection_copy"),
-                                style = TextStyle(color = palette.secondary, fontSize = TextSize.label),
-                            )
+                            UIPasteboard.generalPasteboard.string = turn.text
+                            onCopyNotice()
                         }
                     }
                 }
@@ -989,279 +1170,14 @@ private fun AiTurnBubble(
     }
 }
 
+/** Uniform 48 dp icon button matching Android AskAi.kt AiIconButton (48 dp target, 20 dp icon). */
 @Composable
-private fun AiProvidersView(
-    controller: AiController,
-    palette: ToolbarPalette,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var editingId by remember { mutableStateOf<String?>(null) }
-    var name by remember { mutableStateOf("") }
-    var protocol by remember { mutableStateOf(AiApiProtocol.OPENAI_CHAT) }
-    var baseUrl by remember { mutableStateOf("") }
-    var apiKey by remember { mutableStateOf("") }
-    var modelsText by remember { mutableStateOf("") }
-    var thinkingFormat by remember { mutableStateOf("auto") }
-    var showKey by remember { mutableStateOf(false) }
-    var formError by remember { mutableStateOf<String?>(null) }
-
-    fun loadForEdit(p: AiProviderConfig, isPreset: Boolean = false) {
-        editingId = if (isPreset) Uuids.random() else p.id
-        name = p.name
-        protocol = p.protocol
-        baseUrl = p.baseUrl
-        apiKey = if (isPreset) "" else controller.keyFor(p.id)
-        modelsText = p.models.joinToString(", ")
-        thinkingFormat = p.thinkingFormat
-        formError = null
-        controller.clearTestMessage()
-    }
-
-    fun buildCandidate(): AiProviderConfig {
-        val models = modelsText.split(',', '，', '、', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        return AiProviderConfig(
-            id = editingId ?: Uuids.random(),
-            name = name.trim().ifBlank { text("ai_custom_provider") },
-            protocol = protocol,
-            baseUrl = baseUrl.trim(),
-            models = models,
-            defaultModel = models.firstOrNull().orEmpty(),
-            thinkingFormat = thinkingFormat,
-        )
-    }
-
-    Column(
-        modifier
-            .verticalScroll(rememberScrollState())
-            .padding(Space.s16),
-        verticalArrangement = Arrangement.spacedBy(Space.s16),
-    ) {
-        // Configured providers
-        if (controller.settings.providers.isNotEmpty()) {
-            BasicText(
-                text("ai_saved_providers"),
-                style = TextStyle(color = palette.text, fontSize = TextSize.title, fontWeight = FontWeight.Medium),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(Space.s8)) {
-                for (p in controller.settings.providers) {
-                    val active = p.id == controller.settings.activeProvider()?.id
-                    val shape = RoundedCornerShape(Space.s12)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .border(MenuSize.hairline, if (active) palette.text else palette.border, shape)
-                            .padding(Space.s12),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Space.s8),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            BasicText(p.name, style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge, fontWeight = FontWeight.Medium))
-                            BasicText(
-                                "${p.defaultModel} · ${p.baseUrl}",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(color = palette.secondary, fontSize = TextSize.label),
-                            )
-                        }
-                        AiHeaderChip(text(if (active) "ai_active" else "ai_use"), active, palette) {
-                            controller.selectProvider(p.id)
-                        }
-                        AiHeaderChip(text("ai_edit"), false, palette) { loadForEdit(p) }
-                        AiHeaderChip(text("selection_delete"), false, palette) {
-                            controller.deleteProvider(p.id)
-                            if (editingId == p.id) editingId = null
-                        }
-                    }
-                }
-            }
-        }
-
-        // Presets row
-        BasicText(
-            text("ai_add_preset"),
-            style = TextStyle(color = palette.text, fontSize = TextSize.title, fontWeight = FontWeight.Medium),
-        )
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(Space.s8),
-        ) {
-            for (preset in AiProviderPresets.presets()) {
-                AiHeaderChip(preset.name, false, palette) { loadForEdit(preset, isPreset = true) }
-            }
-            AiHeaderChip(text("ai_custom_provider"), false, palette) {
-                editingId = Uuids.random()
-                name = ""
-                protocol = AiApiProtocol.OPENAI_CHAT
-                baseUrl = "https://"
-                apiKey = ""
-                modelsText = ""
-                thinkingFormat = "auto"
-                formError = null
-                controller.clearTestMessage()
-            }
-        }
-
-        // Provider form
-        if (editingId != null) {
-            val formShape = RoundedCornerShape(Space.s12)
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(formShape)
-                    .border(MenuSize.hairline, palette.border, formShape)
-                    .padding(Space.s16),
-                verticalArrangement = Arrangement.spacedBy(Space.s12),
-            ) {
-                AiLabeledField(text("ai_provider_name"), name, { name = it }, "OpenAI / DeepSeek", palette)
-                BasicText(text("ai_protocol"), style = TextStyle(color = palette.secondary, fontSize = TextSize.label))
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s6),
-                ) {
-                    val protocols = listOf(
-                        AiApiProtocol.OPENAI_CHAT to "OpenAI Chat",
-                        AiApiProtocol.OPENAI_RESPONSES to "OpenAI Responses",
-                        AiApiProtocol.ANTHROPIC to "Anthropic",
-                        AiApiProtocol.GEMINI to "Gemini",
-                    )
-                    for ((proto, label) in protocols) {
-                        AiHeaderChip(label, protocol == proto, palette) { protocol = proto }
-                    }
-                }
-                AiLabeledField(text("ai_base_url"), baseUrl, { baseUrl = it }, "https://api.openai.com/v1", palette)
-                AiLabeledField(
-                    label = text("ai_api_key"),
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    placeholder = text("ai_api_key_hint"),
-                    palette = palette,
-                    secret = !showKey,
-                    trailing = {
-                        AiHeaderChip(text(if (showKey) "ai_hide_key" else "ai_show_key"), false, palette) {
-                            showKey = !showKey
-                        }
-                    },
-                )
-                AiLabeledField(text("ai_models"), modelsText, { modelsText = it }, "gpt-4.1, gpt-4.1-mini", palette)
-
-                formError?.let { err ->
-                    BasicText(err, style = TextStyle(color = palette.text, fontSize = TextSize.body, fontWeight = FontWeight.Medium))
-                }
-                controller.testMessage?.let { msg ->
-                    BasicText(msg, style = TextStyle(color = palette.text, fontSize = TextSize.body))
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
-                    AiHeaderChip(
-                        label = text(if (controller.testing) "ai_testing" else "ai_test_connection"),
-                        chosen = false,
-                        palette = palette,
-                    ) {
-                        if (!controller.testing) controller.testConnection(buildCandidate(), apiKey)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    AiHeaderChip(text("cancel"), false, palette) {
-                        editingId = null
-                        formError = null
-                        controller.clearTestMessage()
-                    }
-                    AiPrimaryButton(text("save"), palette) {
-                        val candidate = buildCandidate()
-                        if (candidate.baseUrl.isBlank() || candidate.models.isEmpty()) {
-                            formError = text("ai_fill_required")
-                        } else {
-                            formError = null
-                            controller.saveProvider(candidate, apiKey)
-                            editingId = null
-                            onDone()
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AiLabeledField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    palette: ToolbarPalette,
-    secret: Boolean = false,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(Space.s4)) {
-        BasicText(label, style = TextStyle(color = palette.secondary, fontSize = TextSize.label))
-        val shape = RoundedCornerShape(Space.s8)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = MinTouchTarget)
-                .clip(shape)
-                .border(MenuSize.hairline, palette.border, shape)
-                .padding(horizontal = Space.s12),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s8),
-        ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) {
-                    BasicText(placeholder, style = TextStyle(color = palette.disabled, fontSize = TextSize.bodyLarge))
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    textStyle = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge),
-                    cursorBrush = SolidColor(palette.text),
-                    visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-                )
-            }
-            trailing?.invoke()
-        }
-    }
-}
-
-@Composable
-private fun AiHeaderChip(
-    label: String,
-    chosen: Boolean,
-    palette: ToolbarPalette,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(Space.s8)
-    Box(
-        Modifier
-            .heightIn(min = 38.dp)
-            .clip(shape)
-            .background(if (chosen) palette.selectionBackground else Color.Transparent)
-            .border(MenuSize.hairline, if (chosen) palette.selectionBackground else palette.border, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = Space.s12, vertical = Space.s6),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(
-            label,
-            maxLines = 1,
-            style = TextStyle(
-                color = if (chosen) palette.selectionForeground else palette.text,
-                fontSize = TextSize.body,
-                fontWeight = if (chosen) FontWeight.Medium else FontWeight.Normal,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun AiIconAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+internal fun AiIconAction(
+    icon: ImageVector,
     label: String,
     palette: ToolbarPalette,
     chosen: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(Space.s8)
@@ -1270,37 +1186,21 @@ private fun AiIconAction(
             .size(MinTouchTarget)
             .clip(shape)
             .background(if (chosen) palette.selectionBackground else Color.Transparent)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Image(
             icon,
-            contentDescription = label,
-            modifier = Modifier.size(ToolbarSize.icon),
-            colorFilter = ColorFilter.tint(if (chosen) palette.selectionForeground else palette.text),
-        )
-    }
-}
-
-@Composable
-private fun AiPrimaryButton(
-    label: String,
-    palette: ToolbarPalette,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(Space.s8)
-    Box(
-        Modifier
-            .heightIn(min = MinTouchTarget)
-            .clip(shape)
-            .background(palette.selectionBackground)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = Space.s20),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(
-            label,
-            style = TextStyle(color = palette.selectionForeground, fontSize = TextSize.bodyLarge, fontWeight = FontWeight.Medium),
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            colorFilter = ColorFilter.tint(
+                when {
+                    !enabled -> palette.disabled
+                    chosen -> palette.selectionForeground
+                    else -> palette.text
+                },
+            ),
         )
     }
 }

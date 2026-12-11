@@ -361,18 +361,25 @@ private fun TapeBulkButton(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(Space.s8)
-    Row(
+    Box(
         modifier
-            .heightIn(min = MinTouchTarget)
-            .clip(shape)
-            .border(MenuSize.hairline, palette.border, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = Space.s8),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.s6, Alignment.CenterHorizontally),
+            .height(MinTouchTarget)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Image(icon, contentDescription = null, modifier = Modifier.size(18.dp), colorFilter = ColorFilter.tint(palette.text))
-        BasicText(label, maxLines = 1, style = style.copy(fontSize = TextSize.body))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(ToolbarSize.circle)
+                .clip(shape)
+                .border(MenuSize.hairline, palette.border, shape)
+                .padding(horizontal = Space.s8),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s6, Alignment.CenterHorizontally),
+        ) {
+            Image(icon, contentDescription = null, modifier = Modifier.size(18.dp), colorFilter = ColorFilter.tint(palette.text))
+            BasicText(label, maxLines = 1, style = style.copy(fontSize = TextSize.body))
+        }
     }
 }
 
@@ -557,20 +564,20 @@ private fun PageJumpAndNumberingSection(editor: InkEditor, palette: ToolbarPalet
         }
     }
     val rangeHint = numbering.validRangeLabel(byBody)
-    Row(Modifier.fillMaxWidth().padding(vertical = Space.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
-        val fieldShape = RoundedCornerShape(Space.s4)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+        val fieldShape = RoundedCornerShape(Space.s8)
         Box(
-            Modifier.weight(1f).heightIn(min = MinTouchTarget).clip(fieldShape)
+            Modifier.weight(1f).height(MenuSize.chipHeight).clip(fieldShape)
                 .background(palette.fill).border(MenuSize.hairline, palette.border, fieldShape)
                 .padding(horizontal = Space.s12),
             contentAlignment = Alignment.CenterStart,
         ) {
-            if (input.isEmpty()) BasicText(rangeHint, style = style.copy(color = palette.secondary))
+            if (input.isEmpty()) BasicText(rangeHint, style = style.copy(color = palette.secondary, fontSize = TextSize.body))
             BasicTextField(
                 value = input,
                 onValueChange = { input = it; invalid = false },
                 singleLine = true,
-                textStyle = style,
+                textStyle = style.copy(fontSize = TextSize.body),
                 cursorBrush = SolidColor(palette.text),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -742,9 +749,9 @@ private fun PopupRule(palette: ToolbarPalette) {
 
 @Composable
 private fun PopupActionRow(label: String, palette: ToolbarPalette, style: TextStyle, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Space.s4)
+    val shape = RoundedCornerShape(Space.s8)
     Box(
-        Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clip(shape)
+        Modifier.fillMaxWidth().height(MinTouchTarget).clip(shape)
             .background(palette.fill).border(MenuSize.hairline, palette.border, shape)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Space.s12),
@@ -1023,15 +1030,31 @@ private fun WidthSlider(label: String, value: Double, range: ClosedFloatingPoint
 
 @Composable
 private fun ModeChip(label: String, chosen: Boolean, palette: ToolbarPalette, style: TextStyle, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Space.s4)
+    val shape = RoundedCornerShape(Space.s8)
     Box(
-        Modifier.heightIn(min = MinTouchTarget).clip(shape)
-            .background(if (chosen) palette.selectionBackground else palette.fill)
-            .border(MenuSize.hairline, if (chosen) palette.selectionBackground else palette.border, shape)
-            .clickable(role = Role.Button, onClick = onClick).semantics { selected = chosen }
-            .padding(horizontal = Space.s12),
+        Modifier.height(MinTouchTarget)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { selected = chosen },
         contentAlignment = Alignment.Center,
-    ) { BasicText(text(label), style = style.copy(color = if (chosen) palette.selectionForeground else palette.text, fontWeight = FontWeight.Medium)) }
+    ) {
+        Box(
+            Modifier.height(MenuSize.chipHeight).clip(shape)
+                .background(if (chosen) palette.selectionBackground else palette.fill)
+                .border(MenuSize.hairline, if (chosen) palette.selectionBackground else palette.border, shape)
+                .padding(horizontal = Space.s12),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(
+                text(label),
+                maxLines = 1,
+                style = style.copy(
+                    color = if (chosen) palette.selectionForeground else palette.text,
+                    fontSize = TextSize.body,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+        }
+    }
 }
 
 @Composable

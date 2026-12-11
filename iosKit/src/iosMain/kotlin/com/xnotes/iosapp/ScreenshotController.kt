@@ -260,6 +260,7 @@ internal fun ScreenshotActionBar(
         Row(
             Modifier
                 .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+                .height(MinTouchTarget)
                 .clip(pill)
                 .background(palette.menu)
                 .border(MenuSize.hairline, palette.border, pill)
@@ -268,7 +269,7 @@ internal fun ScreenshotActionBar(
         ) {
             Row(
                 Modifier
-                    .heightIn(min = MinTouchTarget)
+                    .fillMaxHeight()
                     .clip(RoundedCornerShape(Space.s8))
                     .clickable(role = Role.Button) { ctrl.copyToClipboard() }
                     .padding(horizontal = Space.s12),
@@ -283,7 +284,7 @@ internal fun ScreenshotActionBar(
                 )
                 BasicText(text("copy_as_image"), style = style)
             }
-            Box(Modifier.width(MenuSize.hairline).height(24.dp).background(palette.border))
+            Box(Modifier.width(MenuSize.hairline).height(ToolbarSize.rule).background(palette.border))
             Box(
                 Modifier
                     .size(MinTouchTarget)
@@ -298,10 +299,10 @@ internal fun ScreenshotActionBar(
                     colorFilter = ColorFilter.tint(palette.text),
                 )
             }
-            Box(Modifier.width(MenuSize.hairline).height(24.dp).background(palette.border))
+            Box(Modifier.width(MenuSize.hairline).height(ToolbarSize.rule).background(palette.border))
             Row(
                 Modifier
-                    .heightIn(min = MinTouchTarget)
+                    .fillMaxHeight()
                     .clip(RoundedCornerShape(Space.s8))
                     .clickable(role = Role.Button) { ctrl.sendToAi() }
                     .padding(horizontal = Space.s12),

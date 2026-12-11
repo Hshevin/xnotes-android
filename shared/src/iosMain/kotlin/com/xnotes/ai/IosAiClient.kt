@@ -41,6 +41,7 @@ internal data class AiPreparedRequest(
 private val AUTHORITY_REGEX = Regex("""^(?:\[[0-9a-fA-F:.]+]|[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?$""")
 private const val ERROR_DETAIL_MAX = 300
 private const val ERROR_BODY_CAP = 65536
+private const val MODELS_BODY_CAP = 4 * 1024 * 1024
 private const val ANTHROPIC_VERSION = "2023-06-01"
 
 internal fun validateBaseUrl(raw: String): ValidatedBaseUrl {
@@ -127,17 +128,77 @@ internal fun resolveEndpointUrl(protocol: AiApiProtocol, baseUrl: String, model:
     }
 }
 
-internal fun resolveThinkingFormat(format: String, baseUrl: String): String {
-    val lower = format.trim().lowercase()
-    if (lower in setOf("openai", "openrouter", "deepseek", "qwen")) return lower
-    val host = runCatching { validateBaseUrl(baseUrl).host }.getOrDefault("")
-    return when {
-        host == "deepseek.com" || host.endsWith(".deepseek.com") -> "deepseek"
-        host == "openrouter.ai" || host.endsWith(".openrouter.ai") -> "openrouter"
-        host.contains("dashscope") -> "qwen"
-        else -> "openai"
+internal fun resolveModelsUrl(protocol: AiApiProtocol, baseUrl: String): String {
+    val base = validateBaseUrl(baseUrl).normalizedBase
+    return when (protocol) {
+        AiApiProtocol.OPENAI_CHAT, AiApiProtocol.OPENAI_RESPONSES -> {
+            val stripped = base.removeSuffix("/chat/completions").removeSuffix("/responses")
+            if (stripped.endsWith("/models")) stripped else "$stripped/models"
+        }
+        AiApiProtocol.ANTHROPIC -> when {
+            base.endsWith("/v1/models") || base.endsWith("/models") -> base
+            base.endsWith("/v1/messages") || base.endsWith("/messages") -> base.removeSuffix("/messages") + "/models"
+            base.endsWith("/v1") -> "$base/models"
+            else -> "$base/v1/models"
+        }
+        AiApiProtocol.GEMINI -> when {
+            base.endsWith("/v1beta/models") || base.endsWith("/v1/models") -> base
+            base.endsWith("/v1beta") || base.endsWith("/v1") -> "$base/models"
+            else -> "$base/v1beta/models"
+        }
     }
 }
+
+internal fun buildModelsRequest(provider: AiProviderConfig, apiKey: String): AiPreparedRequest {
+    val url = resolveModelsUrl(provider.protocol, provider.baseUrl)
+    val cleanKey = apiKey.trim()
+    require('\n' !in cleanKey && '\r' !in cleanKey) { "API key contains invalid characters" }
+    val headers = linkedMapOf("Accept" to "application/json")
+    when (provider.protocol) {
+        AiApiProtocol.OPENAI_CHAT, AiApiProtocol.OPENAI_RESPONSES -> {
+            if (cleanKey.isNotEmpty()) headers["Authorization"] = "Bearer $cleanKey"
+        }
+        AiApiProtocol.ANTHROPIC -> {
+            if (cleanKey.isNotEmpty()) headers["x-api-key"] = cleanKey
+            headers["anthropic-version"] = ANTHROPIC_VERSION
+        }
+        AiApiProtocol.GEMINI -> {
+            if (cleanKey.isNotEmpty()) headers["x-goog-api-key"] = cleanKey
+        }
+    }
+    return AiPreparedRequest(url = url, headers = headers, body = "")
+}
+
+internal fun parseModelsResponse(protocol: AiApiProtocol, body: String): List<String> {
+    val root = parseAiJsonObject(body)
+        ?: throw IllegalStateException("Invalid models response")
+    val raw = when (protocol) {
+        AiApiProtocol.OPENAI_CHAT, AiApiProtocol.OPENAI_RESPONSES, AiApiProtocol.ANTHROPIC -> {
+            val data = root.arrayOrNull("data")
+                ?: throw IllegalStateException("Invalid models response: missing data")
+            buildList {
+                for (i in 0 until data.size) {
+                    val id = data.objOrNull(i)?.stringOrNull("id")?.trim()
+                    if (!id.isNullOrEmpty() && id.length <= 200) add(id)
+                }
+            }
+        }
+        AiApiProtocol.GEMINI -> {
+            val models = root.arrayOrNull("models")
+                ?: throw IllegalStateException("Invalid models response: missing models")
+            buildList {
+                for (i in 0 until models.size) {
+                    val name = models.objOrNull(i)?.stringOrNull("name")?.trim()?.removePrefix("models/")?.trim()
+                    if (!name.isNullOrEmpty() && name.length <= 200) add(name)
+                }
+            }
+        }
+    }
+    return raw.distinct().sortedBy { it.lowercase() }.take(2000)
+}
+
+internal fun resolveThinkingFormat(format: String, baseUrl: String): String =
+    IosAiThinking.resolve(format, baseUrl)
 
 internal fun maskAiSecrets(text: String, secrets: Collection<String>): String {
     var masked = text
@@ -196,7 +257,8 @@ internal fun buildRequest(
 
     val url = resolveEndpointUrl(provider.protocol, provider.baseUrl, cleanModel)
     val effectiveTokens = maxTokens.coerceAtLeast(1)
-    val effort = thinkingEffort.trim().lowercase()
+    val rawEffort = thinkingEffort.trim()
+    val effort = rawEffort.lowercase()
 
     val headers = linkedMapOf(
         "Content-Type" to "application/json",
@@ -217,13 +279,12 @@ internal fun buildRequest(
 
     val body = when (provider.protocol) {
         AiApiProtocol.OPENAI_CHAT -> buildOpenAiChatBody(
+            provider = provider,
             host = validated.host,
-            baseUrl = provider.baseUrl,
-            thinkingFormat = provider.thinkingFormat,
             model = cleanModel,
             systemPrompt = systemPrompt,
             messages = messages,
-            effort = effort,
+            effort = rawEffort,
             maxTokens = effectiveTokens,
         )
         AiApiProtocol.OPENAI_RESPONSES -> buildOpenAiResponsesBody(
@@ -252,9 +313,8 @@ internal fun buildRequest(
 }
 
 private fun buildOpenAiChatBody(
+    provider: AiProviderConfig,
     host: String,
-    baseUrl: String,
-    thinkingFormat: String,
     model: String,
     systemPrompt: String,
     messages: List<AiRequestMessage>,
@@ -266,7 +326,12 @@ private fun buildOpenAiChatBody(
         .name("stream").value(true)
         .name("stream_options").beginObject().name("include_usage").value(true).endObject()
 
-    val tokenField = if (host == "api.openai.com") "max_completion_tokens" else "max_tokens"
+    val overrideTokenField = provider.tokenFieldFor(model).trim()
+    val tokenField = when (overrideTokenField) {
+        "" -> if (host == "api.openai.com") "max_completion_tokens" else "max_tokens"
+        "max_tokens", "max_completion_tokens" -> overrideTokenField
+        else -> throw IllegalArgumentException("Invalid tokenField: '$overrideTokenField'")
+    }
     out.name(tokenField).value(maxTokens)
 
     out.name("messages").beginArray()
@@ -299,19 +364,34 @@ private fun buildOpenAiChatBody(
     out.endArray()
 
     if (effort.isNotEmpty()) {
-        val format = resolveThinkingFormat(thinkingFormat, baseUrl)
-        val enabled = effort != "off"
-        when (format) {
-            "deepseek" -> out.name("thinking").beginObject()
-                .name("type").value(if (enabled) "enabled" else "disabled")
-                .endObject()
-            "qwen" -> out.name("enable_thinking").value(enabled)
-            "openrouter" -> {
-                out.name("reasoning").beginObject()
-                if (enabled) out.name("effort").value(effort) else out.name("enabled").value(false)
-                out.endObject()
+        val customLevels = provider.levelsFor(model)
+        if (customLevels != null) {
+            val lower = effort.lowercase()
+            val payloadJson = customLevels[effort]
+                ?: customLevels[lower]
+                ?: customLevels.entries.firstOrNull { it.key.equals(effort, ignoreCase = true) }?.value
+            if (payloadJson != null) {
+                val payload = IosAiThinking.validatePayload(effort, payloadJson)
+                for ((k, v) in payload.fields) {
+                    out.name(k).writeAny(v)
+                }
             }
-            else -> out.name("reasoning_effort").value(if (enabled) effort else "none")
+        } else {
+            val lower = effort.lowercase()
+            val format = resolveThinkingFormat(provider.thinkingFormat, provider.baseUrl)
+            val enabled = lower != "off"
+            when (format) {
+                "deepseek" -> out.name("thinking").beginObject()
+                    .name("type").value(if (enabled) "enabled" else "disabled")
+                    .endObject()
+                "qwen" -> out.name("enable_thinking").value(enabled)
+                "openrouter" -> {
+                    out.name("reasoning").beginObject()
+                    if (enabled) out.name("effort").value(lower) else out.name("enabled").value(false)
+                    out.endObject()
+                }
+                else -> out.name("reasoning_effort").value(if (enabled) lower else "none")
+            }
         }
     }
 
@@ -835,6 +915,48 @@ class IosAiClient {
         }
     }
 
+    fun fetchModels(
+        provider: AiProviderConfig,
+        apiKey: String,
+        onResult: (Result<List<String>>) -> Unit,
+    ): AiCallHandle {
+        val prepared = try {
+            buildModelsRequest(provider, apiKey)
+        } catch (failure: Throwable) {
+            onResult(Result.failure(failure))
+            return NoopCallHandle
+        }
+
+        val nsUrl = NSURL.URLWithString(prepared.url)
+        if (nsUrl == null) {
+            onResult(Result.failure(IllegalArgumentException("Invalid request URL")))
+            return NoopCallHandle
+        }
+
+        val request = NSMutableURLRequest.requestWithURL(nsUrl).apply {
+            setHTTPMethod("GET")
+            prepared.headers.forEach { (key, value) -> setValue(value, forHTTPHeaderField = key) }
+        }
+
+        val config = NSURLSessionConfiguration.ephemeralSessionConfiguration.apply {
+            timeoutIntervalForRequest = 30.0
+            timeoutIntervalForResource = 30.0
+            HTTPCookieStorage = null
+            URLCredentialStorage = null
+            URLCache = null
+        }
+
+        val secrets = listOf(apiKey.trim()).filter { it.isNotEmpty() }
+        val delegate = ModelsDelegate(provider.protocol, secrets, onResult)
+        val session = NSURLSession.sessionWithConfiguration(config, delegate, null)
+        val task = session.dataTaskWithRequest(request)
+        delegate.bind(session, task)
+        task.resume()
+        return object : AiCallHandle {
+            override fun cancel() = delegate.cancel()
+        }
+    }
+
     fun testConnection(
         provider: AiProviderConfig,
         apiKey: String,
@@ -986,6 +1108,126 @@ private class StreamDelegate(
         for (event in events) {
             if (lock.locked { cancelled }) return
             onEvent(event)
+        }
+    }
+
+    private fun invalidateSession() {
+        val toInvalidate = lock.locked {
+            val s = session
+            session = null
+            task = null
+            s
+        }
+        toInvalidate?.invalidateAndCancel()
+    }
+}
+
+private class ModelsDelegate(
+    private val protocol: AiApiProtocol,
+    private val secrets: List<String>,
+    private val onResult: (Result<List<String>>) -> Unit,
+) : NSObject(), NSURLSessionDataDelegateProtocol {
+    private val lock = CoreLock()
+    private val bodyBytes = Buffer()
+    private var session: NSURLSession? = null
+    private var task: NSURLSessionDataTask? = null
+    private var httpStatus: Int? = null
+    private var cancelled = false
+    private var finished = false
+
+    fun bind(session: NSURLSession, task: NSURLSessionDataTask) = lock.locked {
+        this.session = session
+        this.task = task
+    }
+
+    fun cancel() {
+        val toInvalidate = lock.locked {
+            if (cancelled) return
+            cancelled = true
+            finished = true
+            val s = session
+            session = null
+            task = null
+            s
+        }
+        toInvalidate?.invalidateAndCancel()
+    }
+
+    override fun URLSession(
+        session: NSURLSession,
+        task: NSURLSessionTask,
+        willPerformHTTPRedirection: NSHTTPURLResponse,
+        newRequest: NSURLRequest,
+        completionHandler: (NSURLRequest?) -> Unit,
+    ) {
+        completionHandler(null)
+    }
+
+    override fun URLSession(
+        session: NSURLSession,
+        dataTask: NSURLSessionDataTask,
+        didReceiveResponse: NSURLResponse,
+        completionHandler: (NSURLSessionResponseDisposition) -> Unit,
+    ) {
+        val allow = lock.locked {
+            if (cancelled || finished) return@locked false
+            val http = didReceiveResponse as? NSHTTPURLResponse ?: return@locked false
+            httpStatus = http.statusCode.toInt()
+            true
+        }
+        completionHandler(if (allow) NSURLSessionResponseAllow else NSURLSessionResponseCancel)
+    }
+
+    override fun URLSession(session: NSURLSession, dataTask: NSURLSessionDataTask, didReceiveData: NSData) {
+        if (didReceiveData.length == 0uL) return
+        val chunk = didReceiveData.bytes?.reinterpret<ByteVar>()?.readBytes(didReceiveData.length.toInt()) ?: return
+        var overflow = false
+        lock.locked {
+            if (cancelled || finished) return
+            val status = httpStatus
+            val cap = if (status != null && status in 200..299) MODELS_BODY_CAP.toLong() else ERROR_BODY_CAP.toLong()
+            if (status != null && status in 200..299) {
+                if (bodyBytes.size + chunk.size > cap) {
+                    finished = true
+                    overflow = true
+                } else {
+                    bodyBytes.write(chunk)
+                }
+            } else {
+                val remaining = cap - bodyBytes.size
+                if (remaining > 0L) {
+                    bodyBytes.write(chunk, 0, minOf(chunk.size, remaining.toInt()))
+                }
+            }
+        }
+        if (overflow) {
+            invalidateSession()
+            onResult(Result.failure(IllegalStateException("Models response too large")))
+        }
+    }
+
+    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
+        val result: Result<List<String>>? = lock.locked {
+            if (cancelled || finished) return@locked null
+            finished = true
+            when {
+                didCompleteWithError != null -> {
+                    val desc = maskAiSecrets(didCompleteWithError.localizedDescription, secrets)
+                    Result.failure(IllegalStateException(desc.ifBlank { "Network error" }))
+                }
+                httpStatus == null || httpStatus !in 200..299 -> {
+                    val body = runCatching { bodyBytes.readUtf8() }.getOrDefault("")
+                    Result.failure(IllegalStateException(parseHttpErrorMessage(httpStatus, body, secrets)))
+                }
+                else -> runCatching {
+                    val body = bodyBytes.readUtf8()
+                    parseModelsResponse(protocol, body)
+                }
+            }
+        }
+        invalidateSession()
+        if (result != null && !lock.locked { cancelled }) {
+            onResult(result)
         }
     }
 

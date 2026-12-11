@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.icons.StrokeIcons
 import com.xnotes.iosapp.ui.icons.XnotesIcons
+import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
@@ -123,9 +124,14 @@ class ToolbarIconTest {
 
     @Test fun regularToolbarSizesPreserveTheTouchTarget() {
         assertEquals(52.dp, ToolbarSize.button)
+        assertEquals(60.dp, ToolbarSize.bar)
         assertTrue(ToolbarSize.button >= MinTouchTarget)
         assertEquals(38.dp, ToolbarSize.circle)
         assertEquals(22.dp, ToolbarSize.icon)
+        assertEquals(26.dp, ToolbarSize.rule)
+        assertTrue(MenuSize.button >= MinTouchTarget)
+        assertEquals(300.dp, MenuSize.popupWidth)
+        assertEquals(34.dp, MenuSize.chipHeight)
     }
 
     @Test fun bothPalettesInvertSelectionAndDimDisabledIcons() {

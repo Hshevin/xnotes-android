@@ -132,14 +132,25 @@ class IosAiStore(
             current.activeProviderId?.takeIf { id -> remaining.any { it.id == id } } ?: remaining.firstOrNull()?.id
         }
         val nextModel = if (activeChanged) "" else current.activeModel
+        val clearImage = current.imageProviderId == providerId
         saveSettingsLocked(
             current.copy(
                 providers = remaining,
                 activeProviderId = nextActiveId,
                 activeModel = nextModel,
+                imageProviderId = if (clearImage) "" else current.imageProviderId,
+                imageModel = if (clearImage) "" else current.imageModel,
             )
         )
         keys.delete(providerId)
+    }
+
+    fun clearAll() = lock.locked {
+        val current = loadSettingsLocked()
+        for (p in current.providers) {
+            keys.delete(p.id)
+        }
+        saveSettingsLocked(AiSettings())
     }
 
     private fun loadSettingsLocked(): AiSettings {
@@ -166,6 +177,9 @@ class IosAiStore(
                 .name("thinkingEffort").value(settings.thinkingEffort)
                 .name("systemPrompt").value(settings.systemPrompt)
                 .name("maxTokens").value(settings.maxTokens)
+                .name("attachPdfByDefault").value(settings.attachPdfByDefault)
+                .name("imageProviderId").value(settings.imageProviderId)
+                .name("imageModel").value(settings.imageModel)
             if (settings.activeProviderId != null) {
                 out.name("activeProviderId").value(settings.activeProviderId)
             }
@@ -182,10 +196,64 @@ class IosAiStore(
                     .name("defaultModel").value(p.defaultModel)
                     .name("thinkingFormat").value(p.thinkingFormat)
                     .name("maxTokens").value(p.maxTokens)
-                    .endObject()
+                    .name("imageModels").beginArray()
+                for (m in p.imageModels) out.value(m)
+                out.endArray()
+                p.thinkingLevels?.let { levels ->
+                    out.name("thinkingLevels").beginObject()
+                    for ((level, payload) in levels) {
+                        out.name(level).value(payload)
+                    }
+                    out.endObject()
+                }
+                if (p.modelOverrides.isNotEmpty()) {
+                    out.name("modelOverrides").beginObject()
+                    for ((model, override) in p.modelOverrides) {
+                        out.name(model).beginObject()
+                            .name("tokenField").value(override.tokenField)
+                        override.thinkingLevels?.let { levels ->
+                            out.name("thinkingLevels").beginObject()
+                            for ((level, payload) in levels) {
+                                out.name(level).value(payload)
+                            }
+                            out.endObject()
+                        }
+                        out.endObject()
+                    }
+                    out.endObject()
+                }
+                out.endObject()
             }
             out.endArray().endObject()
             return out.toString()
+        }
+
+        private fun decodeThinkingLevels(obj: AiJsonObject): Map<String, String>? {
+            if (!obj.has("thinkingLevels")) return null
+            val levelsObj = obj.objOrNull("thinkingLevels") ?: return null
+            val result = linkedMapOf<String, String>()
+            for ((level, rawVal) in levelsObj.fields) {
+                if (level.isEmpty()) continue
+                when (rawVal) {
+                    is String -> result[level] = rawVal
+                    is AiJsonObject -> result[level] = AiJsonBuilder().writeAny(rawVal).toString()
+                }
+            }
+            return result
+        }
+
+        private fun decodeModelOverrides(obj: AiJsonObject): Map<String, AiModelOverride> {
+            val overridesObj = obj.objOrNull("modelOverrides") ?: return emptyMap()
+            val result = linkedMapOf<String, AiModelOverride>()
+            for ((model, rawEntry) in overridesObj.fields) {
+                val entry = rawEntry as? AiJsonObject ?: continue
+                if (model.isBlank()) continue
+                result[model] = AiModelOverride(
+                    tokenField = entry.string("tokenField"),
+                    thinkingLevels = decodeThinkingLevels(entry),
+                )
+            }
+            return result
         }
 
         fun decodeSettings(text: String): AiSettings {
@@ -204,6 +272,14 @@ class IosAiStore(
                                 }
                             }
                         }
+                        val imageModelsArr = obj.arrayOrNull("imageModels")
+                        val imageModels = buildList {
+                            if (imageModelsArr != null) {
+                                for (j in 0 until imageModelsArr.size) {
+                                    imageModelsArr.stringOrNull(j)?.takeIf { it.isNotBlank() }?.let(::add)
+                                }
+                            }
+                        }
                         add(
                             AiProviderConfig(
                                 id = id,
@@ -214,6 +290,9 @@ class IosAiStore(
                                 defaultModel = obj.string("defaultModel"),
                                 thinkingFormat = obj.string("thinkingFormat", "auto").ifBlank { "auto" },
                                 maxTokens = (obj.intOrNull("maxTokens") ?: 4096).coerceAtLeast(1),
+                                imageModels = imageModels,
+                                thinkingLevels = decodeThinkingLevels(obj),
+                                modelOverrides = decodeModelOverrides(obj),
                             )
                         )
                     }
@@ -226,6 +305,9 @@ class IosAiStore(
                 thinkingEffort = root.string("thinkingEffort"),
                 systemPrompt = root.string("systemPrompt"),
                 maxTokens = (root.intOrNull("maxTokens") ?: 4096).coerceAtLeast(1),
+                attachPdfByDefault = root.booleanOrNull("attachPdfByDefault") ?: false,
+                imageProviderId = root.string("imageProviderId"),
+                imageModel = root.string("imageModel"),
             )
         }
 

@@ -92,6 +92,9 @@ internal fun PreferencesPane(state: HomeState) {
             PencilActionRow(text("pencil_squeeze"), prefs.squeezeAction) { prefs.updateSqueeze(it) }
         }
 
+        SectionTitle(text("ai_label"))
+        com.xnotes.iosapp.AiSettingsPreferencesRow(dark = p.sheet == Color.Black)
+
         SectionTitle(text("pref_home_explorer"))
         FieldTitle(text("pref_default_layout"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
@@ -154,7 +157,7 @@ internal fun PreferencesPane(state: HomeState) {
             actions.colorNames.entries.sortedBy { it.value.lowercase() }.forEach { (c, name) ->
                 val chipShape = RoundedCornerShape(HomeSize.chipCorner)
                 Row(
-                    Modifier.heightIn(min = MinTouchTarget).clip(chipShape).background(p.surface)
+                    Modifier.height(HomeSize.chip).clip(chipShape).background(p.surface)
                         .border(HomeSize.hairline, p.border, chipShape)
                         .clickable(role = Role.Button) { sheet.value = HomeSheet.NameColor(c) }
                         .padding(horizontal = Space.s12),

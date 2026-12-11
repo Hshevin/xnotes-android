@@ -207,6 +207,47 @@ class Wave7FeaturesTest {
         assertEquals("", ctrl.keyFor(preset.id))
     }
 
+    @Test fun aiControllerExportsImportsAndClearsConfigSafely() {
+        val memKeys = object : AiKeyStore {
+            private val map = mutableMapOf<String, String>()
+            override fun get(providerId: String) = map[providerId]
+            override fun set(providerId: String, apiKey: String) { map[providerId] = apiKey }
+            override fun delete(providerId: String) { map.remove(providerId) }
+        }
+        val aiDir = root / "ai-config-io"
+        val aiStore = IosAiStore(fs, aiDir, memKeys)
+        val ctrl = AiController(aiStore, IosAiClient(), dispatchMain = { it() })
+
+        val openai = AiProviderPresets.presets().first { it.id == "preset-openai" }
+        ctrl.saveProvider(openai, "sk-keep-me-secret")
+        ctrl.updateSettings { it.copy(maxTokens = 8192, systemPrompt = "Be concise.") }
+
+        val redactedJson = ctrl.exportConfigJson(includeKeys = false)
+        assertFalse("sk-keep-me-secret" in redactedJson)
+        assertTrue(IosAiConfigFile.REDACTED_KEY in redactedJson)
+
+        val revealedJson = ctrl.exportConfigJson(includeKeys = true)
+        assertTrue("sk-keep-me-secret" in revealedJson)
+
+        // Applying redacted JSON back preserves saved key on same host
+        val reapplied = ctrl.applyConfigJson(redactedJson, IosAiConfigFile.ImportMode.REPLACE)
+        assertTrue(reapplied.isSuccess)
+        assertEquals("sk-keep-me-secret", ctrl.keyFor(openai.id))
+        assertEquals(8192, ctrl.settings.maxTokens)
+        assertEquals("Be concise.", ctrl.settings.systemPrompt)
+
+        // Humanize HTTP errors
+        assertTrue(ctrl.humanizeError(401, "raw").isNotBlank())
+        assertTrue(ctrl.humanizeError(404, "raw").isNotBlank())
+        assertTrue(ctrl.humanizeError(429, "raw").isNotBlank())
+        assertTrue(ctrl.humanizeError(503, "raw").isNotBlank())
+
+        // Clearing wipes providers and keys
+        ctrl.clearAllSettings()
+        assertTrue(ctrl.settings.providers.isEmpty())
+        assertEquals("", ctrl.keyFor(openai.id))
+    }
+
     @Test fun pageEraserTracksPerPageDirtyAndAutoReturnRestoresPen() {
         val editor = openNote()
         val page = editor.session.note!!.pages[0]

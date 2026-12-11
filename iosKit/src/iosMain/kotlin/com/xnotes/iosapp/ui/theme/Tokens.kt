@@ -32,8 +32,11 @@ internal val MinTouchTarget = 48.dp
 
 internal object ToolbarSize {
     val button = 52.dp
+    /** Across the bar: one button with Android's 4 dp air on each side (`BarMetrics.thickness`). */
+    val bar = button + 8.dp
     val circle = 38.dp
     val icon = 22.dp
+    val rule = 26.dp
     val maxFilename = 160.dp
     /** An ink swatch as Android's regular bar draws it, in a slot wide enough to hit. */
     val swatch = 28.dp
@@ -43,12 +46,14 @@ internal object ToolbarSize {
 
 /** The selection's floating bar and the tool popups, after Android's menus. */
 internal object MenuSize {
-    val button = 46.dp
+    val button = MinTouchTarget
     val gap = 10.dp
     val edge = 8.dp
     val corner = 12.dp
     val hairline = 1.dp
-    val popupWidth = 250.dp
+    val popupWidth = 300.dp
+    /** Visual pill height for popup mode chips inside a [MinTouchTarget] hit box. */
+    val chipHeight = 34.dp
     val switchWidth = 44.dp
     val switchHeight = 26.dp
     val track = 4.dp

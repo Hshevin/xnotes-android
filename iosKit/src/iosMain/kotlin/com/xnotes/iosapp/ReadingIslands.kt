@@ -369,7 +369,7 @@ private fun ReadingIsland(
 ) {
     Row(
         modifier
-            .heightIn(min = ToolbarSize.button)
+            .height(ToolbarSize.bar)
             .clip(CircleShape)
             .background(palette.menu)
             .border(MenuSize.hairline, palette.border, CircleShape)

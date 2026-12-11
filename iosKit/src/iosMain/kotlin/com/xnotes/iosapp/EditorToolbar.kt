@@ -12,7 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -115,7 +115,7 @@ internal fun EditorToolbar(
     // In reading mode on paged notes/PDFs, the full-width bar hides so ReadingIslandsOverlay floats over the page.
     if (editor != null && editor.readingMode && editor.session.note != null) return
     val palette = ToolbarPalette.forTheme(dark)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(ToolbarSize.bar), verticalAlignment = Alignment.CenterVertically) {
         ToolbarIcon(ToolbarButton.BACK, palette, onClick = back)
         if (backToMap != null) {
             BackToMapPill(editor, palette, titleStyle, backToMap)
@@ -223,28 +223,32 @@ private fun ToolbarSeparator(palette: ToolbarPalette) {
         Modifier
             .padding(horizontal = Space.s4)
             .width(MenuSize.hairline)
-            .height(24.dp)
+            .height(ToolbarSize.rule)
             .background(palette.border),
     )
 }
 
 @Composable
 private fun BackToMapPill(editor: InkEditor?, palette: ToolbarPalette, titleStyle: TextStyle, backToMap: () -> Unit) {
-    val pill = RoundedCornerShape(Space.s8)
-    Row(
-        Modifier.padding(end = Space.s8).heightIn(min = MinTouchTarget).clip(pill)
-            .background(palette.fill).border(MenuSize.hairline, palette.border, pill)
-            .clickable(enabled = editor?.active != true, role = Role.Button, onClick = backToMap)
-            .padding(horizontal = Space.s12),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.s6),
+    Box(
+        Modifier.padding(end = Space.s8).height(MinTouchTarget)
+            .clickable(enabled = editor?.active != true, role = Role.Button, onClick = backToMap),
+        contentAlignment = Alignment.Center,
     ) {
-        Image(XnotesIcons.mindMap, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(palette.text))
-        BasicText(
-            text("map2_back_to_map"),
-            maxLines = 1,
-            style = titleStyle.copy(fontSize = TextSize.body, fontWeight = FontWeight.Medium),
-        )
+        Row(
+            Modifier.height(ToolbarSize.circle).clip(CircleShape)
+                .background(palette.fill).border(MenuSize.hairline, palette.border, CircleShape)
+                .padding(horizontal = Space.s12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s6),
+        ) {
+            Image(XnotesIcons.mindMap, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(palette.text))
+            BasicText(
+                text("map2_back_to_map"),
+                maxLines = 1,
+                style = titleStyle.copy(fontSize = TextSize.body, fontWeight = FontWeight.Medium),
+            )
+        }
     }
 }
 
