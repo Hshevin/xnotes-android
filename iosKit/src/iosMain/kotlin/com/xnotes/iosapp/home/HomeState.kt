@@ -12,8 +12,8 @@ import okio.Path
 import okio.Path.Companion.toPath
 import platform.Foundation.NSUserDefaults
 
-/** Where the home screen is: a folder's files, Zotero, Recent, Recovery, Trash, Preferences or About. */
-internal enum class HomePane { FILES, ZOTERO, RECENT, RECOVERY, TRASH, PREFERENCES, ABOUT }
+/** Where the home screen is: a folder's files, AI, Zotero, Recent, Recovery, Trash, Preferences or About. */
+internal enum class HomePane { FILES, AI, ZOTERO, RECENT, RECOVERY, TRASH, PREFERENCES, ABOUT }
 
 /** Items copied or cut, waiting to be pasted. */
 internal class Clip(val items: List<Path>, val cut: Boolean)

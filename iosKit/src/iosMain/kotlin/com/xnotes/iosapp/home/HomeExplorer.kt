@@ -546,6 +546,7 @@ internal fun HomeHeader(state: HomeState) {
         Spacer(Modifier.width(Space.s4))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             val title = when (state.pane) {
+                HomePane.AI -> text("ai_label")
                 HomePane.ZOTERO -> text("zotero_label")
                 HomePane.RECENT -> text("recent")
                 HomePane.RECOVERY -> text("recovery_materials")

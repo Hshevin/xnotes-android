@@ -61,7 +61,7 @@ private fun destinations(state: HomeState, recoveries: Int, trash: Int): Pair<Li
     val top = buildList {
         add(home)
         add(Destination("new_window", XnotesIcons.split, true) { openNewWindow(state) })
-        add(Destination("ai_label", XnotesIcons.ai, false))
+        add(Destination("ai_label", XnotesIcons.ai, true, chosen = state.pane == HomePane.AI) { state.show(HomePane.AI) })
         add(Destination("zotero_label", XnotesIcons.library, true, chosen = state.pane == HomePane.ZOTERO) { state.show(HomePane.ZOTERO) })
         add(Destination("recovery_materials", XnotesIcons.restore, true, recoveries, state.pane == HomePane.RECOVERY) { state.show(HomePane.RECOVERY) })
         if (prefs.sidebarRecent) {

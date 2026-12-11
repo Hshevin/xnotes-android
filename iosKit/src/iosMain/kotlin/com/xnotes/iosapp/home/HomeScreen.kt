@@ -129,8 +129,9 @@ internal fun HomeScreen(
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                     val wide = maxWidth >= 720.dp
                     Column(Modifier.fillMaxSize()) {
-                        HomeHeader(state)
+                        if (state.pane != HomePane.AI) HomeHeader(state)
                         when (state.pane) {
+                            HomePane.AI -> com.xnotes.iosapp.HomeAiPane(state, dark)
                             HomePane.ZOTERO -> ZoteroPane(state, open, created)
                             HomePane.RECOVERY -> RecoveryPane(state, recoveries, restore)
                             HomePane.TRASH -> TrashPane(state, wide)

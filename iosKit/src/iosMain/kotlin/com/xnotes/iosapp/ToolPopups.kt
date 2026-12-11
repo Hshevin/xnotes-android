@@ -177,6 +177,9 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
                         ModeChip("eraser_area", editor.tools.area, palette, style) { editor.tools.setArea(true) }
                     }
                     WidthSlider("eraser_size", editor.tools.width(Tool.ERASER), ToolConversions.widthRange(Tool.ERASER), palette, style) { editor.tools.setWidth(Tool.ERASER, it) }
+                    SwitchRow("scribble_erase", editor.tools.scribbleErase, !editor.active, palette, style) {
+                        editor.tools.setScribbleErase(!editor.tools.scribbleErase)
+                    }
                     if (editor.hasPdf) {
                         SwitchRow("caption_erase_markups", editor.tools.eraseMarkups, !editor.active, palette, style) {
                             editor.tools.setEraseMarkups(!editor.tools.eraseMarkups)

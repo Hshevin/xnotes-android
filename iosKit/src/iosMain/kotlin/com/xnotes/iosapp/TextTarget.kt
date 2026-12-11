@@ -60,11 +60,16 @@ internal class PageText(private val editor: InkEditor, private val images: PageI
     override fun rects(range: FlowRange) = frame.selectionRects(range).map { TextMark(it.first, it.second) }
 }
 
-internal class BoxText(private val editor: InkEditor, val shape: ShapeItem) : TextTarget(TextFlow().apply {
+internal class BoxText(
+    private val editor: InkEditor,
+    val shape: ShapeItem,
+    val pageIndex: Int? = null,
+) : TextTarget(TextFlow().apply {
     paragraphs.addAll(checkNotNull(shape.label).text.split('\n').map { Paragraph(mutableListOf<Run>().apply { if (it.isNotEmpty()) add(Run(it)) }) })
 }) {
-    private val doc = checkNotNull(editor.session.canvas)
-    private var draft = !doc.containsRef(shape)
+    private val canvasDoc = editor.session.canvas
+    private val pageModel get() = pageIndex?.let { editor.session.note?.pages?.getOrNull(it) }
+    private var draft = !containsInDoc()
     private var saved = checkNotNull(shape.label)
     private val item = TextItem(shape.box.topLeft, text = saved.text, rgba = saved.style.rgba,
         pointSize = saved.style.pointSize, face = saved.style.face, measurer = CgTextMeasurer)
@@ -72,6 +77,10 @@ internal class BoxText(private val editor: InkEditor, val shape: ShapeItem) : Te
     private var cachedWidth = 0.0
     private var lines = emptyList<Pair<Int, DoubleArray>>()
     private val height get() = CgTextMeasurer.lineHeight(item.font)
+
+    private fun containsInDoc(): Boolean =
+        canvasDoc?.containsRef(shape) ?: (pageModel?.items?.any { it === shape } == true)
+
     private fun rows(): List<Pair<Int, DoubleArray>> {
         val frame = checkNotNull(shape.labelFrame())
         item.pos = frame.topLeft; item.width = frame.w
@@ -86,27 +95,51 @@ internal class BoxText(private val editor: InkEditor, val shape: ShapeItem) : Te
         if (item.text == text) return
         item.text = text
         shape.label = saved.withText(text)
-        if (draft && text.isEmpty()) doc.remove(shape)
-        else if (!doc.containsRef(shape) && draft) doc.add(shape)
-        else if (doc.containsRef(shape)) doc.itemChanged(shape)
+        val c = canvasDoc
+        if (c != null) {
+            if (draft && text.isEmpty()) c.remove(shape)
+            else if (!c.containsRef(shape) && draft) c.add(shape)
+            else if (c.containsRef(shape)) c.itemChanged(shape)
+        } else {
+            val p = pageModel ?: return
+            val present = p.items.any { it === shape }
+            if (draft && text.isEmpty()) p.items.removeAll { it === shape }
+            else if (!present && draft) p.items.add(shape)
+        }
     }
     override fun committed(command: Command) {
         reflectPreview()
         if (saved.text == item.text) return
         val after = checkNotNull(shape.label)
-        val edit = OnCanvas(doc, EditLabel(shape, saved, after), listOf(shape))
-        val change = when {
-            draft -> AddCanvasItem(doc, shape)
-            item.text.isEmpty() -> CompositeCommand(listOf(edit, EraseCanvasItems.capture(doc, listOf(shape)).also { it.redo() }))
-            else -> edit
+        val c = canvasDoc
+        val change = if (c != null) {
+            val edit = OnCanvas(c, EditLabel(shape, saved, after), listOf(shape))
+            when {
+                draft -> AddCanvasItem(c, shape)
+                item.text.isEmpty() -> CompositeCommand(listOf(edit, EraseCanvasItems.capture(c, listOf(shape)).also { it.redo() }))
+                else -> edit
+            }
+        } else {
+            val p = pageModel ?: return
+            val edit = EditLabel(shape, saved, after)
+            when {
+                draft -> AddItem(p, shape)
+                item.text.isEmpty() -> CompositeCommand(listOf(edit, EraseItems(listOf(p to shape)).also { it.redo() }))
+                else -> edit
+            }
         }
         saved = after; draft = item.text.isEmpty()
         editor.recordText(change)
     }
-    override fun writable() = (draft || doc.containsRef(shape)) && doc.layers.editable(shape)
+    override fun writable(): Boolean {
+        val c = canvasDoc
+        if (c != null) return (draft || c.containsRef(shape)) && c.layers.editable(shape)
+        val p = pageModel ?: return false
+        return (draft || p.items.any { it === shape }) && p.layers.editable(shape)
+    }
     private fun mark(rect: Rect): TextMark {
         val center = shape.toPage(rect.center)
-        return TextMark(0, Rect(center.x - rect.w/2, center.y - rect.h/2, rect.w, rect.h), shape.rotation)
+        return TextMark(pageIndex ?: 0, Rect(center.x - rect.w/2, center.y - rect.h/2, rect.w, rect.h), shape.rotation)
     }
     override fun border() = mark(shape.box.union(checkNotNull(shape.labelFrame())))
     override fun hit(page: Int, point: Pt): FlowPos {

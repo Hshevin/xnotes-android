@@ -58,10 +58,13 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     INSERT_SPACE(Tool.INSERT_SPACE, XnotesIcons.insertSpace),
     MAP(Tool.MAP, XnotesIcons.mindMap),
     TEXT(Tool.TEXT, XnotesIcons.text),
+    TEXT_BOX(Tool.TEXT_BOX, XnotesIcons.textBox),
+    SCREENSHOT(Tool.SCREENSHOT, XnotesIcons.screenshot),
     MARKUP(Tool.MARKUP, XnotesIcons.markup),
     UNDO("undo", XnotesIcons.undo),
     REDO("redo", XnotesIcons.redo),
     SEARCH("search_in_doc", XnotesIcons.search),
+    AI("ai_label", XnotesIcons.ai),
     READING_MODE("reading_mode", XnotesIcons.bookOpen),
     COLOR_PICKER("custom_color", XnotesIcons.palette),
     DELETE("selection_delete", XnotesIcons.trash),
@@ -87,11 +90,11 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
 
     /** Exhaustive per-document tool placement matching shared ToolbarLayout scopes. */
     fun visibleFor(canvas: Boolean, hasPdf: Boolean): Boolean = when (this) {
-        PAN, PEN, HIGHLIGHTER, ERASER, SELECT, LASSO, SHAPE, TAPE, IMAGE, TEXT -> true
-        INSERT_SPACE -> !canvas
+        PAN, PEN, HIGHLIGHTER, ERASER, SELECT, LASSO, SHAPE, TAPE, IMAGE, TEXT, SCREENSHOT -> true
+        TEXT_BOX, INSERT_SPACE -> !canvas
         MARKUP -> !canvas && hasPdf
         MAP -> canvas
-        BACK, PAGES, CONTENTS, LAYERS, UNDO, REDO, SEARCH, READING_MODE, COLOR_PICKER,
+        BACK, PAGES, CONTENTS, LAYERS, UNDO, REDO, SEARCH, AI, READING_MODE, COLOR_PICKER,
         DELETE, CUT, COPY, PASTE, DUPLICATE, CROP,
         HEADING, BOLD, ITALIC, UNDERLINE, STRIKE, LIST, LIST_ORDERED, LIST_CHECK, CODE, TABLE, SLASH, SETTINGS -> false
     }
@@ -163,6 +166,9 @@ internal fun EditorToolbar(
                     ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open, enabled = !editor.active) {
                         if (editor.search.open) editor.search.close() else editor.search.show()
                     }
+                }
+                ToolbarIcon(ToolbarButton.AI, palette, chosen = editor.aiOpen, enabled = !editor.active) {
+                    editor.aiOpen = !editor.aiOpen
                 }
                 ToolbarIcon(ToolbarButton.READING_MODE, palette, chosen = false, enabled = !editor.active) {
                     editor.toggleReadingMode()

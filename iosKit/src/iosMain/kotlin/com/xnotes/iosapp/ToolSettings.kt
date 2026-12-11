@@ -56,6 +56,9 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
             ?: ToolDefaults.configFor(Tool.HIGHLIGHTER).highlighterAlpha).coerceIn(0.10, 1.0),
     ); private set
     var area by mutableStateOf(store.boolForKey(AREA_KEY)); private set
+    var scribbleErase by mutableStateOf(
+        store.objectForKey(SCRIBBLE_ERASE_KEY)?.let { store.boolForKey(SCRIBBLE_ERASE_KEY) } ?: true,
+    ); private set
     var eraseMarkups by mutableStateOf(
         store.objectForKey(ERASE_MARKUPS_KEY)?.let { store.boolForKey(ERASE_MARKUPS_KEY) } ?: true,
     ); private set
@@ -109,6 +112,7 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     fun setHighlighterStraight(on: Boolean) { highlighterStraight = on; store.setBool(on, HIGHLIGHTER_STRAIGHT_KEY) }
     fun setHighlighterAlpha(value: Double) { val clamped = value.coerceIn(0.10, 1.0); highlighterAlpha = clamped; store.setDouble(clamped, HIGHLIGHTER_ALPHA_KEY) }
     fun setArea(on: Boolean) { area = on; store.setBool(on, AREA_KEY) }
+    fun setScribbleErase(on: Boolean) { scribbleErase = on; store.setBool(on, SCRIBBLE_ERASE_KEY) }
     fun setEraseMarkups(on: Boolean) { eraseMarkups = on; store.setBool(on, ERASE_MARKUPS_KEY) }
     fun setMarkupMode(mode: MarkupMode) { markupMode = mode; store.setObject(mode.id, MARKUP_MODE_KEY) }
     fun setMarkupIntensity(value: Double) {
@@ -143,7 +147,7 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
                 straightLine = highlighterStraight,
                 highlighterAlpha = highlighterAlpha,
             )
-            Tool.ERASER -> base.copy(baseWidth = width(tool), eraseMode = if (area) EraseMode.AREA else EraseMode.STROKE, eraseMarkups = eraseMarkups)
+            Tool.ERASER -> base.copy(baseWidth = width(tool), eraseMode = if (area) EraseMode.AREA else EraseMode.STROKE, scribbleErase = scribbleErase, eraseMarkups = eraseMarkups)
             Tool.MARKUP -> base.copy(rgba = ink(dark), markupMode = markupMode, markupIntensity = markupIntensity)
             Tool.TAPE -> base.copy(baseWidth = width(tool), rgba = ink(dark), tapeMode = tapeMode, tapePattern = tapePattern)
             else -> base
@@ -165,6 +169,7 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         private const val HIGHLIGHTER_STRAIGHT_KEY = "highlighterStraight"
         private const val HIGHLIGHTER_ALPHA_KEY = "highlighterAlpha"
         private const val AREA_KEY = "areaEraser"
+        private const val SCRIBBLE_ERASE_KEY = "scribbleErase"
         private const val ERASE_MARKUPS_KEY = "eraseMarkups"
         private const val MARKUP_MODE_KEY = "markupMode"
         private const val MARKUP_INTENSITY_KEY = "markupIntensity"

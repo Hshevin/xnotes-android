@@ -403,36 +403,40 @@ private fun Viewer(
             }
         }
         if (model != null && !renderFailed) key(dark, model) {
-            PanelHost(model, dark, nameStyle) {
-                UIKitView(
-                    factory = {
-                        try {
-                            val surface: UIView = if (model.session.canvas != null) {
-                                CanvasView(
-                                    editor = model,
-                                    dark = dark,
-                                    restoreMap = restoreMap,
-                                    onFollowMapSource = { node, ref, from -> onFollowSource(node, ref, from, model) },
-                                ) { renderFailed = true }
-                            } else {
-                                PagedView(model, dark, activePage) { renderFailed = true }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                PanelHost(model, dark, nameStyle) {
+                    UIKitView(
+                        factory = {
+                            try {
+                                val surface: UIView = if (model.session.canvas != null) {
+                                    CanvasView(
+                                        editor = model,
+                                        dark = dark,
+                                        restoreMap = restoreMap,
+                                        onFollowMapSource = { node, ref, from -> onFollowSource(node, ref, from, model) },
+                                    ) { renderFailed = true }
+                                } else {
+                                    PagedView(model, dark, activePage) { renderFailed = true }
+                                }
+                                model.attachSurface(); surface
+                            } catch (_: Exception) { renderFailed = true; UIView() }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        properties = UIKitInteropProperties(interactionMode = UIKitInteropInteractionMode.NonCooperative),
+                        update = { view ->
+                            model.readingMode; model.tool
+                            when (view) { is CanvasView -> view.configure(model.finger); is PagedView -> view.configure(model.finger) }
+                        },
+                        onRelease = { view ->
+                            when (view) {
+                                is CanvasView -> { view.close(); model.releaseSurface() }
+                                is PagedView -> { view.close(); model.releaseSurface() }
                             }
-                            model.attachSurface(); surface
-                        } catch (_: Exception) { renderFailed = true; UIView() }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    properties = UIKitInteropProperties(interactionMode = UIKitInteropInteractionMode.NonCooperative),
-                    update = { view ->
-                        model.readingMode; model.tool
-                        when (view) { is CanvasView -> view.configure(model.finger); is PagedView -> view.configure(model.finger) }
-                    },
-                    onRelease = { view ->
-                        when (view) {
-                            is CanvasView -> { view.close(); model.releaseSurface() }
-                            is PagedView -> { view.close(); model.releaseSurface() }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
+                ScreenshotActionBar(model, dark, Modifier.align(Alignment.BottomCenter).padding(bottom = Space.s16))
+                EditorAiOverlay(model, dark, Modifier.align(Alignment.CenterEnd))
             }
         } else {
             val message = when ((opened as? LiteOpen.Refused)?.reason) {

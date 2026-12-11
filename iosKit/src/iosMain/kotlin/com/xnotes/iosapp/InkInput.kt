@@ -46,11 +46,13 @@ internal class InkInput(
     private val selection = ItemSelection(editor, space, ::setNeedsDisplay)
     val shapeDraw = ShapeDrawController(editor, space, ::setNeedsDisplay)
     val tapeDraw = TapeDrawController(editor, space, ::setNeedsDisplay)
+    val screenshotCtrl = ScreenshotController(editor, { superview }, ::setNeedsDisplay)
     private var selecting = false
     private var markingPdf = false
     private var spacingPage = false
     private var shaping = false
     private var taping = false
+    private var screenshotting = false
     private var mapOperating = false
     private var mapBlankStartView: Pt? = null
     private var mapBlankLastView: Pt? = null
@@ -71,6 +73,7 @@ internal class InkInput(
         editor.selection = selection
         editor.shapeDraw = shapeDraw
         editor.tapeDraw = tapeDraw
+        editor.screenshot = screenshotCtrl
         editor.search.onHighlightChanged = ::setNeedsDisplay
         opaque = false; backgroundColor = UIColor.clearColor; multipleTouchEnabled = true
         addInteraction(UIPencilInteraction().apply { delegate = pencilDelegate })
@@ -91,16 +94,16 @@ internal class InkInput(
     private fun predicted(touch: UITouch, event: UIEvent?) = event?.predictedTouchesForTouch(touch)?.filterIsInstance<UITouch>().orEmpty().map(::sample)
 
     private val specialTracking: Boolean
-        get() = selecting || markingPdf || spacingPage || shaping || taping || mapOperating || mapBlankStartView != null
+        get() = selecting || markingPdf || spacingPage || shaping || taping || screenshotting || mapOperating || mapBlankStartView != null
 
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {
-        if (detached || editor.effectiveReadOnly || editor.tool == Tool.TEXT || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE ||
+        if (detached || editor.effectiveReadOnly || editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE ||
             (owner?.type == UITouchTypePencil && !specialTracking)) return
         val candidates = touches.filterIsInstance<UITouch>()
         val pencil = candidates.firstOrNull { it.type == UITouchTypePencil }
         val fingers = withEvent?.touchesForView(this)?.filterIsInstance<UITouch>().orEmpty().count { it.type == UITouchTypeDirect }
         if (fingers >= 2 && (editor.tool.selectsItems || editor.tool == Tool.MARKUP || editor.tool == Tool.INSERT_SPACE ||
-                editor.tool == Tool.SHAPE || editor.tool == Tool.TAPE || mapOperating || mapBlankStartView != null)) {
+                editor.tool == Tool.SHAPE || editor.tool == Tool.TAPE || editor.tool == Tool.SCREENSHOT || mapOperating || mapBlankStartView != null)) {
             if (specialTracking) finish(emptyList(), true)
             return
         }
@@ -123,6 +126,16 @@ internal class InkInput(
             }
         }
 
+        if (editor.tool == Tool.SCREENSHOT) {
+            val probe = pencil ?: singleFinger ?: return
+            if (owner != null || editor.active) return
+            owner = probe; hover = null; screenshotting = true
+            navigate(false)
+            val viewPt = probe.locationInView(this).useContents { Pt(x, y) }
+            screenshotCtrl.begin(viewPt, ::cancelPointer)
+            setNeedsDisplay()
+            return
+        }
         val next = pencil ?: singleFinger?.takeIf { editor.finger } ?: return
         if (owner != null || editor.active) return
         val batch = actual(next, withEvent)
@@ -220,6 +233,10 @@ internal class InkInput(
             tapeDraw.move(actual(touch, withEvent).last().point)
             return
         }
+        if (screenshotting) {
+            screenshotCtrl.move(touch.locationInView(this).useContents { Pt(x, y) })
+            return
+        }
         if (selecting) {
             val batch = actual(touch, withEvent)
             if (editor.tool == Tool.LASSO && selection.ring.isNotEmpty()) batch.forEach { selection.move(it.point) }
@@ -309,6 +326,10 @@ internal class InkInput(
             taping = false
             tapeDraw.finish(cancelled)
         }
+        if (screenshotting) {
+            screenshotting = false
+            screenshotCtrl.finish(cancelled)
+        }
         if (selecting) {
             selecting = false
             if (cancelled || last.isEmpty()) selection.cancel() else {
@@ -330,6 +351,7 @@ internal class InkInput(
         if (editor.selection === selection) editor.selection = null
         if (editor.shapeDraw === shapeDraw) editor.shapeDraw = null
         if (editor.tapeDraw === tapeDraw) editor.tapeDraw = null
+        if (editor.screenshot === screenshotCtrl) editor.screenshot = null
         if (editor.search.onHighlightChanged != null) editor.search.onHighlightChanged = null
     }
 
@@ -368,7 +390,8 @@ internal class InkInput(
         val hasInsertSpace = editor.tool == Tool.INSERT_SPACE && insertSpace != null
         val hasShape = shapeDraw.tracking
         val hasTape = tapeDraw.tracking
-        if (ink == null && !editor.tool.selectsItems && !hasPdfChrome && !hasInsertSpace && !hasShape && !hasTape) {
+        val hasScreenshot = screenshotCtrl.selectionRect != null
+        if (ink == null && !editor.tool.selectsItems && !hasPdfChrome && !hasInsertSpace && !hasShape && !hasTape && !hasScreenshot) {
             pdf?.place()
             return
         }
@@ -412,6 +435,7 @@ internal class InkInput(
         }
         if (hasShape) shapeDraw.drawOverlay(context)
         if (hasTape) tapeDraw.drawOverlay(context)
+        if (hasScreenshot) screenshotCtrl.drawOverlay(context, bounds)
         if (hasInsertSpace) insertSpace?.paint(context, viewport)
         if (hasPdfChrome) pdf?.paint(context, viewport) else pdf?.place()
     }

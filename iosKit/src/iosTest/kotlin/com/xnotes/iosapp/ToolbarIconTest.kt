@@ -37,10 +37,13 @@ class ToolbarIconTest {
             "insert_space" to XnotesIcons.insertSpace,
             "map" to XnotesIcons.mindMap,
             "text" to XnotesIcons.text,
+            "text_box" to XnotesIcons.textBox,
+            "screenshot" to XnotesIcons.screenshot,
             "markup" to XnotesIcons.markup,
             "undo" to XnotesIcons.undo,
             "redo" to XnotesIcons.redo,
             "search_in_doc" to XnotesIcons.search,
+            "ai_label" to XnotesIcons.ai,
             "reading_mode" to XnotesIcons.bookOpen,
             "custom_color" to XnotesIcons.palette,
             "selection_delete" to XnotesIcons.trash,
@@ -71,7 +74,8 @@ class ToolbarIconTest {
         assertEquals(
             listOf(
                 Tool.PAN, Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO,
-                Tool.SHAPE, Tool.TAPE, Tool.IMAGE, Tool.INSERT_SPACE, Tool.MAP, Tool.TEXT, Tool.MARKUP,
+                Tool.SHAPE, Tool.TAPE, Tool.IMAGE, Tool.INSERT_SPACE, Tool.MAP, Tool.TEXT,
+                Tool.TEXT_BOX, Tool.SCREENSHOT, Tool.MARKUP,
             ),
             ToolbarButton.entries.mapNotNull { it.tool },
         )

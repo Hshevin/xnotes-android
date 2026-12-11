@@ -51,7 +51,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     private var keyboardCover: Rect? = null
 
     fun configure() {
-        val enabled = !editor.effectiveReadOnly && editor.tool == Tool.TEXT
+        val enabled = !editor.effectiveReadOnly && (editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX)
         view.hidden = !enabled
         if (!enabled) close() else editor.textSurface = this
     }
@@ -80,7 +80,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
             if (current is BoxText) {
                 if (!current.writable()) { close(); configure(); return@externalChange }
                 val pos = current.input.selection.start
-                target = BoxText(editor, current.shape).also { it.input.selection = FlowRange.caret(pos) }
+                target = BoxText(editor, current.shape, current.pageIndex).also { it.input.selection = FlowRange.caret(pos) }
             }
             target?.input?.typingStyle = null
             selectionChanged()
@@ -146,24 +146,46 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     }
     fun start(screen: Pt, tap: Boolean): Boolean {
         val (page, point) = location(screen) ?: return false
-        if (editor.textSurface !== this || editor.tool != Tool.TEXT || editor.active) return false
+        if (editor.textSurface !== this || (editor.tool != Tool.TEXT && editor.tool != Tool.TEXT_BOX) || editor.active) return false
         val canvas = editor.session.canvas
-        val next = images?.let { target as? PageText ?: PageText(editor, it) } ?: canvas?.let { doc ->
-            val existing = doc.layers.ordered(doc.items).asReversed().firstOrNull {
-                if (it is ShapeItem && BoxText.matches(it)) it.box.contains(it.toLocal(point)) || it.labelContains(point)
-                else it.contains(point)
+        val next = when {
+            editor.tool == Tool.TEXT_BOX && images != null -> {
+                val noteDoc = editor.session.note ?: return false
+                val pageModel = noteDoc.pages.getOrNull(page) ?: return false
+                val existing = pageModel.layers.ordered(pageModel.items).asReversed().firstOrNull {
+                    if (it is ShapeItem && BoxText.matches(it)) it.box.contains(it.toLocal(point)) || it.labelContains(point)
+                    else it.contains(point)
+                }
+                val shape = if (existing != null) {
+                    if (existing !is ShapeItem || !BoxText.matches(existing) || !pageModel.layers.editable(existing)) return false
+                    existing
+                } else {
+                    if (!tap || !pageModel.layers.writable) return false
+                    settle()
+                    val color = if (!space.night(page) && darkPaper(page)) white else black
+                    BoxText.newShape(point, color).also(pageModel.layers::adopt)
+                }
+                (target as? BoxText)?.takeIf { it.shape === shape } ?: BoxText(editor, shape, pageIndex = page)
             }
-            val shape = if (existing != null) {
-                if (existing !is ShapeItem || !BoxText.matches(existing) || !doc.layers.editable(existing)) return false
-                existing
-            } else {
-                if (!tap || !doc.layers.writable) return false
-                settle()
-                val color = if (!space.night(0) && darkPaper(0)) white else black
-                BoxText.newShape(point, color).also(doc.layers::adopt)
+            images != null -> target as? PageText ?: PageText(editor, images)
+            canvas != null -> {
+                val existing = canvas.layers.ordered(canvas.items).asReversed().firstOrNull {
+                    if (it is ShapeItem && BoxText.matches(it)) it.box.contains(it.toLocal(point)) || it.labelContains(point)
+                    else it.contains(point)
+                }
+                val shape = if (existing != null) {
+                    if (existing !is ShapeItem || !BoxText.matches(existing) || !canvas.layers.editable(existing)) return false
+                    existing
+                } else {
+                    if (!tap || !canvas.layers.writable) return false
+                    settle()
+                    val color = if (!space.night(0) && darkPaper(0)) white else black
+                    BoxText.newShape(point, color).also(canvas.layers::adopt)
+                }
+                (target as? BoxText)?.takeIf { it.shape === shape } ?: BoxText(editor, shape)
             }
-            (target as? BoxText)?.takeIf { it.shape === shape } ?: BoxText(editor, shape)
-        } ?: return false
+            else -> return false
+        }
         view.externalChange(target !== next || (tap && next is PageText && next.beyondEnd(page, point))) {
             settle(); target = next
             val pos = if (tap) next.tap(page, point) else next.hit(page, point)

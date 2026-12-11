@@ -110,6 +110,7 @@ internal class CanvasView(
             delaysTouchesEnded = false
         })
         configure(editor.finger); editor.invalidate = invalidateItems
+        editor.captureCurrentPageForAi = { captureViewAsPng(this)?.second }
         input.layered = LayeredInk({ doc.layers.writable && (doc.layers.entries.size > 1 || doc.map.state.nodes.isNotEmpty()) }) { next ->
             wet = next[0].orEmpty().onEach { it.layerId = doc.layers.activeId }; redraw()
         }
@@ -122,7 +123,7 @@ internal class CanvasView(
         if (editor.effectiveReadOnly || editor.tool == Tool.PAN || !editor.finger) {
             if (input.tapeDraw.toggleTapeAt(content)) return
         }
-        if (editor.effectiveReadOnly || editor.finger || editor.tool == Tool.TEXT || editor.tool == Tool.PAN) return
+        if (editor.effectiveReadOnly || editor.finger || editor.tool == Tool.TEXT || editor.tool == Tool.PAN || editor.tool == Tool.SCREENSHOT) return
         mapSession.controller.tapBlank(content, mapTool = editor.tool == Tool.MAP)
     }
 
@@ -136,7 +137,7 @@ internal class CanvasView(
     }
     fun configure(finger: Boolean) {
         textInput.configure()
-        val busy = editor.selection?.tracking == true || input.shapeDraw.tracking || input.tapeDraw.tracking || mapSession.controller.gestureActive
+        val busy = editor.selection?.tracking == true || input.shapeDraw.tracking || input.tapeDraw.tracking || input.screenshotCtrl.tracking || editor.tool == Tool.SCREENSHOT || mapSession.controller.gestureActive
         val freePan = editor.effectiveReadOnly || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE
         panGesture.minimumNumberOfTouches = if (!freePan && (finger || !textInput.view.hidden || busy)) 2u else 1u
         panGesture.maximumNumberOfTouches = 2u
@@ -150,6 +151,7 @@ internal class CanvasView(
         if (editor.mapSession === mapSession) editor.mapSession = null
         if (doc.listener === geometry) doc.listener = null
         if (editor.invalidate === invalidateItems) editor.invalidate = null
+        editor.captureCurrentPageForAi = null
     }
 
     override fun layoutSubviews() {

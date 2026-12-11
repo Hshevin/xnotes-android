@@ -247,6 +247,7 @@ internal class PagedView(
         configure(editor.finger)
         editor.invalidate = invalidatePages
         editor.invalidatePage = invalidateSinglePage
+        editor.captureCurrentPageForAi = { captureViewAsPng(this)?.second }
         input.layered = LayeredInk({ index -> doc.pages[index].layers.let { it.entries.size > 1 && it.writable } }) { next ->
             wet = next; setNeedsLayout()
         }
@@ -254,7 +255,7 @@ internal class PagedView(
 
     @ObjCAction fun tapped(sender: UITapGestureRecognizer) {
         if (closed || sender.state != UIGestureRecognizerStateEnded) return
-        if (!editor.effectiveReadOnly && editor.tool != Tool.PAN && (editor.finger || editor.tool == Tool.TEXT || editor.active)) return
+        if (!editor.effectiveReadOnly && editor.tool != Tool.PAN && (editor.finger || editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX || editor.tool == Tool.SCREENSHOT || editor.active)) return
         val v = sender.locationInView(input).useContents { Pt(x, y) }
         val contentPt = spaceRef.origin + v / spaceRef.zoom
         if (input.tapeDraw.toggleTapeAt(contentPt)) return
@@ -408,7 +409,7 @@ internal class PagedView(
         passiveTap.allowedTouchTypes = if (editor.effectiveReadOnly || editor.tool == Tool.PAN) listOf(UITouchTypeDirect, UITouchTypePencil) else fingerTypes
         val freePan = editor.effectiveReadOnly || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE
         val toolHoldsTouch = editor.selection?.tracking == true || pdfController.tracking || spaceController.tracking ||
-            input.shapeDraw.tracking || input.tapeDraw.tracking
+            input.shapeDraw.tracking || input.tapeDraw.tracking || input.screenshotCtrl.tracking || editor.tool == Tool.SCREENSHOT
         panGestureRecognizer.minimumNumberOfTouches = if (!freePan && (finger || toolHoldsTouch || !textInput.view.hidden)) 2u else 1u
     }
     fun close() {
@@ -421,5 +422,6 @@ internal class PagedView(
         if (editor.panels.scrollTo === jump) editor.panels.scrollTo = null
         if (editor.invalidate === invalidatePages) editor.invalidate = null
         if (editor.invalidatePage === invalidateSinglePage) editor.invalidatePage = null
+        editor.captureCurrentPageForAi = null
     }
 }

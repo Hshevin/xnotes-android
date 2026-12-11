@@ -226,4 +226,8 @@ internal object XnotesIcons {
     val code = icon("M16 18l6-6-6-6", "M8 6l-6 6 6 6")
     val table = icon(roundRect(3.0, 3.0, 18.0, 18.0, 2.0), "M3 9h18", "M3 15h18", "M9 3v18")
     val slash = icon("M15 4 9 20")
+    val textBox = icon(roundRect(3.0, 4.0, 18.0, 16.0, 2.0), "M8 9h8", "M12 9v7", "M10 16h4")
+    val screenshot = icon("M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2", "M21 17v2a2 2 0 0 1-2 2h-2", "M7 21H5a2 2 0 0 1-2-2v-2", rect(8.0, 8.0, 8.0, 8.0))
+    val send = icon("M12 19V5", "M5 12l7-7 7 7")
+    val stop = icon(roundRect(6.0, 6.0, 12.0, 12.0, 2.0))
 }

@@ -2,13 +2,21 @@ package com.xnotes.iosapp
 
 import androidx.compose.runtime.*
 import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
 import com.xnotes.core.history.*
 import com.xnotes.core.infinite.AddCanvasItem
+import com.xnotes.core.infinite.EraseCanvasItems
 import com.xnotes.core.infinite.EraseSession
 import com.xnotes.core.infinite.Waypoint
+import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.EraseRule
 import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.TextMarkup
+import com.xnotes.core.model.sourcePoint
+import com.xnotes.core.pdf.MarkupPainter
 import com.xnotes.core.stroke.RecognizedShape
+import com.xnotes.core.stroke.Scribble
 import com.xnotes.core.stroke.ShapeRecognizer
 import com.xnotes.core.tools.*
 import com.xnotes.edit.PageSpace
@@ -18,6 +26,8 @@ import com.xnotes.pen.pencil.*
 import com.xnotes.platform.ios.MetalViewport
 import com.xnotes.storage.lite.*
 import platform.Foundation.NSHomeDirectory
+import platform.UIKit.UIImpactFeedbackGenerator
+import platform.UIKit.UIImpactFeedbackStyle
 
 internal class InkEditor(
     val session: LiteSession,
@@ -72,7 +82,11 @@ internal class InkEditor(
     var insertSpace by mutableStateOf<InsertSpaceController?>(null)
     var shapeDraw by mutableStateOf<ShapeDrawController?>(null)
     var tapeDraw by mutableStateOf<TapeDrawController?>(null)
+    var screenshot by mutableStateOf<ScreenshotController?>(null)
     var croppingImage by mutableStateOf<ImageItem?>(null)
+    var aiOpen by mutableStateOf(false)
+    var pendingAiAttachment by mutableStateOf<Pair<String, String>?>(null)
+    var captureCurrentPageForAi: (() -> String?)? = null
     var mapSession by mutableStateOf<CanvasMapSession?>(null)
     var writingIntoMapNode by mutableStateOf(false)
     var onRequestEnablePageIds: ((Int) -> Unit)? = null
@@ -99,7 +113,7 @@ internal class InkEditor(
     val panels = DocumentPanels(this)
     val canChangePanel get() = !active || selection?.tracking == true || pdfInteraction?.tracking == true ||
         insertSpace?.tracking == true || shapeDraw?.tracking == true || tapeDraw?.tracking == true ||
-        mapSession?.controller?.gestureActive == true
+        screenshot?.tracking == true || mapSession?.controller?.gestureActive == true
     private var cancelPointer: (() -> Unit)? = null
     private class PanelCommand(command: Command) : Command by command
 
@@ -108,13 +122,14 @@ internal class InkEditor(
         textSurface?.finishEditing()
         mapSession?.controller?.commitTitle()
         if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
-            shapeDraw?.tracking == true || tapeDraw?.tracking == true ||
+            shapeDraw?.tracking == true || tapeDraw?.tracking == true || screenshot?.tracking == true ||
             mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
         selection?.clear()
         pdfInteraction?.clear()
         insertSpace?.cancel()
         shapeDraw?.cancel()
         tapeDraw?.cancel()
+        screenshot?.cancel()
         return !active
     }
 
@@ -136,6 +151,7 @@ internal class InkEditor(
         insertSpace?.cancel()
         shapeDraw?.cancel()
         tapeDraw?.cancel()
+        screenshot?.cancel()
         search.close()
         croppingImage = null
         mapSession?.controller?.commitTitle()
@@ -158,6 +174,7 @@ internal class InkEditor(
         insertSpace?.cancel()
         shapeDraw?.cancel()
         tapeDraw?.cancel()
+        screenshot?.cancel()
         mapSession?.relatingMode = false
         mapSession?.controller?.commitTitle()
         textSurface?.close()
@@ -483,14 +500,63 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
                 }
                 null
             } else {
-                if (session.note != null && segments.isNotEmpty()) touchedPages = segments.map { it.page }.toSet()
-                val additions = segments.map { (stroke, index) ->
-                    stroke.trimToSize()
-                    (session.note?.let { AddItem(it.pages[index], stroke) } ?: AddCanvasItem(checkNotNull(session.canvas), stroke)).also { it.redo() }
+                val scribbleCmd = if (tool.isStroke && tool != Tool.HIGHLIGHTER && editor.tools.scribbleErase && segments.size == 1) {
+                    val (stroke, segPage) = segments.single()
+                    tryScribbleErase(stroke, segPage)?.also {
+                        touchedPages = setOf(segPage)
+                        UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleLight).impactOccurred()
+                    }
+                } else null
+                if (scribbleCmd != null) {
+                    scribbleCmd
+                } else {
+                    if (session.note != null && segments.isNotEmpty()) touchedPages = segments.map { it.page }.toSet()
+                    val additions = segments.map { (stroke, index) ->
+                        stroke.trimToSize()
+                        (session.note?.let { AddItem(it.pages[index], stroke) } ?: AddCanvasItem(checkNotNull(session.canvas), stroke)).also { it.redo() }
+                    }
+                    additions.takeIf { it.isNotEmpty() }?.let(::CompositeCommand)
                 }
-                additions.takeIf { it.isNotEmpty() }?.let(::CompositeCommand)
             }
         }
         editor.end(command ?: canvasEraser?.buildCommand() ?: pagedEraser?.command(), cancelled, touchedPages)
+    }
+
+    private fun tryScribbleErase(stroke: Stroke, pageIndex: Int): Command? {
+        val dpPerUnit = space.zoom
+        if (dpPerUnit <= 0.0 || stroke.sampleCount < 6) return null
+        val path = List(stroke.sampleCount) { Pt(stroke.xAt(it), stroke.yAt(it)) }
+        val passes = Scribble.passes(path, dpPerUnit) ?: return null
+        val radius = stroke.config.baseWidth / 2.0 + Scribble.TOUCH_DP / dpPerUnit
+        val reach = Rect.bounding(path).outset(radius)
+        val note = session.note
+        if (note != null) {
+            val page = note.pages.getOrNull(pageIndex) ?: return null
+            val candidates = ArrayList<Any>()
+            page.items.filterTo(candidates) { page.layers.editable(it) && EraseRule.erasable(it) && it.paintBounds().intersects(reach) }
+            if (editor.tools.eraseMarkups) candidates.addAll(page.markups)
+            val ptPerPx = 72.0 / note.dpi
+            val taken = Scribble.taken(passes, radius, candidates) { c, x, y, r ->
+                when (c) {
+                    is CanvasItem -> EraseRule.touchesLine(c, x, y, r)
+                    is TextMarkup -> page.sourcePoint(Pt(x, y))?.let { at -> MarkupPainter.touches(c, at.x * ptPerPx, at.y * ptPerPx, r * ptPerPx) } == true
+                    else -> false
+                }
+            }
+            if (taken.isEmpty()) return null
+            val items = taken.filterIsInstance<CanvasItem>().sortedBy { item -> page.items.indexOfFirst { it === item } }
+            val marks = taken.filterIsInstance<TextMarkup>()
+            val cmds = ArrayList<Command>()
+            if (items.isNotEmpty()) {
+                cmds += EraseItems(items.map { page to it }).also { it.redo() }
+            }
+            for (m in marks) cmds += RemoveMarkup(page, m).also { it.redo() }
+            return cmds.singleOrNull() ?: cmds.takeIf { it.isNotEmpty() }?.let(::CompositeCommand)
+        }
+        val canvas = session.canvas ?: return null
+        val candidates = canvas.items.filter { canvas.layers.editable(it) && EraseRule.erasable(it) && it.paintBounds().intersects(reach) }
+        val taken = Scribble.taken(passes, radius, candidates) { c, x, y, r -> EraseRule.touchesLine(c, x, y, r) }
+        if (taken.isEmpty()) return null
+        return EraseCanvasItems.capture(canvas, taken).also { it.redo() }
     }
 }
