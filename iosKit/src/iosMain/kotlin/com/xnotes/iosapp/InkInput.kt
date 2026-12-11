@@ -229,11 +229,10 @@ internal class InkInput(
         val nowView = touch.locationInView(this).useContents { Pt(x, y) }
         val anchor = snapAnchorView
         if (ink?.snappedShape != null) {
-            if (anchor != null && anchor.distanceTo(nowView) > 16.0) {
-                ink?.clearSnappedShape()
-                scheduleHoldSnap(nowView)
-            }
-        } else if (anchor == null || anchor.distanceTo(nowView) > 8.0) {
+            if (ink?.adjustSnappedEnd(actual(touch, withEvent).last().point) == true) setNeedsDisplay()
+            return
+        }
+        if (anchor == null || anchor.distanceTo(nowView) > 4.0) {
             scheduleHoldSnap(nowView)
         }
         ink?.move(actual(touch, withEvent), predicted(touch, withEvent)); refreshInk()
@@ -266,9 +265,10 @@ internal class InkInput(
         cancelHoldSnap()
         if (editor.tool !in PEN_STYLES || !editor.tools.shapeSnap) return
         snapAnchorView = viewPt
-        snapTimer = NSTimer.scheduledTimerWithTimeInterval(0.45, repeats = false) {
+        snapTimer = NSTimer.scheduledTimerWithTimeInterval(0.50, repeats = false) {
             snapTimer = null
             if (ink?.trySnapShape() == true) {
+                UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleLight).impactOccurred()
                 layered?.update(null)
                 setNeedsDisplay()
             }
@@ -373,19 +373,9 @@ internal class InkInput(
             return
         }
         val viewport = bounds.useContents { Rect(space.origin.x, space.origin.y, size.width / space.zoom, size.height / space.zoom) }
-        val snapped = ink?.snappedShape
+        val item = ink?.snappedShapeItem()
         val snappedPage = ink?.snappedPage
-        if (snapped != null && snappedPage != null) {
-            val item = snapped.toShape(
-                color = editor.tools.ink(editor.dark),
-                width = editor.tools.width(editor.tool),
-                fill = null,
-                neon = editor.tools.neon,
-                neonStrength = 0.6,
-                dashed = editor.tool == Tool.DASHED,
-                dashLength = 10.0,
-                dashGap = 8.0,
-            )
+        if (item != null && snappedPage != null) {
             val rawBox = item.bounds().outset(item.strokeWidth + 8.0)
             if (rawBox.w > 0.0 && rawBox.h > 0.0) {
                 val tl = (space.fromPage(snappedPage, rawBox.topLeft) - space.origin) * space.zoom

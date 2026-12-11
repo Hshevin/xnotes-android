@@ -224,4 +224,65 @@ class EditorWave6Test {
             images.close()
         }
     }
+
+    @Test fun holdSnapUsesBufferedActualTailIgnoresPredictionsAndSteersLine() {
+        val editor = openNote(1)
+        editor.tools.setShapeSnap(true)
+        editor.select(Tool.PEN)
+        val space = pageSpace(1)
+
+        // Draw a circle whose final closing points are still buffered in PencilFeed (forcePending=true)
+        // while bogus distant predicted points are attached.
+        val circleGesture = InkGesture(editor, space, pressure = true)
+        val cx = 300.0; val cy = 300.0; val r = 90.0; val steps = 36
+        fun circlePt(i: Int): com.xnotes.pen.pencil.PencilSample {
+            val a = (i.toDouble() / steps) * 2.0 * kotlin.math.PI
+            return com.xnotes.pen.pencil.PencilSample(
+                x = cx + kotlin.math.cos(a) * r,
+                y = cy + kotlin.math.sin(a) * r,
+                force = 0.5,
+                maxForce = 1.0,
+                timeSec = 1.0 + i * 0.005,
+                forcePending = i >= steps - 6,
+                estimationIndex = if (i >= steps - 6) i.toLong() else null,
+            )
+        }
+        circleGesture.begin(circlePt(0))
+        val bogusPredicted = listOf(
+            com.xnotes.pen.pencil.PencilSample(cx + 500.0, cy + 500.0, 0.5, 1.0, 1.5, forcePending = false, estimationIndex = null),
+        )
+        for (i in 1..steps) {
+            circleGesture.move(listOf(circlePt(i)), if (i == steps) bogusPredicted else emptyList())
+        }
+        assertTrue(circleGesture.trySnapShape(), "Circle with buffered forcePending closing samples should snap")
+        assertEquals(ShapeKind.ELLIPSE, circleGesture.snappedShape?.kind)
+        val previewItem = assertNotNull(circleGesture.snappedShapeItem())
+        assertEquals(ShapeKind.ELLIPSE, previewItem.shape)
+        circleGesture.finish(emptyList(), cancelled = false)
+        assertIs<ShapeItem>(editor.session.note!!.pages[0].items.single())
+
+        // Draw a horizontal-ish line, snap, then steer the endpoint slightly off horizontal -> axis-snapped.
+        val lineGesture = InkGesture(editor, space, pressure = false)
+        lineGesture.begin(com.xnotes.pen.pencil.PencilSample(100.0, 500.0, 0.5, 1.0, 2.0, forcePending = false, estimationIndex = null))
+        for (i in 1..15) {
+            lineGesture.move(
+                listOf(com.xnotes.pen.pencil.PencilSample(100.0 + i * 15.0, 500.0, 0.5, 1.0, 2.0 + i * 0.01, forcePending = false, estimationIndex = null)),
+                emptyList(),
+            )
+        }
+        assertTrue(lineGesture.trySnapShape())
+        assertEquals(ShapeKind.LINE, lineGesture.snappedShape?.kind)
+        assertTrue(lineGesture.adjustSnappedEnd(Pt(400.0, 504.0)))
+        assertEquals(500.0, lineGesture.snappedShape!!.end.y, 0.01)
+        lineGesture.finish(emptyList(), cancelled = false)
+        assertEquals(2, editor.session.note!!.pages[0].items.size)
+    }
+
+    @Test fun pagedMinZoomAllowsShrinkingBelowFitWidth() {
+        for (fit in listOf(0.4, 0.75, 1.0, 1.5, 2.5)) {
+            val min = computePagedMinZoom(fit)
+            assertTrue(min < fit, "min zoom $min should be strictly less than fit $fit")
+            assertTrue(min >= 0.12, "min zoom $min should stay above floor")
+        }
+    }
 }

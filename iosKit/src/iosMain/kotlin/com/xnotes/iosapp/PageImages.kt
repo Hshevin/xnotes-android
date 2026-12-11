@@ -12,6 +12,7 @@ import com.xnotes.nativelibs.PdfiumDocument
 import com.xnotes.nativelibs.PdfiumLink
 import com.xnotes.platform.ios.*
 import com.xnotes.storage.lite.LiteNoteSetup
+import platform.Foundation.NSRecursiveLock
 import platform.UIKit.UIImage
 import kotlin.math.floor
 import kotlin.math.ceil
@@ -39,68 +40,86 @@ internal class PageImages(
     catalog: TemplateCatalog? = null,
     private val filterProvider: () -> IosPdfColorFilter = { resolvedPdfColorFilter() },
 ) : AutoCloseable {
+    private val lock = NSRecursiveLock()
+    private inline fun <R> NSRecursiveLock.locked(block: () -> R): R {
+        lock()
+        return try { block() } finally { unlock() }
+    }
+    private var closed = false
     private val drawing = CgPageDrawing(doc, catalog)
     private val pdfCache = PagedPdfRasterCache()
     private val frames = mutableMapOf<Boolean, FlowFrame>()
-    val slotHeight get() = drawing.slotHeight
+    val slotHeight get() = lock.locked { drawing.slotHeight }
     private var previewPages = emptyList<Page>()
-    val displayPages get() = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+    val displayPages get() = lock.locked { if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages }
     private val textCache = LinkedHashMap<Pair<Int, Int>, PageText?>()
     private val linkCache = LinkedHashMap<Pair<Int, Int>, List<PdfiumLink>>()
 
-    fun invalidateFlow() = frames.clear()
-    fun flow(night: Boolean) = frames.getOrPut(night) {
-        drawing.layoutFlow(displayPages, if (night) white else black)
-    }
-    fun clearPreviewPages() {
-        if (previewPages.isNotEmpty()) { previewPages = emptyList(); invalidateFlow() }
-    }
-    fun overflowPages(preview: Boolean): List<Page> {
-        clearPreviewPages(); invalidateFlow()
-        val (width, height) = doc.blankPageSize(doc.pages.last())
-        var needed = flow(false).extraPagesNeeded
-        while (needed > 0) {
-            previewPages = previewPages + List(needed) { Page(width, height) }; invalidateFlow()
-            needed = flow(false).extraPagesNeeded
+    fun invalidateFlow() = lock.locked { frames.clear() }
+    fun flow(night: Boolean) = lock.locked {
+        frames.getOrPut(night) {
+            drawing.layoutFlow(if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages, if (night) white else black)
         }
-        return previewPages.also { if (!preview) clearPreviewPages() }
+    }
+    fun clearPreviewPages() = lock.locked {
+        if (previewPages.isNotEmpty()) { previewPages = emptyList(); frames.clear() }
+    }
+    fun overflowPages(preview: Boolean): List<Page> = lock.locked {
+        previewPages = emptyList(); frames.clear()
+        val (width, height) = doc.blankPageSize(doc.pages.last())
+        var needed = flowLocked(false).extraPagesNeeded
+        while (needed > 0) {
+            previewPages = previewPages + List(needed) { Page(width, height) }; frames.clear()
+            needed = flowLocked(false).extraPagesNeeded
+        }
+        previewPages.also { if (!preview) { previewPages = emptyList(); frames.clear() } }
+    }
+    private fun flowLocked(night: Boolean): FlowFrame = frames.getOrPut(night) {
+        drawing.layoutFlow(if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages, if (night) white else black)
     }
     private var pdf: PdfiumDocument? = null
-    private fun openPdf(): PdfiumDocument? {
+    private fun openPdfLocked(): PdfiumDocument? {
+        if (closed) return null
         val file = doc.pdfFile ?: return null
         return pdf ?: Pdfium.openFile(file.toString())?.also { pdf = it }
     }
 
-    fun pageText(index: Int): PageText? {
-        val page = displayPages.getOrNull(index) ?: return null
-        val pdfIndex = page.pdfPage ?: return null
+    fun pageText(index: Int): PageText? = lock.locked {
+        if (closed) return@locked null
+        val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+        val page = pages.getOrNull(index) ?: return@locked null
+        val pdfIndex = page.pdfPage ?: return@locked null
         val turn = PageTurn.normalize(page.pdfTurn)
         val key = pdfIndex to turn
-        if (textCache.containsKey(key)) return textCache[key]
-        val loaded = openPdf()?.pageText(pdfIndex, turn)?.let { PageText(it.codepoints, it.boxes, it.flags, it.angles) }
+        if (textCache.containsKey(key)) return@locked textCache[key]
+        val loaded = openPdfLocked()?.pageText(pdfIndex, turn)?.let { PageText(it.codepoints, it.boxes, it.flags, it.angles) }
         if (textCache.size >= 8) textCache.keys.firstOrNull()?.let(textCache::remove)
         textCache[key] = loaded
-        return loaded
+        loaded
     }
 
-    fun pageLinks(index: Int): List<PdfiumLink> {
-        val page = displayPages.getOrNull(index) ?: return emptyList()
-        val pdfIndex = page.pdfPage ?: return emptyList()
+    fun pageLinks(index: Int): List<PdfiumLink> = lock.locked {
+        if (closed) return@locked emptyList()
+        val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+        val page = pages.getOrNull(index) ?: return@locked emptyList()
+        val pdfIndex = page.pdfPage ?: return@locked emptyList()
         val turn = PageTurn.normalize(page.pdfTurn)
         val key = pdfIndex to turn
-        linkCache[key]?.let { return it }
-        val loaded = openPdf()?.pageLinks(pdfIndex, turn).orEmpty()
+        linkCache[key]?.let { return@locked it }
+        val loaded = openPdfLocked()?.pageLinks(pdfIndex, turn).orEmpty()
         if (linkCache.size >= 8) linkCache.keys.firstOrNull()?.let(linkCache::remove)
         linkCache[key] = loaded
-        return loaded
+        loaded
     }
 
-    fun page(index: Int, edge: Int, upper: Boolean? = null): UIImage {
-        val page = displayPages[index]
+    fun page(index: Int, edge: Int, upper: Boolean? = null): UIImage = lock.locked {
+        check(!closed) { "PageImages already closed" }
+        val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+        val page = pages[index]
         val cover = page.paperRect(doc)
         val scale = edge / maxOf(cover.w, cover.h)
         val surface = CgSurfaceFactory.create((cover.w * scale).roundToInt().coerceAtLeast(1), (cover.h * scale).roundToInt().coerceAtLeast(1))
-        return try {
+        try {
             val paper = page.resolvedPageColor(doc, if (dark && page.pdfPage == null) black else white) ?: white
             surface.fill(if (upper == true) Rgba(0, 0, 0, 0) else paper)
             val raw = surface.renderer()
@@ -114,13 +133,13 @@ internal class PageImages(
                 page.visibleItems.filter { ((it.layerId ?: DrawingLayers.DEFAULT) in topIds) == upper }
             }
             if (upper == true) {
-                items.forEach { it.paint(renderer) }; return surface.image()
+                items.forEach { it.paint(renderer) }; return@locked surface.image()
             }
             paintPaperStrips(raw, page.paperStrips(doc, paper))
             drawing.paintTemplate(page, renderer, cover)
             val pdfIndex = page.pdfPage
             if (pdfIndex != null) {
-                val source = checkNotNull(openPdf())
+                val source = checkNotNull(openPdfLocked())
                 val turn = PageTurn.normalize(page.pdfTurn)
                 val wide = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
                 val high = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
@@ -133,7 +152,7 @@ internal class PageImages(
             } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
             PageLayers.paint(items, {
                 if (doc.flow.isEmpty) return@paint
-                val text = flow(night)
+                val text = flowLocked(night)
                 val flowRenderer = if (!night) renderer else object : Renderer by renderer {
                     override fun drawTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) =
                         renderer.drawTextRun(text, x, baseline, font, NightInk.color(color))
@@ -145,13 +164,15 @@ internal class PageImages(
     }
 
     /** Renders a high-resolution zoomed viewport tile for [index] so 2×–8× zoom stays sharp. */
-    fun pageRegion(index: Int, spec: SharpTileSpec): UIImage {
-        val page = displayPages[index]
+    fun pageRegion(index: Int, spec: SharpTileSpec): UIImage = lock.locked {
+        check(!closed) { "PageImages already closed" }
+        val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+        val page = pages[index]
         val cover = page.paperRect(doc)
         val clip = spec.clipRect
         val scale = spec.scale
         val surface = CgSurfaceFactory.create(spec.pixelWidth, spec.pixelHeight)
-        return try {
+        try {
             val paper = page.resolvedPageColor(doc, if (dark && page.pdfPage == null) black else white) ?: white
             surface.fill(paper)
             val raw = surface.renderer()
@@ -164,7 +185,7 @@ internal class PageImages(
             drawing.paintTemplate(page, renderer, cover)
             val pdfIndex = page.pdfPage
             if (pdfIndex != null) {
-                val source = checkNotNull(openPdf())
+                val source = checkNotNull(openPdfLocked())
                 val turn = PageTurn.normalize(page.pdfTurn)
                 val fullW = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
                 val fullH = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
@@ -193,7 +214,7 @@ internal class PageImages(
             val items = page.visibleItems.filter { it.bounds().outset(16.0).intersects(clip) }
             PageLayers.paint(items, {
                 if (doc.flow.isEmpty) return@paint
-                val text = flow(night)
+                val text = flowLocked(night)
                 val flowRenderer = if (!night) renderer else object : Renderer by renderer {
                     override fun drawTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) =
                         renderer.drawTextRun(text, x, baseline, font, NightInk.color(color))
@@ -204,7 +225,23 @@ internal class PageImages(
         } finally { surface.recycle() }
     }
 
-    override fun close() {
+    /** Pre-warms the cached PDF base surface on a background thread without allocating a UIImage. */
+    fun warmPage(index: Int, edge: Int) = lock.locked {
+        if (closed) return@locked
+        val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+        val page = pages.getOrNull(index) ?: return@locked
+        val pdfIndex = page.pdfPage ?: return@locked
+        val source = openPdfLocked() ?: return@locked
+        val cover = page.paperRect(doc)
+        val scale = edge / maxOf(cover.w, cover.h)
+        val wide = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
+        val high = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
+        pdfCache.baseSurface(source, pdfIndex, PageTurn.normalize(page.pdfTurn), wide, high, filterProvider())
+    }
+
+    override fun close() = lock.locked {
+        if (closed) return@locked
+        closed = true
         pdfCache.close()
         pdf?.close(); pdf = null
         textCache.clear(); linkCache.clear()

@@ -62,7 +62,10 @@ internal fun createLiteDocument(
                 linked = linkNewFile(stage, path)
                 stamp
             }
-            if (linked) return LiteSession(store, path, assets, decoded, stamp, null)
+            if (linked) {
+                if (imported != null) codec.warmPdfCache(decoded.documentId, path, imported.assetPath())
+                return LiteSession(store, path, assets, decoded, stamp, null)
+            }
         }
     } finally {
         fs.deleteRecursively(staging)

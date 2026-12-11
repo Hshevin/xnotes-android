@@ -320,21 +320,72 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     private var mapNodeStart: Pt? = null
     var snappedPage: Int? = null; private set
     var snappedShape: RecognizedShape? = null; private set
+    private var snappedConfig: ToolConfig? = null
+
+    fun snappedShapeItem(): com.xnotes.core.model.ShapeItem? {
+        val snap = snappedShape ?: return null
+        val cfg = snappedConfig ?: capture.live?.config ?: config
+        return snap.toShape(
+            color = cfg.rgba,
+            width = cfg.baseWidth * 0.675,
+            fill = null,
+            neon = cfg.neon,
+            neonStrength = cfg.neonStrength,
+            dashed = tool == Tool.DASHED,
+            dashLength = cfg.dashLength,
+            dashGap = cfg.dashGap,
+        )
+    }
 
     fun trySnapShape(): Boolean {
         if (finished || tool !in PEN_STYLES || !editor.tools.shapeSnap || mapNodeTarget != null || retired.isNotEmpty()) return false
         val live = capture.live ?: return false
         val page = capture.page ?: return false
-        if (live.samples.size < 6) return false
-        val recognized = ShapeRecognizer.recognize(live.samples) ?: return false
+        // Combine committed samples, stabilizer nib tip, and queued actual PencilFeed samples
+        // (excluding speculative predicted touches), then trim stationary dwell-jitter points.
+        val rawPts = ArrayList<Pt>(live.samples.size + 16)
+        for (s in live.samples) rawPts.add(s.pos)
+        live.tip?.pos?.let { tip ->
+            if (rawPts.isEmpty() || rawPts.last().distanceTo(tip) > 0.25) rawPts.add(tip)
+        }
+        for (tail in feed.pendingActual()) {
+            val pt = space.toPage(page, Pt(tail.x, tail.y))
+            if (rawPts.isEmpty() || rawPts.last().distanceTo(pt) > 0.25) rawPts.add(pt)
+        }
+        val dwellTrimTol = (4.5 / space.zoom).coerceAtLeast(1.5)
+        if (rawPts.size > 8) {
+            val tip = rawPts.last()
+            var end = rawPts.lastIndex
+            while (end > 7 && rawPts[end - 1].distanceTo(tip) <= dwellTrimTol) end--
+            if (end < rawPts.lastIndex) rawPts.subList(end + 1, rawPts.size).clear()
+        }
+        if (rawPts.size < 8) return false
+        val recognized = ShapeRecognizer.recognizePoints(rawPts) ?: return false
         snappedPage = page
         snappedShape = recognized
+        snappedConfig = live.config
         return true
     }
 
-    fun clearSnappedShape() {
-        snappedPage = null
-        snappedShape = null
+    /** After snapping to a line/arrow, dragging before lifting lets the user steer the endpoint cleanly. */
+    fun adjustSnappedEnd(contentPt: Pt): Boolean {
+        val current = snappedShape ?: return false
+        val page = snappedPage ?: return false
+        if (current.kind != com.xnotes.core.shapes.ShapeKind.LINE && current.kind != com.xnotes.core.shapes.ShapeKind.ARROW) return false
+        val local = space.toPage(page, contentPt)
+        val dx = local.x - current.start.x
+        val dy = local.y - current.start.y
+        val len = kotlin.math.hypot(dx, dy)
+        val steered = if (len > 12.0) {
+            val angle = kotlin.math.atan2(dy, dx)
+            val snapRad = kotlin.math.PI / 45.0 // 4 degrees horizontal/vertical assist
+            val nearestRight = kotlin.math.round(angle / (kotlin.math.PI / 2.0)) * (kotlin.math.PI / 2.0)
+            if (kotlin.math.abs(angle - nearestRight) <= snapRad) {
+                Pt(current.start.x + kotlin.math.cos(nearestRight) * len, current.start.y + kotlin.math.sin(nearestRight) * len)
+            } else local
+        } else local
+        snappedShape = current.copy(end = steered)
+        return true
     }
 
     fun begin(sample: PencilSample, cancel: () -> Unit = { finish(emptyList(), true) }) {
@@ -403,24 +454,15 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         finished = true
         val targetNode = mapNodeTarget
         mapNodeTarget = null; mapNodeStart = null
-        val snap = snappedShape
+        val snapItem = snappedShapeItem()
         val snapPage = snappedPage
-        snappedShape = null; snappedPage = null
+        snappedShape = null; snappedPage = null; snappedConfig = null
         var touchedPages: Set<Int>? = null
         val command = if (cancelled) {
             feed.cancel(); capture.cancel(); null
-        } else if (snap != null && snapPage != null && space.writable(snapPage)) {
+        } else if (snapItem != null && snapPage != null && space.writable(snapPage)) {
             feed.cancel(); capture.cancel()
-            val item = snap.toShape(
-                color = config.rgba,
-                width = config.baseWidth,
-                fill = null,
-                neon = config.neon,
-                neonStrength = config.neonStrength,
-                dashed = tool == Tool.DASHED,
-                dashLength = config.dashLength,
-                dashGap = config.dashGap,
-            )
+            val item = snapItem
             touchedPages = setOf(snapPage)
             (session.note?.let { doc ->
                 val page = doc.pages[snapPage]

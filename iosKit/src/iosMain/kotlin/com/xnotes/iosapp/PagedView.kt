@@ -14,10 +14,16 @@ import com.xnotes.platform.ios.computeSharpTile
 import com.xnotes.platform.ios.paperRect
 import kotlinx.cinterop.*
 import platform.CoreGraphics.*
+import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSSelectorFromString
 import platform.UIKit.*
 import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_queue_create
 import kotlin.math.roundToInt
+
+/** Minimum zoom allowed on paged notes and PDFs, permitting shrinking well below screen width. */
+internal fun computePagedMinZoom(fit: Double): Double = minOf(fit * 0.35, 0.25).coerceAtLeast(0.12)
 
 internal class PagedView(
     private val editor: InkEditor,
@@ -27,6 +33,7 @@ internal class PagedView(
 ) : UIScrollView(frame = CGRectZero.readValue()) {
     private val doc = checkNotNull(editor.session.note)
     private val painter = PageImages(doc, dark)
+    private val renderQueue = dispatch_queue_create("com.xnotes.paged.render", null)
     private val paper = UIView()
     private var placement = PagePlacement(doc)
     private val places get() = placement.places
@@ -42,8 +49,14 @@ internal class PagedView(
     private val wetViews = mutableMapOf<Int, PageWetImage>()
     private val sharpViews = mutableMapOf<Int, Pair<SharpTileSpec, UIImageView>>()
     private var sharpDirty = false
+    private var renderGen = 0
+    private var sharpGen = 0
+    private var fitZoom = 1.0
+    private var caretBottomInset = 0.0
 
     private val invalidatePages: () -> Unit = {
+        renderGen++
+        sharpGen++
         val nextPages = painter.displayPages.toList()
         val nextFrames = nextPages.map { it.paperRect(doc) }
         if (placement.pages != nextPages || placement.frames != nextFrames) {
@@ -52,7 +65,9 @@ internal class PagedView(
             if (oldWidth != placement.width) {
                 if (editor.textSurface?.target is PageText && fittedWidth > 0.0) {
                     val fit = fittedWidth / placement.width
-                    minimumZoomScale = minOf(fit, zoomScale); maximumZoomScale = maxOf(fit * 8, zoomScale)
+                    fitZoom = fit
+                    minimumZoomScale = minOf(computeMinZoom(fit), zoomScale)
+                    maximumZoomScale = maxOf(fit * 8, zoomScale)
                 } else fittedWidth = 0.0
             }
             if (panelFocus !in doc.pages) panelFocus = null
@@ -68,11 +83,34 @@ internal class PagedView(
 
     private val invalidateSinglePage: (Int) -> Unit = { pageIndex ->
         if (pageIndex in places.indices) {
-            visible.remove(pageIndex)?.removeFromSuperview()
-            wetViews.remove(pageIndex)
+            val existing = visible[pageIndex]
+            wetViews.remove(pageIndex)?.removeFromSuperview()
             sharpViews.remove(pageIndex)?.second?.removeFromSuperview()
+            sharpGen++
             sharpDirty = true
-            setNeedsLayout()
+            if (existing != null) {
+                val page = places[pageIndex]
+                val edge = baseEdge(page)
+                val gen = renderGen
+                val isPdf = placement.pages.getOrNull(pageIndex)?.pdfPage != null
+                if (isPdf) {
+                    dispatch_async(renderQueue) {
+                        autoreleasepool {
+                            val rendered = runCatching { painter.page(pageIndex, edge, null) }.getOrNull() ?: return@autoreleasepool
+                            NSOperationQueue.mainQueue.addOperationWithBlock {
+                                if (!closed && gen == renderGen && visible[pageIndex] === existing) {
+                                    existing.image = rendered
+                                    if (sharpDirty && !dragging && !decelerating && !zooming) refreshSharpTiles()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    existing.image = painter.page(pageIndex, edge, null)
+                }
+            } else {
+                setNeedsLayout()
+            }
             input.setNeedsDisplay()
         } else {
             invalidatePages()
@@ -84,12 +122,28 @@ internal class PagedView(
         sharpViews.values.forEach { it.second.removeFromSuperview() }
         sharpViews.clear()
     }
+    private fun computeMinZoom(fit: Double): Double = computePagedMinZoom(fit)
+    private fun baseEdge(page: Rect): Int =
+        (maxOf(page.w, page.h) * fitZoom * (window?.screen?.scale ?: contentScaleFactor)).roundToInt().coerceIn(1, 2560)
+
     private fun sizePaper() {
         val width = placement.width; val height = placement.height
         paper.setBounds(CGRectMake(0.0, 0.0, width, height))
         paper.center = CGPointMake(width * zoomScale / 2, height * zoomScale / 2)
         setContentSize(CGSizeMake(width * zoomScale, height * zoomScale))
+        centerPaper()
     }
+
+    private fun centerPaper() {
+        val viewW = bounds.useContents { size.width }
+        if (viewW <= 0.0) return
+        val contentW = placement.width * zoomScale
+        val horiz = ((viewW - contentW) / 2.0).coerceAtLeast(0.0)
+        val cur = contentInset
+        val same = cur.useContents { left == horiz && right == horiz && bottom == caretBottomInset && top == 0.0 }
+        if (!same) contentInset = UIEdgeInsetsMake(0.0, horiz, caretBottomInset, horiz)
+    }
+
     private val jump: (Page) -> Unit = { page ->
         panelFocus = page
         layoutIfNeeded()
@@ -104,12 +158,17 @@ internal class PagedView(
     private var closed = false
     private val zoomDelegate = object : NSObject(), UIScrollViewDelegateProtocol {
         override fun viewForZoomingInScrollView(scrollView: UIScrollView): UIView = paper
+        override fun scrollViewDidZoom(scrollView: UIScrollView) {
+            centerPaper()
+        }
         override fun scrollViewWillBeginDragging(scrollView: UIScrollView) { panelFocus = null }
         override fun scrollViewWillBeginZooming(scrollView: UIScrollView, withView: UIView?) {
             panelFocus = null
+            sharpGen++
             clearSharpTiles()
         }
         override fun scrollViewDidEndZooming(scrollView: UIScrollView, withView: UIView?, atScale: Double) {
+            centerPaper()
             sharpDirty = true
             refreshSharpTiles()
         }
@@ -137,12 +196,14 @@ internal class PagedView(
             override val density get() = window?.screen?.scale ?: contentScaleFactor
             override val zoom get() = zoomScale
             override fun scrollForCaret(delta: Pt, bottomInset: Double) {
-                if (contentInset.useContents { bottom } != bottomInset) contentInset = UIEdgeInsetsMake(0.0, 0.0, bottomInset, 0.0)
+                caretBottomInset = bottomInset
+                centerPaper()
                 if (delta == Pt.ZERO) return
-                val maxX = (contentSize.useContents { width } - bounds.useContents { size.width }).coerceAtLeast(0.0)
+                val minX = -contentInset.useContents { left }
+                val maxX = (contentSize.useContents { width } - bounds.useContents { size.width } + contentInset.useContents { right }).coerceAtLeast(minX)
                 val maxY = (contentSize.useContents { height } - bounds.useContents { size.height } + bottomInset).coerceAtLeast(0.0)
                 panelFocus = null
-                setContentOffset(contentOffset.useContents { CGPointMake((x + delta.x).coerceIn(0.0, maxX), (y + delta.y).coerceIn(0.0, maxY)) })
+                setContentOffset(contentOffset.useContents { CGPointMake((x + delta.x).coerceIn(minX, maxX), (y + delta.y).coerceIn(0.0, maxY)) })
             }
             override fun paper(page: Int) = places.getOrNull(page)
             override fun hasPage(page: Int) = page in places.indices
@@ -202,7 +263,7 @@ internal class PagedView(
 
     private fun refreshSharpTiles() {
         if (closed || fittedWidth == 0.0 || wet.isNotEmpty()) return
-        if (zoomScale <= minimumZoomScale * 1.25) {
+        if (zoomScale <= fitZoom * 1.25) {
             if (sharpViews.isNotEmpty()) clearSharpTiles()
             sharpDirty = false
             return
@@ -213,32 +274,41 @@ internal class PagedView(
         for (stale in sharpViews.keys - visibleIndices) {
             sharpViews.remove(stale)?.second?.removeFromSuperview()
         }
-        try {
-            for (index in visibleIndices) {
-                val baseView = visible[index] ?: continue
-                val pageRect = places[index]
-                val cover = frames[index]
-                val visibleInPage = Rect(
-                    viewport.left - (pageRect.x - cover.x),
-                    viewport.top - (pageRect.y - cover.y),
-                    viewport.w,
-                    viewport.h,
-                )
-                val spec = computeSharpTile(cover, visibleInPage, zoomScale, screenScale) ?: continue
-                val existing = sharpViews[index]
-                if (!sharpDirty && existing != null && existing.first == spec) continue
-                existing?.second?.removeFromSuperview()
-                val tileImage = painter.pageRegion(index, spec)
-                val tileView = UIImageView(image = tileImage)
-                val localX = spec.clipRect.x - cover.x
-                val localY = spec.clipRect.y - cover.y
-                tileView.setFrame(CGRectMake(localX, localY, spec.clipRect.w, spec.clipRect.h))
-                baseView.addSubview(tileView)
-                sharpViews[index] = spec to tileView
+        val gen = ++sharpGen
+        val requests = mutableListOf<Triple<Int, SharpTileSpec, UIImageView>>()
+        for (index in visibleIndices) {
+            val baseView = visible[index] ?: continue
+            val pageRect = places[index]
+            val cover = frames[index]
+            val visibleInPage = Rect(
+                viewport.left - (pageRect.x - cover.x),
+                viewport.top - (pageRect.y - cover.y),
+                viewport.w,
+                viewport.h,
+            )
+            val spec = computeSharpTile(cover, visibleInPage, zoomScale, screenScale) ?: continue
+            val existing = sharpViews[index]
+            if (!sharpDirty && existing != null && existing.first == spec) continue
+            requests.add(Triple(index, spec, baseView))
+        }
+        sharpDirty = false
+        if (requests.isEmpty()) return
+        dispatch_async(renderQueue) {
+            autoreleasepool {
+                for ((index, spec, baseView) in requests) {
+                    if (closed || gen != sharpGen) return@autoreleasepool
+                    val tileImage = runCatching { painter.pageRegion(index, spec) }.getOrNull() ?: continue
+                    NSOperationQueue.mainQueue.addOperationWithBlock {
+                        if (closed || gen != sharpGen || visible[index] !== baseView) return@addOperationWithBlock
+                        val cover = frames.getOrNull(index) ?: return@addOperationWithBlock
+                        sharpViews.remove(index)?.second?.removeFromSuperview()
+                        val tileView = UIImageView(image = tileImage)
+                        tileView.setFrame(CGRectMake(spec.clipRect.x - cover.x, spec.clipRect.y - cover.y, spec.clipRect.w, spec.clipRect.h))
+                        baseView.addSubview(tileView)
+                        sharpViews[index] = spec to tileView
+                    }
+                }
             }
-            sharpDirty = false
-        } catch (_: Exception) {
-            clearSharpTiles()
         }
     }
 
@@ -250,8 +320,11 @@ internal class PagedView(
         if (fittedWidth != width) {
             val previous = fittedWidth; fittedWidth = width
             val fit = width / placement.width
-            minimumZoomScale = fit; maximumZoomScale = fit * 8
-            zoomScale = if (previous == 0.0) fit else (zoomScale * width / previous).coerceIn(fit, maximumZoomScale)
+            fitZoom = fit
+            minimumZoomScale = computeMinZoom(fit)
+            maximumZoomScale = fit * 8
+            zoomScale = if (previous == 0.0) fit else (zoomScale * width / previous).coerceIn(minimumZoomScale, maximumZoomScale)
+            centerPaper()
             if (previous == 0.0 && initialPage in places.indices && initialPage > 0) {
                 val rect = places[initialPage]
                 val maxY = (contentSize.useContents { height } - bounds.useContents { size.height }).coerceAtLeast(0.0)
@@ -269,24 +342,62 @@ internal class PagedView(
             sharpViews.remove(index)?.second?.removeFromSuperview()
         }
         try {
+            val gen = renderGen
+            val maxVisible = indices.maxOrNull()
             for (index in indices) {
                 val strokes = wet[index]; val overlay = wetViews[index]
                 if (index in visible && (strokes == null || overlay != null)) {
                     if (strokes != null && overlay != null) { overlay.strokes = strokes; overlay.setNeedsDisplay() }; continue
                 }
                 val page = places[index]
-                val edge = (maxOf(page.w, page.h) * minimumZoomScale * (window?.screen?.scale ?: 1.0)).roundToInt().coerceIn(1, 2560)
+                val edge = baseEdge(page)
                 visible.remove(index)?.removeFromSuperview()
                 sharpViews.remove(index)?.second?.removeFromSuperview()
-                val image = UIImageView(image = painter.page(index, edge, if (strokes != null) false else null))
+                val model = placement.pages[index]
+                val isPdf = model.pdfPage != null
+                val image = UIImageView()
+                val paperColor = model.resolvedPageColor(doc, if (dark && !isPdf) black else white) ?: white
+                image.backgroundColor = if (isPdf && resolvedPdfColorFilter().lightensBlack) {
+                    UIColor.colorWithRed(0.08, 0.08, 0.08, 1.0)
+                } else {
+                    UIColor.colorWithRed(paperColor.r / 255.0, paperColor.g / 255.0, paperColor.b / 255.0, 1.0)
+                }
                 image.setFrame(CGRectMake(page.x, page.y, page.w, page.h))
                 if (strokes != null) {
-                    val model = doc.pages[index]; val paperColor = model.resolvedPageColor(doc, if (dark) black else white) ?: white
-                    val layer = PageWetImage(image.bounds, frames[index], NightInk.enabled(dark, paperColor, model.pdfPage != null), painter.page(index, edge, true))
+                    image.image = painter.page(index, edge, false)
+                    val layer = PageWetImage(image.bounds, frames[index], NightInk.enabled(dark, paperColor, isPdf), painter.page(index, edge, true))
                     layer.contentScaleFactor = edge / maxOf(page.w, page.h); layer.strokes = strokes
                     image.addSubview(layer); wetViews[index] = layer
+                } else if (isPdf) {
+                    dispatch_async(renderQueue) {
+                        autoreleasepool {
+                            if (closed || gen != renderGen) return@autoreleasepool
+                            val rendered = runCatching { painter.page(index, edge, null) }.getOrNull() ?: return@autoreleasepool
+                            NSOperationQueue.mainQueue.addOperationWithBlock {
+                                if (!closed && gen == renderGen && visible[index] === image) {
+                                    image.image = rendered
+                                    if (zoomScale > fitZoom * 1.25 && !dragging && !decelerating && !zooming) {
+                                        sharpDirty = true
+                                        refreshSharpTiles()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    image.image = painter.page(index, edge, null)
                 }
                 paper.addSubview(image); visible[index] = image
+            }
+            // Pre-warm the next page's PDF base bitmap off the main thread for instant scrolling.
+            if (maxVisible != null && maxVisible + 1 in places.indices && placement.pages[maxVisible + 1].pdfPage != null) {
+                val nextIndex = maxVisible + 1
+                val nextEdge = baseEdge(places[nextIndex])
+                dispatch_async(renderQueue) {
+                    autoreleasepool {
+                        if (!closed && gen == renderGen) runCatching { painter.warmPage(nextIndex, nextEdge) }
+                    }
+                }
             }
             if (sharpDirty && !dragging && !decelerating && !zooming) refreshSharpTiles()
         } catch (_: Exception) { close(); fail() }
@@ -302,7 +413,7 @@ internal class PagedView(
     }
     fun close() {
         if (closed) return
-        closed = true; delegate = null; clearSharpTiles()
+        closed = true; renderGen++; sharpGen++; delegate = null; clearSharpTiles()
         editor.search.attachProviders(null, null)
         textInput.close(); input.close(); painter.close()
         if (editor.pdfInteraction === pdfController) editor.pdfInteraction = null

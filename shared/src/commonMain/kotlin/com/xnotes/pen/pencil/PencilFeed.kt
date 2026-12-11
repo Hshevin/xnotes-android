@@ -39,6 +39,8 @@ class PencilFeed(private val pressureSupported: Boolean, private val settleMs: L
 
     fun cancel() { queue.clear(); predictions = emptyList(); active = false }
 
+    fun pendingActual(): List<Released> = queue.map(::release)
+
     fun wetTail(): List<Released> = queue.map(::release) + predictions.map(::release)
 
     private fun drain(all: Boolean): List<Released> = buildList {

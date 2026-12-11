@@ -312,7 +312,7 @@ private fun Viewer(
             }
             result = owned
             editor = (owned as? LiteOpen.Opened)?.let { open ->
-                withContext(Dispatchers.Default) { runCatching { documentIndex.record(path) } }
+                kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch { runCatching { documentIndex.record(path) } }
                 InkEditor(open.session, readOnly = !lease.writable) { back() }.also { ed ->
                     open.session.note?.pages?.getOrNull(activePage)?.let { page -> ed.panels.page = page }
                     ed.onRequestEnablePageIds = { pageIdx ->

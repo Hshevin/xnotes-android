@@ -6,6 +6,7 @@ import com.xnotes.core.model.Bookmark
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
+import com.xnotes.core.pal.assetPath
 import com.xnotes.format.DocumentCodec
 import com.xnotes.format.MiniPdf
 import com.xnotes.kio.KFiles
@@ -161,5 +162,22 @@ class LitePdfImportTest {
         )))
         assertNotNull(Pdfium.openFile(locked.toString(), "reader")).use { assertEquals(1, it.pageCount) }
         checkRefused(locked)
+    }
+
+    @Test fun importingWarmsPdfCacheForInstantReopen() {
+        val original = pdf("216 144", "144 216")
+        fs.write(pick) { write(original) }
+        val (docId, target) = imported().use { it.documentId to it.path }
+        val cacheDir = pdfCacheDirectory(privateDir)
+        val cachedPdfs = fs.list(cacheDir).filter { it.name.startsWith("$docId-") && it.name.endsWith(".pdf") }
+        assertEquals(1, cachedPdfs.size)
+        val warmedFile = cachedPdfs.single()
+        val warmedStamp = assertNotNull(fileStamp(warmedFile))
+
+        assertIs<LiteOpen.Opened>(store.open(target)).session.use { reopened ->
+            assertEquals(2, reopened.note!!.pages.size)
+            assertEquals(warmedStamp.identity, fileStamp(warmedFile)?.identity)
+            assertContentEquals(original, bytes(reopened.note!!.pdfFile!!.assetPath()))
+        }
     }
 }

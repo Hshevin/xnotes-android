@@ -235,6 +235,7 @@ private val creates = listOf(
 
 internal class Creator {
     var naming by mutableStateOf<Naming?>(null)
+    var pendingPdf by mutableStateOf<Path?>(null)
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
 }
@@ -256,24 +257,12 @@ private fun RowScope.CreateActions(state: HomeState) {
 @Composable
 private fun rememberImporter(state: HomeState): (Path?) -> Unit {
     val creator = LocalCreator.current
-    val scope = rememberCoroutineScope()
-    val onCreated = LocalOnCreated.current
     return { picked ->
         if (picked != null && !creator.busy) {
-            val folder = state.current
-            creator.busy = true
-            scope.launch {
-                var owned: LiteOpen.Opened? = null
-                try {
-                    val result = withContext(Dispatchers.Default) {
-                        try { store.importPdf(folder, pdfStem(picked.name), picked) }
-                        finally { runCatching { KFiles.system.delete(picked) } }
-                    }
-                    owned = result as? LiteOpen.Opened
-                    if (owned == null) state.say(text("import_pdf_failed"))
-                    else { state.revision++; if (onCreated(owned)) owned = null }
-                } finally { owned?.session?.close(); creator.busy = false }
-            }
+            creator.pendingPdf?.let { prev -> if (prev != picked) runCatching { KFiles.system.delete(prev) } }
+            creator.error = null
+            creator.naming = null
+            creator.pendingPdf = picked
         }
     }
 }
@@ -327,6 +316,49 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
     val creator = LocalCreator.current
     val created = LocalOnCreated.current
     val scope = rememberCoroutineScope()
+    val pendingPdf = creator.pendingPdf
+    if (pendingPdf != null) {
+        key(pendingPdf) {
+        NameDialog(
+            title = text("import_pdf"),
+            initial = pdfStem(pendingPdf.name),
+            confirm = text("import_title"),
+            placeholder = text("note_name_hint"),
+            allowEmpty = false,
+            error = creator.error,
+            onConfirm = { name ->
+                if (creator.busy) return@NameDialog
+                if (name.isBlank() || name.startsWith('.') || name.any { it == '/' || it == '\\' || it.isISOControl() }) {
+                    creator.error = text("err_rename")
+                    return@NameDialog
+                }
+                creator.error = null
+                creator.busy = true
+                scope.launch {
+                    var owned: LiteOpen.Opened? = null
+                    try {
+                        val result = withContext(Dispatchers.Default) {
+                            try { store.importPdf(folder, name, pendingPdf) }
+                            finally { runCatching { KFiles.system.delete(pendingPdf) } }
+                        }
+                        creator.pendingPdf = null
+                        owned = result as? LiteOpen.Opened
+                        if (owned == null) state.say(text("import_pdf_failed"))
+                        else { state.revision++; if (created(owned)) owned = null }
+                    } finally { owned?.session?.close(); creator.busy = false }
+                }
+            },
+            onDismiss = {
+                if (!creator.busy) {
+                    creator.pendingPdf = null
+                    creator.error = null
+                    scope.launch(Dispatchers.Default) { runCatching { KFiles.system.delete(pendingPdf) } }
+                }
+            },
+        )
+        }
+        return
+    }
     val naming = creator.naming ?: return
     if (naming == Naming.NOTE) {
         NewNoteDialog(

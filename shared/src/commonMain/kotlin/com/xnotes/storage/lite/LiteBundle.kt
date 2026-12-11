@@ -82,17 +82,51 @@ internal class LiteCodec(private val fs: FileSystem, images: ImageCodec, text: T
         return decoded(body)
     }
 
-    private fun cachedPdf(id: String, entry: DirectoryEntry, assets: Path, input: Source): Path = pdfCacheLock.locked {
+    fun warmPdfCache(id: String, zipFile: Path, sourceFile: Path) {
+        runCatching {
+            val entry = bundleDirectory(zipFile.asAssetFile()).use { it.entry(BundlePdf.ENTRY) } ?: return
+            val cache = pdfCacheDirectory(sourceFile.parent!!.parent!!)
+            pdfCacheLock.locked {
+                fs.createDirectories(cache)
+                val file = cache / "$id-${entry.crc}-${entry.size}.pdf"
+                val tag = cache / "${file.name}.stamp"
+                if (fileStamp(file)?.size == entry.size) return@locked
+                runCatching { fs.delete(file) }
+                if (linkNewFile(sourceFile, file)) {
+                    val written = fileStamp(file) ?: return@locked
+                    atomicWrite(fs, tag) { it.writeLong(written.identity.device).writeLong(written.identity.inode).writeLong(written.modifiedNanos) }
+                    val others = fs.list(cache).filter { it != file && !it.name.startsWith(".") && it.name.endsWith(".pdf") }
+                        .sortedByDescending { fs.metadataOrNull(it)?.lastModifiedAtMillis ?: 0L }
+                    others.drop(7).forEach { runCatching { fs.delete(it) }; runCatching { fs.delete(cache / "${it.name}.stamp") } }
+                }
+            }
+        }
+    }
+
+    private fun cachedPdf(id: String, entry: DirectoryEntry, assets: Path, input: Source): Path {
         val cache = pdfCacheDirectory(assets.parent!!)
-        fs.createDirectories(cache)
         val file = cache / "$id-${entry.crc}-${entry.size}.pdf"
         val tag = cache / "${file.name}.stamp"
-        val stamp = fileStamp(file)
-        val valid = stamp?.size == entry.size && runCatching {
-            fs.read(tag) { readLong() == stamp.identity.device && readLong() == stamp.identity.inode && readLong() == stamp.modifiedNanos }
-        }.getOrDefault(false)
-        if (!valid) {
-            atomicWrite(fs, file) { out ->
+        val sessionFile = assets / "source.pdf"
+
+        // Fast path: check under lock whether the cache entry is already valid.
+        val hit = pdfCacheLock.locked {
+            fs.createDirectories(cache)
+            val stamp = fileStamp(file)
+            val valid = stamp?.size == entry.size && runCatching {
+                fs.read(tag) { readLong() == stamp.identity.device && readLong() == stamp.identity.inode && readLong() == stamp.modifiedNanos }
+            }.getOrDefault(false)
+            if (valid) {
+                check(linkNewFile(file, sessionFile))
+                true
+            } else false
+        }
+        if (hit) return sessionFile
+
+        // Slow path: stream & verify CRC outside pdfCacheLock so other PDF opens/thumbs never stall.
+        val staged = cache / ".extract-${Uuids.random()}.pdf"
+        try {
+            atomicWrite(fs, staged) { out ->
                 val crc = com.xnotes.kio.Crc32()
                 val bytes = ByteArray(65536)
                 val source = input.buffer()
@@ -107,14 +141,28 @@ internal class LiteCodec(private val fs: FileSystem, images: ImageCodec, text: T
                 }
                 require(size == entry.size && crc.value == entry.crc)
             }
-            val written = requireNotNull(fileStamp(file))
-            atomicWrite(fs, tag) { it.writeLong(written.identity.device).writeLong(written.identity.inode).writeLong(written.modifiedNanos) }
+            return pdfCacheLock.locked {
+                val stamp = fileStamp(file)
+                val validNow = stamp?.size == entry.size && runCatching {
+                    fs.read(tag) { readLong() == stamp.identity.device && readLong() == stamp.identity.inode && readLong() == stamp.modifiedNanos }
+                }.getOrDefault(false)
+                if (validNow) {
+                    runCatching { fs.delete(staged) }
+                } else {
+                    fs.atomicMove(staged, file)
+                    val written = requireNotNull(fileStamp(file))
+                    atomicWrite(fs, tag) { it.writeLong(written.identity.device).writeLong(written.identity.inode).writeLong(written.modifiedNanos) }
+                }
+                check(linkNewFile(file, sessionFile))
+                val others = fs.list(cache).filter { it != file && !it.name.startsWith(".") && it.name.endsWith(".pdf") }
+                    .sortedByDescending { fs.metadataOrNull(it)?.lastModifiedAtMillis ?: 0L }
+                others.drop(7).forEach { runCatching { fs.delete(it) }; runCatching { fs.delete(cache / "${it.name}.stamp") } }
+                sessionFile
+            }
+        } catch (t: Throwable) {
+            runCatching { fs.delete(staged) }
+            throw t
         }
-        val sessionFile = assets / "source.pdf"
-        check(linkNewFile(file, sessionFile))
-        val others = fs.list(cache).filter { it != file && it.name.endsWith(".pdf") }.sortedByDescending { fs.metadata(it).lastModifiedAtMillis }
-        others.drop(7).forEach { fs.delete(it); fs.delete(cache / "${it.name}.stamp") }
-        sessionFile
     }
 
     fun decoded(body: LiteBody) = Decoded(body, stored(body))
