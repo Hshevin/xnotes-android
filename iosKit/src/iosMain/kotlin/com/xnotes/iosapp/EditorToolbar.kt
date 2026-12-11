@@ -30,7 +30,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.xnotes.core.model.PageNumbering
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.icons.StrokeIcons
 import com.xnotes.iosapp.ui.icons.XnotesIcons
@@ -46,27 +45,31 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     PAGES("pages", XnotesIcons.sidebar),
     CONTENTS("contents", XnotesIcons.contents),
     LAYERS("layers", XnotesIcons.layers),
-    PAN(Tool.PAN, XnotesIcons.pan),
+    // Writing group (aligned with Android ToolbarLayout)
     PEN(Tool.PEN, StrokeIcons.regular),
     HIGHLIGHTER(Tool.HIGHLIGHTER, StrokeIcons.highlighter),
     ERASER(Tool.ERASER, XnotesIcons.eraser),
+    // Navigation, selection & capture group
+    PAN(Tool.PAN, XnotesIcons.pan),
     SELECT(Tool.SELECT, XnotesIcons.select),
     LASSO(Tool.LASSO, XnotesIcons.lasso),
-    SHAPE(Tool.SHAPE, XnotesIcons.shape),
-    TAPE(Tool.TAPE, XnotesIcons.tape),
-    IMAGE(Tool.IMAGE, XnotesIcons.image),
     INSERT_SPACE(Tool.INSERT_SPACE, XnotesIcons.insertSpace),
+    SCREENSHOT(Tool.SCREENSHOT, XnotesIcons.scissors),
+    // Shapes, tape, mind map & text group
+    TAPE(Tool.TAPE, XnotesIcons.tape),
+    SHAPE(Tool.SHAPE, XnotesIcons.shape),
     MAP(Tool.MAP, XnotesIcons.mindMap),
     TEXT(Tool.TEXT, XnotesIcons.text),
     TEXT_BOX(Tool.TEXT_BOX, XnotesIcons.textBox),
-    SCREENSHOT(Tool.SCREENSHOT, XnotesIcons.screenshot),
     MARKUP(Tool.MARKUP, XnotesIcons.markup),
+    // Insert menu (paperclip, as on Android)
+    IMAGE(Tool.IMAGE, XnotesIcons.paperclip),
+    // History & utility buttons
     UNDO("undo", XnotesIcons.undo),
     REDO("redo", XnotesIcons.redo),
     SEARCH("search_in_doc", XnotesIcons.search),
     AI("ai_label", XnotesIcons.ai),
     READING_MODE("reading_mode", XnotesIcons.bookOpen),
-    COLOR_PICKER("custom_color", XnotesIcons.palette),
     DELETE("selection_delete", XnotesIcons.trash),
     CUT("selection_cut", XnotesIcons.cut),
     COPY("selection_copy", XnotesIcons.copy),
@@ -84,17 +87,17 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     CODE("text_code", XnotesIcons.code),
     TABLE("text_table", XnotesIcons.table),
     SLASH("text_slash_menu", XnotesIcons.slash),
-    SETTINGS("settings", XnotesIcons.sliders);
+    SETTINGS("settings", XnotesIcons.settings);
 
     constructor(tool: Tool, icon: ImageVector) : this(tool.id, icon, tool)
 
     /** Exhaustive per-document tool placement matching shared ToolbarLayout scopes. */
     fun visibleFor(canvas: Boolean, hasPdf: Boolean): Boolean = when (this) {
-        PAN, PEN, HIGHLIGHTER, ERASER, SELECT, LASSO, SHAPE, TAPE, IMAGE, TEXT, SCREENSHOT -> true
+        PEN, HIGHLIGHTER, ERASER, PAN, SELECT, LASSO, SCREENSHOT, TAPE, SHAPE, TEXT, IMAGE -> true
         TEXT_BOX, INSERT_SPACE -> !canvas
         MARKUP -> !canvas && hasPdf
         MAP -> canvas
-        BACK, PAGES, CONTENTS, LAYERS, UNDO, REDO, SEARCH, AI, READING_MODE, COLOR_PICKER,
+        BACK, PAGES, CONTENTS, LAYERS, UNDO, REDO, SEARCH, AI, READING_MODE,
         DELETE, CUT, COPY, PASTE, DUPLICATE, CROP,
         HEADING, BOLD, ITALIC, UNDERLINE, STRIKE, LIST, LIST_ORDERED, LIST_CHECK, CODE, TABLE, SLASH, SETTINGS -> false
     }
@@ -109,11 +112,9 @@ internal fun EditorToolbar(
     backToMap: (() -> Unit)? = null,
     back: () -> Unit,
 ) {
+    // In reading mode on paged notes/PDFs, the full-width bar hides so ReadingIslandsOverlay floats over the page.
+    if (editor != null && editor.readingMode && editor.session.note != null) return
     val palette = ToolbarPalette.forTheme(dark)
-    if (editor != null && editor.readingMode) {
-        ReadingModeBar(filename, editor, palette, titleStyle, backToMap, back)
-        return
-    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         ToolbarIcon(ToolbarButton.BACK, palette, onClick = back)
         if (backToMap != null) {
@@ -155,10 +156,29 @@ internal fun EditorToolbar(
                 val hasPdf = editor.hasPdf
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     PanelActions(editor, palette)
-                    for (button in ToolbarButton.entries) {
-                        if (button.tool != null && button.visibleFor(isCanvas, hasPdf)) ToolButton(editor, button, palette)
-                    }
+                    ToolbarSeparator(palette)
+                    // Writing group
+                    ToolGroup(editor, listOf(ToolbarButton.PEN, ToolbarButton.HIGHLIGHTER, ToolbarButton.ERASER), isCanvas, hasPdf, palette)
+                    ToolbarSeparator(palette)
+                    // Navigation, selection & capture group
+                    ToolGroup(
+                        editor,
+                        listOf(ToolbarButton.PAN, ToolbarButton.SELECT, ToolbarButton.LASSO, ToolbarButton.INSERT_SPACE, ToolbarButton.SCREENSHOT),
+                        isCanvas, hasPdf, palette,
+                    )
+                    ToolbarSeparator(palette)
+                    // Tape, shapes, mind map & text group
+                    ToolGroup(
+                        editor,
+                        listOf(ToolbarButton.TAPE, ToolbarButton.SHAPE, ToolbarButton.MAP, ToolbarButton.TEXT, ToolbarButton.TEXT_BOX, ToolbarButton.MARKUP),
+                        isCanvas, hasPdf, palette,
+                    )
+                    ToolbarSeparator(palette)
+                    // Insert (paperclip)
+                    ToolButton(editor, ToolbarButton.IMAGE, palette)
+                    ToolbarSeparator(palette)
                     if (editor.tool == Tool.TEXT) editor.textSurface?.formatButtons(palette) else InkSwatches(editor, palette)
+                    ToolbarSeparator(palette)
                     ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
                     ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
                 }
@@ -169,9 +189,12 @@ internal fun EditorToolbar(
                 }
                 ToolbarIcon(ToolbarButton.AI, palette, chosen = editor.aiOpen, enabled = !editor.active) {
                     editor.aiOpen = !editor.aiOpen
+                    if (editor.aiOpen) editor.aiCollapsed = false
                 }
-                ToolbarIcon(ToolbarButton.READING_MODE, palette, chosen = false, enabled = !editor.active) {
-                    editor.toggleReadingMode()
+                if (!isCanvas) {
+                    ToolbarIcon(ToolbarButton.READING_MODE, palette, chosen = false, enabled = !editor.active) {
+                        editor.toggleReadingMode()
+                    }
                 }
                 SettingsButton(editor, palette)
             }
@@ -180,58 +203,29 @@ internal fun EditorToolbar(
 }
 
 @Composable
-private fun ReadingModeBar(
-    filename: String,
+private fun ToolGroup(
     editor: InkEditor,
+    buttons: List<ToolbarButton>,
+    isCanvas: Boolean,
+    hasPdf: Boolean,
     palette: ToolbarPalette,
-    titleStyle: TextStyle,
-    backToMap: (() -> Unit)?,
-    back: () -> Unit,
 ) {
-    val doc = editor.session.note
-    val pill = RoundedCornerShape(Space.s8)
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Space.s4),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToolbarIcon(ToolbarButton.BACK, palette, onClick = back)
-        if (backToMap != null) BackToMapPill(editor, palette, titleStyle, backToMap)
-        BasicText(
-            filename,
-            Modifier.weight(1f).padding(end = Space.s8),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = titleStyle,
-        )
-        if (doc != null) {
-            editor.revision
-            val idx = editor.panels.page?.let(doc.pages::indexOf)?.takeIf { it >= 0 } ?: 0
-            val numbering = PageNumbering(doc.pages.size, doc.bodyStartPage ?: 0)
-            val byBody = AppPreferences.preferBodyPageNumbers && numbering.hasBodyOffset
-            val badge = "${numbering.displayLabel(idx, byBody)} / ${numbering.displayTotal(idx, byBody)}"
-            Box(
-                Modifier.padding(end = Space.s4).heightIn(min = MinTouchTarget).clip(pill)
-                    .background(palette.fill).border(MenuSize.hairline, palette.border, pill)
-                    .clickable(role = Role.Button) {
-                        editor.panels.shown = if (editor.panels.shown == Panel.PAGES) null else Panel.PAGES
-                    }
-                    .padding(horizontal = Space.s12),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(badge, style = titleStyle.copy(fontSize = TextSize.body, fontWeight = FontWeight.Medium))
-            }
-            if (editor.hasPdf) {
-                val contentsShown = editor.panels.shown == Panel.CONTENTS
-                ToolbarIcon(ToolbarButton.CONTENTS, palette, chosen = contentsShown) {
-                    editor.panels.shown = if (contentsShown) null else Panel.CONTENTS
-                }
-            }
-            ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open) {
-                if (editor.search.open) editor.search.close() else editor.search.show()
-            }
+    for (button in buttons) {
+        if (button.tool != null && button.visibleFor(isCanvas, hasPdf)) {
+            ToolButton(editor, button, palette)
         }
-        ToolbarIcon(ToolbarButton.READING_MODE, palette, chosen = true) { editor.toggleReadingMode() }
     }
+}
+
+@Composable
+private fun ToolbarSeparator(palette: ToolbarPalette) {
+    Box(
+        Modifier
+            .padding(horizontal = Space.s4)
+            .width(MenuSize.hairline)
+            .height(24.dp)
+            .background(palette.border),
+    )
 }
 
 @Composable
@@ -255,7 +249,14 @@ private fun BackToMapPill(editor: InkEditor?, palette: ToolbarPalette, titleStyl
 }
 
 @Composable
-internal fun ToolbarIcon(button: ToolbarButton, palette: ToolbarPalette, chosen: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun ToolbarIcon(
+    button: ToolbarButton,
+    palette: ToolbarPalette,
+    chosen: Boolean? = null,
+    enabled: Boolean = true,
+    iconOverride: ImageVector? = null,
+    onClick: () -> Unit,
+) {
     val label = text(button.labelKey)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -280,7 +281,7 @@ internal fun ToolbarIcon(button: ToolbarButton, palette: ToolbarPalette, chosen:
             contentAlignment = Alignment.Center,
         ) {
             Image(
-                button.icon, contentDescription = null,
+                iconOverride ?: button.icon, contentDescription = null,
                 modifier = Modifier.size(ToolbarSize.icon).graphicsLayer {
                     scaleX = scale
                     scaleY = scale

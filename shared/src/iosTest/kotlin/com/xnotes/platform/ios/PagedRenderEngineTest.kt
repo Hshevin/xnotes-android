@@ -257,4 +257,77 @@ class PagedRenderEngineTest {
             assertNull(turnedTile.snapshot(false))
         }
     }
+
+    @Test
+    fun hasBaseAndHasRegionProbeCacheWithoutSideEffectsOrLruMutation() {
+        assertNotNull(Pdfium.open(testPdfBytes())).use { pdf ->
+            PagedPdfRasterCache(maxBaseEntries = 2, maxRegionEntries = 2).use { cache ->
+                // Base cache: miss before render, does not increment render count.
+                assertFalse(cache.hasBase(pdfIndex = 0, turn = 0, wide = 40, high = 40))
+                assertEquals(0, cache.baseRenderCount)
+
+                cache.baseSurface(pdf, pdfIndex = 0, turn = 0, wide = 40, high = 40)
+                assertEquals(1, cache.baseRenderCount)
+
+                // Exact key hits; different filter, size, turn, or page misses; render count unchanged.
+                assertTrue(cache.hasBase(pdfIndex = 0, turn = 0, wide = 40, high = 40))
+                assertFalse(cache.hasBase(pdfIndex = 0, turn = 0, wide = 40, high = 40, filter = IosPdfColorFilter.DARK_INVERT))
+                assertFalse(cache.hasBase(pdfIndex = 0, turn = 0, wide = 60, high = 40))
+                assertFalse(cache.hasBase(pdfIndex = 0, turn = 1, wide = 40, high = 40))
+                assertFalse(cache.hasBase(pdfIndex = 1, turn = 0, wide = 40, high = 40))
+                assertEquals(1, cache.baseRenderCount)
+
+                // Insert second base entry, probe first via hasBase (must NOT refresh LRU), insert third -> first evicted.
+                cache.baseSurface(pdf, pdfIndex = 1, turn = 0, wide = 40, high = 40)
+                assertTrue(cache.hasBase(pdfIndex = 0, turn = 0, wide = 40, high = 40))
+                assertTrue(cache.hasBase(pdfIndex = 1, turn = 0, wide = 40, high = 40))
+                assertEquals(2, cache.baseRenderCount)
+
+                cache.baseSurface(pdf, pdfIndex = 0, turn = 0, wide = 80, high = 80)
+                assertEquals(3, cache.baseRenderCount)
+                assertFalse(cache.hasBase(pdfIndex = 0, turn = 0, wide = 40, high = 40))
+                assertTrue(cache.hasBase(pdfIndex = 1, turn = 0, wide = 40, high = 40))
+                assertTrue(cache.hasBase(pdfIndex = 0, turn = 0, wide = 80, high = 80))
+                assertEquals(3, cache.baseRenderCount)
+
+                // Region cache: miss before render, does not increment render count.
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 0, clipY = 0, clipW = 100, clipH = 100))
+                assertEquals(0, cache.regionRenderCount)
+
+                cache.regionSurface(pdf, pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 0, clipY = 0, clipW = 100, clipH = 100)
+                assertEquals(1, cache.regionRenderCount)
+
+                // Exact key hits; different filter, full size, clip, or turn misses; render count unchanged.
+                assertTrue(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 0, clipY = 0, clipW = 100, clipH = 100))
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 0, clipY = 0, clipW = 100, clipH = 100, filter = IosPdfColorFilter.SEPIA_WARM))
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 300, fullHigh = 300, clipX = 0, clipY = 0, clipW = 100, clipH = 100))
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 50, clipY = 0, clipW = 100, clipH = 100))
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 0, clipY = 0, clipW = 80, clipH = 100))
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 1, fullWide = 200, fullHigh = 200, clipX = 0, clipY = 0, clipW = 100, clipH = 100))
+                assertEquals(1, cache.regionRenderCount)
+
+                // Insert second region entry, probe first via hasRegion (must NOT refresh LRU), insert third -> first evicted.
+                cache.regionSurface(pdf, pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 100, clipY = 100, clipW = 100, clipH = 100)
+                assertTrue(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 0, clipY = 0, clipW = 100, clipH = 100))
+                assertTrue(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 100, clipY = 100, clipW = 100, clipH = 100))
+                assertEquals(2, cache.regionRenderCount)
+
+                cache.regionSurface(pdf, pdfIndex = 0, turn = 1, fullWide = 200, fullHigh = 200, clipX = 100, clipY = 0, clipW = 80, clipH = 60)
+                assertEquals(3, cache.regionRenderCount)
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 0, clipY = 0, clipW = 100, clipH = 100))
+                assertTrue(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 100, clipY = 100, clipW = 100, clipH = 100))
+                assertTrue(cache.hasRegion(pdfIndex = 0, turn = 1, fullWide = 200, fullHigh = 200, clipX = 100, clipY = 0, clipW = 80, clipH = 60))
+                assertEquals(3, cache.regionRenderCount)
+
+                // clear() clears both caches so all probes return false without changing render counts.
+                cache.clear()
+                assertFalse(cache.hasBase(pdfIndex = 1, turn = 0, wide = 40, high = 40))
+                assertFalse(cache.hasBase(pdfIndex = 0, turn = 0, wide = 80, high = 80))
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 0, fullWide = 200, fullHigh = 200, clipX = 100, clipY = 100, clipW = 100, clipH = 100))
+                assertFalse(cache.hasRegion(pdfIndex = 0, turn = 1, fullWide = 200, fullHigh = 200, clipX = 100, clipY = 0, clipW = 80, clipH = 60))
+                assertEquals(3, cache.baseRenderCount)
+                assertEquals(3, cache.regionRenderCount)
+            }
+        }
+    }
 }

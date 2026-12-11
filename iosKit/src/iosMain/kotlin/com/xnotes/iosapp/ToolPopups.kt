@@ -54,6 +54,7 @@ import com.xnotes.core.tools.MarkupMode
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolConversions
+import com.xnotes.iosapp.ui.icons.StrokeIcons
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
@@ -82,7 +83,12 @@ internal fun ToolButton(editor: InkEditor, button: ToolbarButton, palette: Toolb
         else -> tool == editor.tool
     }
     Box {
-        ToolbarIcon(button, palette, chosen = chosen) {
+        ToolbarIcon(
+            button,
+            palette,
+            chosen = chosen,
+            iconOverride = if (tool == Tool.PEN) StrokeIcons.forTool(editor.tools.penStyle) else null,
+        ) {
             if (tool == Tool.IMAGE) {
                 editor.popup = if (editor.popup == ToolPopup.IMAGE) null else ToolPopup.IMAGE
             } else if (chosen && popup != null) {
@@ -105,40 +111,37 @@ internal fun SettingsButton(editor: InkEditor, palette: ToolbarPalette) {
     }
 }
 
-/** The five ink swatches plus a custom color picker button; the chosen one wears a ring in its own colour. */
+/** The five ink swatches; tapping the active swatch opens the colour picker, as on Android. */
 @Composable
 internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
-    val hasCustom = editor.tools.customColor != null
-    ToolSettings.swatches(editor.dark).forEachIndexed { index, ink ->
-        val color = Color(ink.r, ink.g, ink.b)
-        val chosen = !hasCustom && index == editor.tools.colorIndex
+    val custom = editor.tools.customColor
+    ToolSettings.swatches(editor.dark).forEachIndexed { index, baseInk ->
+        val chosen = index == editor.tools.colorIndex
+        val shownInk = if (chosen && custom != null) custom else baseInk
+        val color = Color(shownInk.r, shownInk.g, shownInk.b)
         val label = text("ink_color") + " ${index + 1}"
-        Box(
-            Modifier.size(ToolbarSize.swatchSlot, ToolbarSize.button)
-                .clickable(enabled = !editor.active, role = Role.Button) {
-                    editor.tools.pickColor(index)
-                    editor.pdfInteraction?.recolorSelected(ink)
-                }
-                .semantics { contentDescription = label; selected = chosen },
-            contentAlignment = Alignment.Center,
-        ) {
+        Box {
             Box(
-                Modifier.size(ToolbarSize.swatch)
-                    .then(if (chosen) Modifier.border(ToolbarSize.swatchRing, color, CircleShape) else Modifier)
-                    .padding(Space.s4).clip(CircleShape).background(color),
-            )
+                Modifier.size(ToolbarSize.swatchSlot, ToolbarSize.button)
+                    .clickable(enabled = !editor.active, role = Role.Button) {
+                        if (chosen) {
+                            editor.popup = if (editor.popup == ToolPopup.COLOR) null else ToolPopup.COLOR
+                        } else {
+                            editor.tools.pickColor(index)
+                            editor.pdfInteraction?.recolorSelected(baseInk)
+                        }
+                    }
+                    .semantics { contentDescription = label; selected = chosen },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(ToolbarSize.swatch)
+                        .then(if (chosen) Modifier.border(ToolbarSize.swatchRing, color, CircleShape) else Modifier)
+                        .padding(Space.s4).clip(CircleShape).background(color),
+                )
+            }
+            if (chosen && editor.popup == ToolPopup.COLOR) ToolPopupCard(editor, ToolPopup.COLOR, palette)
         }
-    }
-    Box {
-        ToolbarIcon(
-            ToolbarButton.COLOR_PICKER,
-            palette,
-            chosen = editor.popup == ToolPopup.COLOR || hasCustom,
-            enabled = !editor.active,
-        ) {
-            editor.popup = if (editor.popup == ToolPopup.COLOR) null else ToolPopup.COLOR
-        }
-        if (editor.popup == ToolPopup.COLOR) ToolPopupCard(editor, ToolPopup.COLOR, palette)
     }
 }
 
@@ -177,6 +180,9 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
                         ModeChip("eraser_area", editor.tools.area, palette, style) { editor.tools.setArea(true) }
                     }
                     WidthSlider("eraser_size", editor.tools.width(Tool.ERASER), ToolConversions.widthRange(Tool.ERASER), palette, style) { editor.tools.setWidth(Tool.ERASER, it) }
+                    SwitchRow("eraser_auto_return", editor.tools.eraserAutoReturn, !editor.active, palette, style) {
+                        editor.tools.setEraserAutoReturn(!editor.tools.eraserAutoReturn)
+                    }
                     SwitchRow("scribble_erase", editor.tools.scribbleErase, !editor.active, palette, style) {
                         editor.tools.setScribbleErase(!editor.tools.scribbleErase)
                     }
@@ -186,6 +192,12 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
                         }
                     }
                 }
+                ToolPopup.SELECT -> {
+                    SwitchRow("select_auto_return", editor.tools.selectAutoReturn, !editor.active, palette, style) {
+                        editor.tools.setSelectAutoReturn(!editor.tools.selectAutoReturn)
+                    }
+                }
+                ToolPopup.TEXT_BOX -> TextBoxPopupSection(editor, palette, style)
                 ToolPopup.SHAPE -> ShapePopupSection(editor, palette, style)
                 ToolPopup.TAPE -> TapePopupSection(editor, palette, style)
                 ToolPopup.IMAGE -> ImagePopupSection(editor, palette, style)
@@ -322,8 +334,64 @@ private fun TapePopupSection(editor: InkEditor, palette: ToolbarPalette, style: 
         ModeChip("tape_dots", editor.tools.tapePattern == TapePattern.DOTS, palette, style) { editor.tools.setTapePattern(TapePattern.DOTS) }
         ModeChip("tape_grid", editor.tools.tapePattern == TapePattern.GRID, palette, style) { editor.tools.setTapePattern(TapePattern.GRID) }
     }
-    WidthSlider("tool_width", editor.tools.width(Tool.TAPE), ToolConversions.widthRange(Tool.TAPE), palette, style) {
-        editor.tools.setWidth(Tool.TAPE, it)
+    if (editor.tools.tapeMode != TapeMode.RECTANGLE) {
+        WidthSlider("tool_width", editor.tools.width(Tool.TAPE), ToolConversions.widthRange(Tool.TAPE), palette, style) {
+            editor.tools.setWidth(Tool.TAPE, it)
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = Space.s8), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+        TapeBulkButton(XnotesIcons.eye, text("tape_reveal_all"), palette, style, Modifier.weight(1f)) {
+            editor.revealAllTapes(peel = true)
+            editor.popup = null
+        }
+        TapeBulkButton(XnotesIcons.eyeOff, text("tape_hide_all"), palette, style, Modifier.weight(1f)) {
+            editor.revealAllTapes(peel = false)
+            editor.popup = null
+        }
+    }
+}
+
+@Composable
+private fun TapeBulkButton(
+    icon: ImageVector,
+    label: String,
+    palette: ToolbarPalette,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(Space.s8)
+    Row(
+        modifier
+            .heightIn(min = MinTouchTarget)
+            .clip(shape)
+            .border(MenuSize.hairline, palette.border, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = Space.s8),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s6, Alignment.CenterHorizontally),
+    ) {
+        Image(icon, contentDescription = null, modifier = Modifier.size(18.dp), colorFilter = ColorFilter.tint(palette.text))
+        BasicText(label, maxLines = 1, style = style.copy(fontSize = TextSize.body))
+    }
+}
+
+@Composable
+private fun TextBoxPopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
+    PercentSlider(
+        label = text("textbox_font_size"),
+        percent = editor.tools.textBoxFontSize,
+        min = 10,
+        max = 48,
+        palette = palette,
+        style = style,
+        unit = " pt",
+    ) { editor.tools.setTextBoxFontSize(it.toDouble()) }
+    SwitchRow("textbox_border", editor.tools.textBoxBordered, !editor.active, palette, style) {
+        editor.tools.setTextBoxBordered(!editor.tools.textBoxBordered)
+    }
+    SwitchRow("textbox_fill", editor.tools.textBoxFilled, !editor.active, palette, style) {
+        editor.tools.setTextBoxFilled(!editor.tools.textBoxFilled)
     }
 }
 
@@ -440,6 +508,10 @@ private fun SettingsPopupSection(editor: InkEditor, palette: ToolbarPalette, sty
         }
     }
     if (editor.session.note != null) {
+        SwitchRow("reading_mode", editor.readingMode, !editor.active && !editor.readOnly, palette, style) {
+            editor.popup = null
+            editor.toggleReadingMode()
+        }
         Spacer(Modifier.height(Space.s8))
         PopupRule(palette)
         Spacer(Modifier.height(Space.s8))
@@ -875,12 +947,13 @@ internal fun PercentSlider(
     max: Int,
     palette: ToolbarPalette,
     style: TextStyle,
+    unit: String = "%",
     onChange: (Int) -> Unit,
 ) {
     val shown = percent.roundToInt().coerceIn(min, max)
     val fraction = ((shown - min).toFloat() / (max - min).coerceAtLeast(1)).coerceIn(0f, 1f)
     val latest by rememberUpdatedState(onChange)
-    BasicText("$label  $shown%", Modifier.padding(top = Space.s8).clearAndSetSemantics {}, style = style)
+    BasicText("$label  $shown$unit", Modifier.padding(top = Space.s8).clearAndSetSemantics {}, style = style)
     Box(
         Modifier.fillMaxWidth().height(MinTouchTarget)
             .pointerInput(min, max) {
@@ -893,7 +966,7 @@ internal fun PercentSlider(
             }
             .semantics {
                 contentDescription = label
-                stateDescription = "$shown%"
+                stateDescription = "$shown$unit"
                 progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), min.toFloat()..max.toFloat(), (max - min - 1).coerceAtLeast(0))
                 setProgress { latest(it.roundToInt().coerceIn(min, max)); true }
             }

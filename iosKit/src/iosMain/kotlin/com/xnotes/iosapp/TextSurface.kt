@@ -163,7 +163,13 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
                     if (!tap || !pageModel.layers.writable) return false
                     settle()
                     val color = if (!space.night(page) && darkPaper(page)) white else black
-                    BoxText.newShape(point, color).also(pageModel.layers::adopt)
+                    BoxText.newShape(
+                        center = point,
+                        color = color,
+                        pointSize = editor.tools.textBoxFontSize,
+                        bordered = editor.tools.textBoxBordered,
+                        filled = editor.tools.textBoxFilled,
+                    ).also(pageModel.layers::adopt)
                 }
                 (target as? BoxText)?.takeIf { it.shape === shape } ?: BoxText(editor, shape, pageIndex = page)
             }

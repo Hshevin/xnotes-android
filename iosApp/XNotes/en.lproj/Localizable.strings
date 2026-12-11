@@ -623,3 +623,11 @@
 "ai_effort_low" = "Low";
 "ai_effort_medium" = "Medium";
 "ai_effort_high" = "High";
+"copy_as_image" = "Copy as image";
+"eraser_auto_return" = "Return to previous tool after erasing";
+"select_auto_return" = "Return to previous tool after selection";
+"tape_reveal_all" = "Reveal all";
+"tape_hide_all" = "Cover all";
+"textbox_font_size" = "Font size";
+"textbox_border" = "Border";
+"textbox_fill" = "Background fill";

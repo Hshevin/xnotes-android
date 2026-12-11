@@ -178,6 +178,28 @@ class PagedPdfRasterCache(
     var regionRenderCount: Int = 0
         private set
 
+    fun hasBase(
+        pdfIndex: Int,
+        turn: Int,
+        wide: Int,
+        high: Int,
+        filter: IosPdfColorFilter = IosPdfColorFilter.NONE,
+    ): Boolean = baseCache.containsKey(BaseKey(pdfIndex, turn, wide, high, filter))
+
+    fun hasRegion(
+        pdfIndex: Int,
+        turn: Int,
+        fullWide: Int,
+        fullHigh: Int,
+        clipX: Int,
+        clipY: Int,
+        clipW: Int,
+        clipH: Int,
+        filter: IosPdfColorFilter = IosPdfColorFilter.NONE,
+    ): Boolean = regionCache.containsKey(
+        RegionKey(pdfIndex, turn, fullWide, fullHigh, clipX, clipY, clipW, clipH, filter),
+    )
+
     fun baseSurface(
         pdf: PdfiumDocument,
         pdfIndex: Int,

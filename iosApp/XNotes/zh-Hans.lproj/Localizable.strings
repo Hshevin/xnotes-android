@@ -623,3 +623,11 @@
 "ai_effort_low" = "低";
 "ai_effort_medium" = "中";
 "ai_effort_high" = "高";
+"copy_as_image" = "复制为图片";
+"eraser_auto_return" = "擦除后切回上一工具";
+"select_auto_return" = "操作后切回上一工具";
+"tape_reveal_all" = "全部揭开";
+"tape_hide_all" = "全部遮盖";
+"textbox_font_size" = "字号";
+"textbox_border" = "显示边框";
+"textbox_fill" = "背景填充";

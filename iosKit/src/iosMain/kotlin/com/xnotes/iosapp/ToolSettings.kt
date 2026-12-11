@@ -19,9 +19,11 @@ internal enum class ToolPopup(val tool: Tool?) {
     PEN(Tool.PEN),
     HIGHLIGHTER(Tool.HIGHLIGHTER),
     ERASER(Tool.ERASER),
+    SELECT(Tool.SELECT),
     SHAPE(Tool.SHAPE),
     TAPE(Tool.TAPE),
     IMAGE(Tool.IMAGE),
+    TEXT_BOX(Tool.TEXT_BOX),
     MARKUP(Tool.MARKUP),
     INSERT_SPACE(Tool.INSERT_SPACE),
     MAP(Tool.MAP),
@@ -56,9 +58,16 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
             ?: ToolDefaults.configFor(Tool.HIGHLIGHTER).highlighterAlpha).coerceIn(0.10, 1.0),
     ); private set
     var area by mutableStateOf(store.boolForKey(AREA_KEY)); private set
+    var eraserAutoReturn by mutableStateOf(store.boolForKey(ERASER_AUTO_RETURN_KEY)); private set
+    var selectAutoReturn by mutableStateOf(store.boolForKey(SELECT_AUTO_RETURN_KEY)); private set
     var scribbleErase by mutableStateOf(
         store.objectForKey(SCRIBBLE_ERASE_KEY)?.let { store.boolForKey(SCRIBBLE_ERASE_KEY) } ?: true,
     ); private set
+    var textBoxFontSize by mutableDoubleStateOf(
+        (store.objectForKey(TEXT_BOX_FONT_SIZE_KEY)?.let { store.doubleForKey(TEXT_BOX_FONT_SIZE_KEY) } ?: 16.0).coerceIn(10.0, 48.0),
+    ); private set
+    var textBoxBordered by mutableStateOf(store.boolForKey(TEXT_BOX_BORDERED_KEY)); private set
+    var textBoxFilled by mutableStateOf(store.boolForKey(TEXT_BOX_FILLED_KEY)); private set
     var eraseMarkups by mutableStateOf(
         store.objectForKey(ERASE_MARKUPS_KEY)?.let { store.boolForKey(ERASE_MARKUPS_KEY) } ?: true,
     ); private set
@@ -112,7 +121,12 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     fun setHighlighterStraight(on: Boolean) { highlighterStraight = on; store.setBool(on, HIGHLIGHTER_STRAIGHT_KEY) }
     fun setHighlighterAlpha(value: Double) { val clamped = value.coerceIn(0.10, 1.0); highlighterAlpha = clamped; store.setDouble(clamped, HIGHLIGHTER_ALPHA_KEY) }
     fun setArea(on: Boolean) { area = on; store.setBool(on, AREA_KEY) }
+    fun setEraserAutoReturn(on: Boolean) { eraserAutoReturn = on; store.setBool(on, ERASER_AUTO_RETURN_KEY) }
+    fun setSelectAutoReturn(on: Boolean) { selectAutoReturn = on; store.setBool(on, SELECT_AUTO_RETURN_KEY) }
     fun setScribbleErase(on: Boolean) { scribbleErase = on; store.setBool(on, SCRIBBLE_ERASE_KEY) }
+    fun setTextBoxFontSize(size: Double) { val clamped = size.coerceIn(10.0, 48.0); textBoxFontSize = clamped; store.setDouble(clamped, TEXT_BOX_FONT_SIZE_KEY) }
+    fun setTextBoxBordered(on: Boolean) { textBoxBordered = on; store.setBool(on, TEXT_BOX_BORDERED_KEY) }
+    fun setTextBoxFilled(on: Boolean) { textBoxFilled = on; store.setBool(on, TEXT_BOX_FILLED_KEY) }
     fun setEraseMarkups(on: Boolean) { eraseMarkups = on; store.setBool(on, ERASE_MARKUPS_KEY) }
     fun setMarkupMode(mode: MarkupMode) { markupMode = mode; store.setObject(mode.id, MARKUP_MODE_KEY) }
     fun setMarkupIntensity(value: Double) {
@@ -169,7 +183,12 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         private const val HIGHLIGHTER_STRAIGHT_KEY = "highlighterStraight"
         private const val HIGHLIGHTER_ALPHA_KEY = "highlighterAlpha"
         private const val AREA_KEY = "areaEraser"
+        private const val ERASER_AUTO_RETURN_KEY = "eraserAutoReturn"
+        private const val SELECT_AUTO_RETURN_KEY = "selectAutoReturn"
         private const val SCRIBBLE_ERASE_KEY = "scribbleErase"
+        private const val TEXT_BOX_FONT_SIZE_KEY = "textBoxFontSize"
+        private const val TEXT_BOX_BORDERED_KEY = "textBoxBordered"
+        private const val TEXT_BOX_FILLED_KEY = "textBoxFilled"
         private const val ERASE_MARKUPS_KEY = "eraseMarkups"
         private const val MARKUP_MODE_KEY = "markupMode"
         private const val MARKUP_INTENSITY_KEY = "markupIntensity"

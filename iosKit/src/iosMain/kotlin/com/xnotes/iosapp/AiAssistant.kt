@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 
 package com.xnotes.iosapp
 
@@ -22,7 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -43,10 +46,24 @@ import com.xnotes.iosapp.ui.theme.*
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.storage.ios.IosStorageLocations
+import platform.Foundation.NSData
+import platform.Foundation.NSDataBase64DecodingIgnoreUnknownCharacters
 import platform.Foundation.NSDate
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.create
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIPasteboard
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.reinterpret
+
+private fun decodeAttachmentPreview(base64: String): ImageBitmap? = runCatching {
+    val nsData = NSData.create(base64EncodedString = base64, options = NSDataBase64DecodingIgnoreUnknownCharacters) ?: return null
+    val len = nsData.length.toInt()
+    if (len <= 0) return null
+    val bytes = nsData.bytes?.reinterpret<ByteVar>()?.readBytes(len) ?: return null
+    org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+}.getOrNull()
 
 internal val sharedAiController: AiController by lazy {
     AiController(
@@ -432,10 +449,11 @@ internal fun EditorAiOverlay(
     }
 
     val shape = RoundedCornerShape(Space.s12)
+    val collapsed = editor.aiCollapsed
     Column(
         modifier
             .width(420.dp)
-            .fillMaxHeight()
+            .then(if (collapsed) Modifier.wrapContentHeight() else Modifier.fillMaxHeight())
             .padding(Space.s12)
             .clip(shape)
             .background(palette.menu)
@@ -445,57 +463,59 @@ internal fun EditorAiOverlay(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = MinTouchTarget)
-                .padding(horizontal = Space.s12, vertical = Space.s4),
+                .padding(horizontal = Space.s8, vertical = Space.s4),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s6),
+            horizontalArrangement = Arrangement.spacedBy(Space.s2),
         ) {
+            Spacer(Modifier.width(Space.s4))
             Image(
                 XnotesIcons.ai,
                 contentDescription = null,
                 modifier = Modifier.size(ToolbarSize.icon),
                 colorFilter = ColorFilter.tint(palette.text),
             )
+            Spacer(Modifier.width(Space.s4))
             BasicText(
-                text("ai_label"),
+                controller.activeSession?.title?.ifBlank { text("ai_label") } ?: text("ai_label"),
                 Modifier.weight(1f).semantics { heading() },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = TextStyle(color = palette.text, fontSize = TextSize.title, fontWeight = FontWeight.SemiBold),
             )
-            AiHeaderChip(
-                label = text(if (showProviders) "ai_back_to_chat" else "ai_providers"),
-                chosen = showProviders,
-                palette = palette,
-            ) { showProviders = !showProviders }
-            if (!showProviders) {
-                Box(
-                    Modifier
-                        .size(MinTouchTarget)
-                        .clip(RoundedCornerShape(Space.s8))
-                        .clickable(role = Role.Button) { controller.newSession() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        XnotesIcons.plus,
-                        contentDescription = text("ai_new_chat"),
-                        modifier = Modifier.size(ToolbarSize.icon),
-                        colorFilter = ColorFilter.tint(palette.text),
-                    )
+            if (!editor.effectiveReadOnly) {
+                AiIconAction(XnotesIcons.scissors, text("screenshot"), palette) {
+                    editor.aiCollapsed = true
+                    editor.aiAwaitingScreenshot = true
+                    editor.select(com.xnotes.core.tools.Tool.SCREENSHOT)
                 }
             }
-            Box(
-                Modifier
-                    .size(MinTouchTarget)
-                    .clip(RoundedCornerShape(Space.s8))
-                    .clickable(role = Role.Button) { editor.aiOpen = false },
-                contentAlignment = Alignment.Center,
+            if (!showProviders) {
+                AiIconAction(XnotesIcons.edit, text("ai_new_chat"), palette) {
+                    editor.aiCollapsed = false
+                    controller.newSession()
+                }
+            }
+            AiIconAction(
+                XnotesIcons.sliders,
+                text(if (showProviders) "ai_back_to_chat" else "ai_providers"),
+                palette,
+                chosen = showProviders,
             ) {
-                Image(
-                    XnotesIcons.close,
-                    contentDescription = text("close"),
-                    modifier = Modifier.size(ToolbarSize.icon),
-                    colorFilter = ColorFilter.tint(palette.text),
-                )
+                editor.aiCollapsed = false
+                showProviders = !showProviders
+            }
+            AiIconAction(
+                if (collapsed) XnotesIcons.chevronDown else XnotesIcons.chevronUp,
+                text(if (collapsed) "expand_sidebar" else "collapse_sidebar"),
+                palette,
+            ) { editor.aiCollapsed = !collapsed }
+            AiIconAction(XnotesIcons.close, text("close"), palette) {
+                editor.aiOpen = false
+                editor.aiCollapsed = false
+                editor.aiAwaitingScreenshot = false
             }
         }
+        if (collapsed) return
         Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
 
         if (showProviders) {
@@ -741,15 +761,25 @@ private fun AiChatArea(
                     AiHeaderChip(text(attachPageLabelKey), false, palette, onClick = onAttachPage)
                 }
                 attachments.forEachIndexed { idx, att ->
+                    val thumb = remember(att.base64Data) { decodeAttachmentPreview(att.base64Data) }
                     Row(
                         Modifier
-                            .heightIn(min = 34.dp)
+                            .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(Space.s8))
                             .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8))
-                            .padding(horizontal = Space.s8),
+                            .padding(horizontal = Space.s6, vertical = Space.s4),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Space.s4),
+                        horizontalArrangement = Arrangement.spacedBy(Space.s6),
                     ) {
+                        if (thumb != null) {
+                            Image(
+                                bitmap = thumb,
+                                contentDescription = att.label.ifBlank { text("ai_screenshot_tag") },
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(Space.s4))
+                                    .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s4)),
+                            )
+                        }
                         BasicText(
                             att.label.ifBlank { text("ai_screenshot_tag") },
                             style = TextStyle(color = palette.text, fontSize = TextSize.label),
@@ -819,7 +849,7 @@ private fun AiChatArea(
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
-                    if (controller.streaming) XnotesIcons.stop else XnotesIcons.send,
+                    if (controller.streaming) XnotesIcons.stop else XnotesIcons.arrowUp,
                     contentDescription = text(if (controller.streaming) "ai_stop" else "ai_send"),
                     modifier = Modifier.size(ToolbarSize.icon),
                     colorFilter = ColorFilter.tint(
@@ -1222,6 +1252,32 @@ private fun AiHeaderChip(
                 fontSize = TextSize.body,
                 fontWeight = if (chosen) FontWeight.Medium else FontWeight.Normal,
             ),
+        )
+    }
+}
+
+@Composable
+private fun AiIconAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    palette: ToolbarPalette,
+    chosen: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(Space.s8)
+    Box(
+        Modifier
+            .size(MinTouchTarget)
+            .clip(shape)
+            .background(if (chosen) palette.selectionBackground else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            icon,
+            contentDescription = label,
+            modifier = Modifier.size(ToolbarSize.icon),
+            colorFilter = ColorFilter.tint(if (chosen) palette.selectionForeground else palette.text),
         )
     }
 }

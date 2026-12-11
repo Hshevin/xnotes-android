@@ -225,6 +225,49 @@ internal class PageImages(
         } finally { surface.recycle() }
     }
 
+    /** Returns true when [index] can be composed immediately without calling PDFium. */
+    fun isBaseCached(index: Int, edge: Int): Boolean = lock.locked {
+        if (closed) return@locked false
+        val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+        val page = pages.getOrNull(index) ?: return@locked false
+        val pdfIndex = page.pdfPage ?: return@locked true
+        val cover = page.paperRect(doc)
+        val scale = edge / maxOf(cover.w, cover.h)
+        val wide = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
+        val high = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
+        pdfCache.hasBase(pdfIndex, PageTurn.normalize(page.pdfTurn), wide, high, filterProvider())
+    }
+
+    /** Returns true when all PDF region tiles intersecting [spec] are already cached in RAM. */
+    fun isRegionCached(index: Int, spec: SharpTileSpec): Boolean = lock.locked {
+        if (closed) return@locked false
+        val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
+        val page = pages.getOrNull(index) ?: return@locked false
+        val pdfIndex = page.pdfPage ?: return@locked true
+        val turn = PageTurn.normalize(page.pdfTurn)
+        val scale = spec.scale
+        val clip = spec.clipRect
+        val fullW = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
+        val fullH = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
+        val filter = filterProvider()
+        for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) {
+            val visibleTile = intersectRect(tile.display, clip) ?: continue
+            val srcLeft = (visibleTile.left - tile.dx).coerceIn(0.0, page.sourceWidth)
+            val srcTop = (visibleTile.top - tile.dy).coerceIn(0.0, page.sourceHeight)
+            val srcRight = (visibleTile.right - tile.dx).coerceIn(srcLeft, page.sourceWidth)
+            val srcBottom = (visibleTile.bottom - tile.dy).coerceIn(srcTop, page.sourceHeight)
+            val cx = floor(srcLeft * scale).toInt().coerceIn(0, fullW - 1)
+            val cy = floor(srcTop * scale).toInt().coerceIn(0, fullH - 1)
+            val cr = ceil(srcRight * scale).toInt().coerceIn(cx + 1, fullW)
+            val cb = ceil(srcBottom * scale).toInt().coerceIn(cy + 1, fullH)
+            val cw = cr - cx
+            val ch = cb - cy
+            if (cw <= 0 || ch <= 0) continue
+            if (!pdfCache.hasRegion(pdfIndex, turn, fullW, fullH, cx, cy, cw, ch, filter)) return@locked false
+        }
+        true
+    }
+
     /** Pre-warms the cached PDF base surface on a background thread without allocating a UIImage. */
     fun warmPage(index: Int, edge: Int) = lock.locked {
         if (closed) return@locked

@@ -39,6 +39,7 @@ internal class InkEditor(
     internal val history = History()
     private val gestures = PencilGestures(Tool.PEN.id)
     var tool by mutableStateOf(Tool.PEN); private set
+    private var previousTool: Tool = Tool.PEN
     var active by mutableStateOf(false); private set
     var revision by mutableIntStateOf(0); private set
     var canUndo by mutableStateOf(false); private set
@@ -85,6 +86,8 @@ internal class InkEditor(
     var screenshot by mutableStateOf<ScreenshotController?>(null)
     var croppingImage by mutableStateOf<ImageItem?>(null)
     var aiOpen by mutableStateOf(false)
+    var aiCollapsed by mutableStateOf(false)
+    var aiAwaitingScreenshot by mutableStateOf(false)
     var pendingAiAttachment by mutableStateOf<Pair<String, String>?>(null)
     var captureCurrentPageForAi: (() -> String?)? = null
     var mapSession by mutableStateOf<CanvasMapSession?>(null)
@@ -95,7 +98,7 @@ internal class InkEditor(
     val search = DocumentSearchController(this)
 
     fun toggleReadingMode() {
-        if (readOnly) return
+        if (readOnly || session.note == null) return
         if (!readingMode) {
             if (!preparePanelChange()) return
             popup = null
@@ -105,6 +108,39 @@ internal class InkEditor(
             readingMode = false
         }
         invalidate?.invoke()
+    }
+
+    fun revealAllTapes(peel: Boolean) {
+        val note = session.note
+        if (note != null) {
+            val page = panels.page?.takeIf(note.pages::contains) ?: note.pages.firstOrNull() ?: return
+            var changed = false
+            for (item in page.items) {
+                if (item is com.xnotes.core.model.TapeItem && item.peeled != peel) {
+                    item.peeled = peel
+                    changed = true
+                }
+            }
+            if (changed) {
+                val idx = note.pages.indexOf(page)
+                if (idx >= 0 && invalidatePage != null) invalidatePage?.invoke(idx) else invalidate?.invoke()
+            }
+            return
+        }
+        val canvas = session.canvas ?: return
+        var changed = false
+        for (item in canvas.items) {
+            if (item is com.xnotes.core.model.TapeItem && item.peeled != peel) {
+                item.peeled = peel
+                canvas.itemChanged(item)
+                changed = true
+            }
+        }
+        if (changed) invalidate?.invoke()
+    }
+
+    fun returnToPreviousTool() {
+        if (!active && previousTool != tool) select(previousTool)
     }
 
     fun recordText(command: Command) { if (readOnly) return; history.push(command); edited() }
@@ -165,7 +201,11 @@ internal class InkEditor(
         if (effectiveReadOnly) return
         val resolved = if (next == Tool.PEN) tools.penStyle else next
         if (resolved in PEN_STYLES && resolved != tools.penStyle) tools.setPenStyle(resolved)
-        if (resolved != tool) { cancelPointer?.invoke(); if (!active) leaveTool() }
+        if (resolved != tool) {
+            if (tool != Tool.SCREENSHOT && tool != Tool.ERASER) previousTool = tool
+            cancelPointer?.invoke()
+            if (!active) leaveTool()
+        }
         if (!active) { gestures.manualSelect(resolved.id); tool = resolved; popup = null }
     }
     private fun leaveTool() {
@@ -410,7 +450,8 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         val first = feed.begin(sample)
         val point = Pt(first.x, first.y)
         if (tool == Tool.ERASER) {
-            if (erase(point)) editor.invalidate?.invoke()
+            val hit = erase(point)
+            notifyErased(hit)
         } else {
             if (session.canvas != null && tool.isStroke) {
                 val target = editor.mapSession?.controller?.inkTarget(point)
@@ -449,21 +490,33 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     }
 
     private fun accept(points: List<PencilFeed.Released>, up: Boolean = false) {
-        var erased = false
+        var canvasErased = false
+        val pagedHit = mutableSetOf<Int>()
         points.forEachIndexed { index, sample ->
             val point = Pt(sample.x, sample.y)
-            if (tool == Tool.ERASER) erased = erase(point) || erased
-            else capture.move(point, sample.pressure, sample.timeMs, force = up && index == points.lastIndex)?.let {
+            if (tool == Tool.ERASER) {
+                val hit = erase(point)
+                if (canvasEraser != null && hit.isNotEmpty()) canvasErased = true
+                else pagedHit.addAll(hit)
+            } else capture.move(point, sample.pressure, sample.timeMs, force = up && index == points.lastIndex)?.let {
                 retired += PagedStrokeCapture.Segment(it.retired, it.fromPage)
             }
         }
-        if (erased) editor.invalidate?.invoke()
+        if (canvasErased) editor.invalidate?.invoke()
+        else if (pagedHit.isNotEmpty()) notifyErased(pagedHit)
     }
 
-    private fun erase(point: Pt): Boolean {
+    private fun notifyErased(pages: Set<Int>) {
+        if (pages.isEmpty()) return
+        val perPage = editor.invalidatePage
+        if (session.note != null && perPage != null) pages.forEach(perPage)
+        else editor.invalidate?.invoke()
+    }
+
+    private fun erase(point: Pt): Set<Int> {
         val radius = config.baseWidth / if (config.scale) 1.0 else space.zoom
-        if (canvasEraser != null) return canvasEraser.erase(point.x, point.y, radius, config.eraseMode == EraseMode.AREA) != null
-        return pagedEraser?.erase(point, space, radius, config) == true
+        if (canvasEraser != null) return if (canvasEraser.erase(point.x, point.y, radius, config.eraseMode == EraseMode.AREA) != null) setOf(0) else emptySet()
+        return pagedEraser?.erase(point, space, radius, config) ?: emptySet()
     }
 
     fun finish(last: List<PencilSample>, cancelled: Boolean) {
@@ -519,7 +572,12 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
                 }
             }
         }
-        editor.end(command ?: canvasEraser?.buildCommand() ?: pagedEraser?.command(), cancelled, touchedPages)
+        val eraserPages = pagedEraser?.touchedPages()?.takeIf { it.isNotEmpty() }
+        val finalCmd = command ?: canvasEraser?.buildCommand() ?: pagedEraser?.command()
+        editor.end(finalCmd, cancelled, touchedPages ?: eraserPages)
+        if (!cancelled && tool == Tool.ERASER && finalCmd != null && editor.tools.eraserAutoReturn) {
+            editor.returnToPreviousTool()
+        }
     }
 
     private fun tryScribbleErase(stroke: Stroke, pageIndex: Int): Command? {

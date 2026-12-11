@@ -54,12 +54,55 @@ internal class PagedView(
     private var fitZoom = 1.0
     private var caretBottomInset = 0.0
 
+    private fun refreshPageInPlace(pageIndex: Int, existing: UIImageView) {
+        val page = places[pageIndex]
+        val edge = baseEdge(page)
+        val gen = renderGen
+        val isPdf = placement.pages.getOrNull(pageIndex)?.pdfPage != null
+        val sharpEntry = sharpViews[pageIndex]
+
+        if (!isPdf || painter.isBaseCached(pageIndex, edge)) {
+            existing.image = painter.page(pageIndex, edge, null)
+        } else {
+            // Keep existing.image visible until the async render finishes so the page never flashes blank.
+            dispatch_async(renderQueue) {
+                autoreleasepool {
+                    if (closed || gen != renderGen) return@autoreleasepool
+                    val rendered = runCatching { painter.page(pageIndex, edge, null) }.getOrNull() ?: return@autoreleasepool
+                    NSOperationQueue.mainQueue.addOperationWithBlock {
+                        if (!closed && gen == renderGen && visible[pageIndex] === existing) {
+                            existing.image = rendered
+                        }
+                    }
+                }
+            }
+        }
+
+        if (sharpEntry != null) {
+            val (spec, tileView) = sharpEntry
+            if (!isPdf || painter.isRegionCached(pageIndex, spec)) {
+                tileView.image = painter.pageRegion(pageIndex, spec)
+                sharpDirty = false
+            } else {
+                sharpViews.remove(pageIndex)?.second?.removeFromSuperview()
+                sharpGen++
+                sharpDirty = true
+                if (!dragging && !decelerating && !zooming) refreshSharpTiles()
+            }
+        } else if (zoomScale > fitZoom * 1.25) {
+            sharpGen++
+            sharpDirty = true
+            if (!dragging && !decelerating && !zooming) refreshSharpTiles()
+        }
+    }
+
     private val invalidatePages: () -> Unit = {
         renderGen++
         sharpGen++
         val nextPages = painter.displayPages.toList()
         val nextFrames = nextPages.map { it.paperRect(doc) }
-        if (placement.pages != nextPages || placement.frames != nextFrames) {
+        val structureChanged = placement.pages != nextPages || placement.frames != nextFrames
+        if (structureChanged) {
             val oldWidth = placement.width
             placement = PagePlacement(doc, nextPages); sizePaper()
             if (oldWidth != placement.width) {
@@ -74,10 +117,17 @@ internal class PagedView(
             if (editor.panels.page !in doc.pages) editor.panels.page = doc.pages.first()
         }
         painter.invalidateFlow()
-        visible.values.forEach { it.removeFromSuperview() }; visible.clear(); wetViews.clear()
-        clearSharpTiles()
-        sharpDirty = true
-        setNeedsLayout()
+        if (structureChanged) {
+            visible.values.forEach { it.removeFromSuperview() }; visible.clear(); wetViews.clear()
+            clearSharpTiles()
+            sharpDirty = true
+            setNeedsLayout()
+        } else {
+            wetViews.values.forEach { it.removeFromSuperview() }; wetViews.clear()
+            for ((index, existing) in visible.toList()) {
+                if (index in places.indices) refreshPageInPlace(index, existing)
+            }
+        }
         input.setNeedsDisplay()
     }
 
@@ -85,30 +135,12 @@ internal class PagedView(
         if (pageIndex in places.indices) {
             val existing = visible[pageIndex]
             wetViews.remove(pageIndex)?.removeFromSuperview()
-            sharpViews.remove(pageIndex)?.second?.removeFromSuperview()
-            sharpGen++
-            sharpDirty = true
             if (existing != null) {
-                val page = places[pageIndex]
-                val edge = baseEdge(page)
-                val gen = renderGen
-                val isPdf = placement.pages.getOrNull(pageIndex)?.pdfPage != null
-                if (isPdf) {
-                    dispatch_async(renderQueue) {
-                        autoreleasepool {
-                            val rendered = runCatching { painter.page(pageIndex, edge, null) }.getOrNull() ?: return@autoreleasepool
-                            NSOperationQueue.mainQueue.addOperationWithBlock {
-                                if (!closed && gen == renderGen && visible[pageIndex] === existing) {
-                                    existing.image = rendered
-                                    if (sharpDirty && !dragging && !decelerating && !zooming) refreshSharpTiles()
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    existing.image = painter.page(pageIndex, edge, null)
-                }
+                refreshPageInPlace(pageIndex, existing)
             } else {
+                sharpViews.remove(pageIndex)?.second?.removeFromSuperview()
+                sharpGen++
+                sharpDirty = true
                 setNeedsLayout()
             }
             input.setNeedsDisplay()
@@ -338,9 +370,13 @@ internal class PagedView(
         textInput.view.setFrame(bounds); textInput.view.setNeedsDisplay()
         if (!editor.active) editor.panels.page = panelFocus ?: doc.pages[places.indexOfFirst { it.bottom >= viewport.centerY }.let { if (it in doc.pages.indices) it else doc.pages.lastIndex }]
         val indices = places.indices.filter { places[it].intersects(viewport) }.toSet()
-        for (index in (visible.keys - indices) + (wetViews.keys - wet.keys)) {
+        for (index in visible.keys - indices) {
             visible.remove(index)?.removeFromSuperview(); wetViews.remove(index)
             sharpViews.remove(index)?.second?.removeFromSuperview()
+        }
+        for (index in wetViews.keys - wet.keys) {
+            wetViews.remove(index)?.removeFromSuperview()
+            visible[index]?.let { existing -> if (index in places.indices) refreshPageInPlace(index, existing) }
         }
         try {
             val gen = renderGen
@@ -369,7 +405,7 @@ internal class PagedView(
                     val layer = PageWetImage(image.bounds, frames[index], NightInk.enabled(dark, paperColor, isPdf), painter.page(index, edge, true))
                     layer.contentScaleFactor = edge / maxOf(page.w, page.h); layer.strokes = strokes
                     image.addSubview(layer); wetViews[index] = layer
-                } else if (isPdf) {
+                } else if (isPdf && !painter.isBaseCached(index, edge)) {
                     dispatch_async(renderQueue) {
                         autoreleasepool {
                             if (closed || gen != renderGen) return@autoreleasepool

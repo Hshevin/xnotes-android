@@ -435,8 +435,16 @@ private fun Viewer(
                         },
                     )
                 }
-                ScreenshotActionBar(model, dark, Modifier.align(Alignment.BottomCenter).padding(bottom = Space.s16))
-                EditorAiOverlay(model, dark, Modifier.align(Alignment.CenterEnd))
+                ScreenshotActionBar(model, dark)
+                EditorAiOverlay(model, dark, Modifier.align(Alignment.TopEnd))
+                ReadingIslandsOverlay(
+                    filename = path.name.substringBeforeLast('.'),
+                    editor = model,
+                    dark = dark,
+                    titleStyle = nameStyle,
+                    backToMap = if (showBackToMap) ({ onBackToMap(model) }) else null,
+                    back = { model.save(back = true) },
+                )
             }
         } else {
             val message = when ((opened as? LiteOpen.Refused)?.reason) {

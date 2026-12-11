@@ -168,14 +168,25 @@ internal class BoxText(
     }
 
     companion object {
-        fun matches(item: ShapeItem) = item.shape == ShapeKind.RECTANGLE && item.strokeRgba.a == 0 &&
-            (item.fillRgba?.a ?: 0) == 0 && item.label != null
+        fun matches(item: ShapeItem) = item.shape == ShapeKind.RECTANGLE && item.label != null
 
-        fun newShape(center: Pt, color: Rgba): ShapeItem {
-            val style = TextStyle(color, TextItem.DEFAULT_POINT_SIZE, TextItem.DEFAULT_FACE)
+        fun newShape(
+            center: Pt,
+            color: Rgba,
+            pointSize: Double = TextItem.DEFAULT_POINT_SIZE,
+            bordered: Boolean = false,
+            filled: Boolean = false,
+        ): ShapeItem {
+            val style = TextStyle(color, pointSize, TextItem.DEFAULT_FACE)
             val label = ShapeLabel("", style, CgTextMeasurer)
             val half = Pt(TextItem.DEFAULT_WIDTH / 2, label.lineHeight)
-            return ShapeItem(ShapeKind.RECTANGLE, center - half, center + half, Rgba(0, 0, 0, 0), 0.0).also { it.label = label }
+            val strokeColor = if (bordered) color else Rgba(0, 0, 0, 0)
+            val strokeW = if (bordered) 1.5 else 0.0
+            val fill = if (filled) Rgba(color.r, color.g, color.b, 28) else null
+            return ShapeItem(ShapeKind.RECTANGLE, center - half, center + half, strokeColor, strokeW).also {
+                it.fillRgba = fill
+                it.label = label
+            }
         }
     }
 }

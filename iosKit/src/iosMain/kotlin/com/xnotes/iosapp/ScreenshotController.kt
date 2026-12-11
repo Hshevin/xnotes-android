@@ -14,9 +14,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.uikit.LocalUIViewController
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
@@ -35,6 +38,7 @@ import platform.UIKit.*
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Captures [view] (optionally cropped to [cropRect] in [view]'s bounds) as a PNG UIImage + base64 string. */
 internal fun captureViewAsPng(
@@ -74,7 +78,7 @@ internal fun captureViewAsPng(
     return image to base64
 }
 
-/** Drag-to-capture region tool for notes, PDFs, and infinite canvases. */
+/** Drag-to-capture region tool for notes, PDFs, and infinite canvases, aligned with Android's scissors flow. */
 internal class ScreenshotController(
     private val editor: InkEditor,
     private val hostView: () -> UIView?,
@@ -126,7 +130,6 @@ internal class ScreenshotController(
             onChanged()
             return
         }
-        // Hide overlay border momentarily before rasterising so the capture stays clean.
         selectionRect = null
         onChanged()
         val captured = captureViewAsPng(target, rect)
@@ -134,6 +137,10 @@ internal class ScreenshotController(
             selectionRect = rect
             capturedImage = captured.first
             capturedBase64 = captured.second
+            if (editor.aiAwaitingScreenshot) {
+                sendToAi()
+                return
+            }
         }
         onChanged()
     }
@@ -160,25 +167,44 @@ internal class ScreenshotController(
         UIPasteboard.generalPasteboard.image = img
         editor.notice = text("copied")
         clear()
+        editor.returnToPreviousTool()
+    }
+
+    fun shareImage(presenter: UIViewController) {
+        val img = capturedImage ?: return
+        val rect = selectionRect
+        val sheet = UIActivityViewController(activityItems = listOf(img), applicationActivities = null)
+        sheet.popoverPresentationController?.apply {
+            sourceView = presenter.view
+            sourceRect = if (rect != null) {
+                CGRectMake(rect.centerX, rect.top, 1.0, 1.0)
+            } else {
+                CGRectMake(presenter.view.bounds.useContents { size.width / 2.0 }, 100.0, 1.0, 1.0)
+            }
+        }
+        presenter.presentViewController(sheet, animated = true, completion = null)
+        clear()
+        editor.returnToPreviousTool()
     }
 
     fun sendToAi() {
         val b64 = capturedBase64 ?: return
         editor.pendingAiAttachment = "image/png" to b64
         editor.aiOpen = true
+        editor.aiCollapsed = false
+        editor.aiAwaitingScreenshot = false
         clear()
+        editor.returnToPreviousTool()
     }
 
     fun drawOverlay(context: CGContextRef, viewBounds: CValue<CGRect>) {
         val rect = selectionRect ?: return
         if (rect.w < 2.0 && rect.h < 2.0) return
         CGContextSaveGState(context)
-        // Dim everything outside the selection rectangle.
         CGContextAddRect(context, viewBounds)
         CGContextAddRect(context, CGRectMake(rect.x, rect.y, rect.w, rect.h))
         CGContextSetRGBFillColor(context, 0.0, 0.0, 0.0, 0.30)
         CGContextEOFillPath(context)
-        // Crisp monochrome frame (white halo + black inner line) so it stays visible on light and dark pages.
         val cgRect = CGRectMake(rect.x, rect.y, rect.w, rect.h)
         CGContextSetLineWidth(context, 3.0)
         CGContextSetRGBStrokeColor(context, 1.0, 1.0, 1.0, 0.9)
@@ -190,7 +216,10 @@ internal class ScreenshotController(
     }
 }
 
-/** Floating action bar shown after dragging a screenshot region, or drag hint while armed. */
+/**
+ * Android-aligned floating action bar anchored directly above (or below) the screenshot selection:
+ * [Copy as image] | [Share] | [AI / Add to AI].
+ */
 @Composable
 internal fun ScreenshotActionBar(
     editor: InkEditor,
@@ -198,81 +227,95 @@ internal fun ScreenshotActionBar(
     modifier: Modifier = Modifier,
 ) {
     val ctrl = editor.screenshot ?: return
+    val rect = ctrl.selectionRect
+    if (ctrl.capturedBase64 == null || rect == null) return
     val palette = ToolbarPalette.forTheme(dark)
+    val controller = LocalUIViewController.current
+    val density = LocalDensity.current
     val pill = RoundedCornerShape(Space.s12)
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge, fontWeight = FontWeight.Medium)
-    if (ctrl.capturedBase64 == null) {
-        if (editor.tool == com.xnotes.core.tools.Tool.SCREENSHOT && !ctrl.tracking && !editor.effectiveReadOnly) {
-            Box(
-                modifier
-                    .clip(pill)
-                    .background(palette.menu)
-                    .border(MenuSize.hairline, palette.border, pill)
-                    .padding(horizontal = Space.s16, vertical = Space.s8),
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val maxW = with(density) { maxWidth.toPx() }
+        val maxH = with(density) { maxHeight.toPx() }
+        val barEstW = with(density) { 300.dp.toPx() }
+        val barH = with(density) { MinTouchTarget.toPx() }
+        val gap = with(density) { Space.s12.toPx() }
+        val pad = with(density) { Space.s12.toPx() }
+
+        val selLeftPx = with(density) { rect.left.dp.toPx() }
+        val selCenterXPx = with(density) { rect.centerX.dp.toPx() }
+        val selTopPx = with(density) { rect.top.dp.toPx() }
+        val selBottomPx = with(density) { rect.bottom.dp.toPx() }
+
+        val xPx = (selCenterXPx - barEstW / 2f).coerceIn(pad, (maxW - barEstW - pad).coerceAtLeast(pad))
+        val aboveY = selTopPx - barH - gap
+        val belowY = selBottomPx + gap
+        val yPx = when {
+            aboveY >= pad -> aboveY
+            belowY + barH <= maxH - pad -> belowY
+            else -> (selLeftPx * 0f + pad).coerceAtMost((maxH - barH - pad).coerceAtLeast(pad))
+        }
+
+        Row(
+            Modifier
+                .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+                .clip(pill)
+                .background(palette.menu)
+                .border(MenuSize.hairline, palette.border, pill)
+                .padding(horizontal = Space.s4),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .heightIn(min = MinTouchTarget)
+                    .clip(RoundedCornerShape(Space.s8))
+                    .clickable(role = Role.Button) { ctrl.copyToClipboard() }
+                    .padding(horizontal = Space.s12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s6),
             ) {
-                BasicText(text("screenshot_drag_hint"), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
+                Image(
+                    XnotesIcons.copy,
+                    contentDescription = null,
+                    modifier = Modifier.size(ToolbarSize.icon),
+                    colorFilter = ColorFilter.tint(palette.text),
+                )
+                BasicText(text("copy_as_image"), style = style)
             }
-        }
-        return
-    }
-    Row(
-        modifier
-            .clip(pill)
-            .background(palette.menu)
-            .border(MenuSize.hairline, palette.border, pill)
-            .padding(horizontal = Space.s8, vertical = Space.s4),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.s4),
-    ) {
-        Row(
-            Modifier
-                .heightIn(min = MinTouchTarget)
-                .clip(RoundedCornerShape(Space.s8))
-                .background(palette.selectionBackground)
-                .clickable(role = Role.Button) { ctrl.sendToAi() }
-                .padding(horizontal = Space.s16),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s6),
-        ) {
-            Image(
-                XnotesIcons.ai,
-                contentDescription = null,
-                modifier = Modifier.size(ToolbarSize.icon),
-                colorFilter = ColorFilter.tint(palette.selectionForeground),
-            )
-            BasicText(text("ai_add_to_ai"), style = style.copy(color = palette.selectionForeground))
-        }
-        Row(
-            Modifier
-                .heightIn(min = MinTouchTarget)
-                .clip(RoundedCornerShape(Space.s8))
-                .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8))
-                .clickable(role = Role.Button) { ctrl.copyToClipboard() }
-                .padding(horizontal = Space.s16),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s6),
-        ) {
-            Image(
-                XnotesIcons.copy,
-                contentDescription = null,
-                modifier = Modifier.size(ToolbarSize.icon),
-                colorFilter = ColorFilter.tint(palette.text),
-            )
-            BasicText(text("selection_copy"), style = style)
-        }
-        Box(
-            Modifier
-                .size(MinTouchTarget)
-                .clip(RoundedCornerShape(Space.s8))
-                .clickable(role = Role.Button) { ctrl.clear() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                XnotesIcons.close,
-                contentDescription = text("cancel"),
-                modifier = Modifier.size(ToolbarSize.icon),
-                colorFilter = ColorFilter.tint(palette.text),
-            )
+            Box(Modifier.width(MenuSize.hairline).height(24.dp).background(palette.border))
+            Box(
+                Modifier
+                    .size(MinTouchTarget)
+                    .clip(RoundedCornerShape(Space.s8))
+                    .clickable(role = Role.Button) { ctrl.shareImage(controller) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    XnotesIcons.share,
+                    contentDescription = text("share"),
+                    modifier = Modifier.size(ToolbarSize.icon),
+                    colorFilter = ColorFilter.tint(palette.text),
+                )
+            }
+            Box(Modifier.width(MenuSize.hairline).height(24.dp).background(palette.border))
+            Row(
+                Modifier
+                    .heightIn(min = MinTouchTarget)
+                    .clip(RoundedCornerShape(Space.s8))
+                    .clickable(role = Role.Button) { ctrl.sendToAi() }
+                    .padding(horizontal = Space.s12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s6),
+            ) {
+                Image(
+                    XnotesIcons.ai,
+                    contentDescription = null,
+                    modifier = Modifier.size(ToolbarSize.icon),
+                    colorFilter = ColorFilter.tint(palette.text),
+                )
+                BasicText(text(if (editor.aiOpen) "ai_add_to_ai" else "ai_label"), style = style)
+            }
         }
     }
 }

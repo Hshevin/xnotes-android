@@ -206,4 +206,53 @@ class Wave7FeaturesTest {
         assertNull(ctrl.settings.activeProvider())
         assertEquals("", ctrl.keyFor(preset.id))
     }
+
+    @Test fun pageEraserTracksPerPageDirtyAndAutoReturnRestoresPen() {
+        val editor = openNote()
+        val page = editor.session.note!!.pages[0]
+        val space = singlePageSpace()
+
+        val target = Stroke(Tool.PEN, editor.tools.config(Tool.PEN, false))
+        for (i in 0..10) target.addSample(Sample(250.0, 200.0 + i * 10.0, 0.5, i * 10.0))
+        target.finished = true
+        page.items.add(target)
+
+        val invalidatedPages = mutableListOf<Int>()
+        var fullInvalidations = 0
+        editor.invalidatePage = { invalidatedPages.add(it) }
+        editor.invalidate = { fullInvalidations++ }
+
+        editor.select(Tool.PEN)
+        editor.tools.setEraserAutoReturn(true)
+        editor.select(Tool.ERASER)
+        val g = InkGesture(editor, space, pressure = false)
+        g.begin(PencilSample(250.0, 250.0, 0.5, 1.0, 1.0, forcePending = false, estimationIndex = null))
+        g.finish(emptyList(), cancelled = false)
+
+        assertTrue(page.items.isEmpty())
+        assertTrue(0 in invalidatedPages, "Erasing on page 0 must invalidate only page 0")
+        assertEquals(0, fullInvalidations, "Erasing on a paged doc must never trigger full-screen invalidation")
+        assertEquals(Tool.PEN, editor.tool, "eraserAutoReturn should return to PEN after erasing")
+    }
+
+    @Test fun revealAndHideAllTapesUpdatesAllTapesOnCurrentPage() {
+        val editor = openNote()
+        val page = editor.session.note!!.pages[0]
+        val t1 = com.xnotes.core.model.TapeItem(
+            com.xnotes.core.model.TapeShape(com.xnotes.core.model.TapeMode.STRAIGHT, listOf(Pt(100.0, 100.0), Pt(200.0, 100.0)), 20.0),
+            com.xnotes.core.model.Rgba(0, 0, 0),
+            com.xnotes.core.model.TapePattern.SOLID,
+        )
+        val t2 = com.xnotes.core.model.TapeItem(
+            com.xnotes.core.model.TapeShape(com.xnotes.core.model.TapeMode.STRAIGHT, listOf(Pt(100.0, 200.0), Pt(200.0, 200.0)), 20.0),
+            com.xnotes.core.model.Rgba(0, 0, 0),
+            com.xnotes.core.model.TapePattern.SOLID,
+        )
+        page.items.addAll(listOf(t1, t2))
+
+        editor.revealAllTapes(peel = true)
+        assertTrue(t1.peeled && t2.peeled)
+        editor.revealAllTapes(peel = false)
+        assertFalse(t1.peeled || t2.peeled)
+    }
 }

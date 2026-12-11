@@ -25,27 +25,26 @@ class ToolbarIconTest {
             "pages" to XnotesIcons.sidebar,
             "contents" to XnotesIcons.contents,
             "layers" to XnotesIcons.layers,
-            "pan" to XnotesIcons.pan,
             "pen" to StrokeIcons.regular,
             "highlighter" to StrokeIcons.highlighter,
             "eraser" to XnotesIcons.eraser,
+            "pan" to XnotesIcons.pan,
             "select" to XnotesIcons.select,
             "lasso" to XnotesIcons.lasso,
-            "shape" to XnotesIcons.shape,
-            "tape" to XnotesIcons.tape,
-            "image" to XnotesIcons.image,
             "insert_space" to XnotesIcons.insertSpace,
+            "screenshot" to XnotesIcons.scissors,
+            "tape" to XnotesIcons.tape,
+            "shape" to XnotesIcons.shape,
             "map" to XnotesIcons.mindMap,
             "text" to XnotesIcons.text,
             "text_box" to XnotesIcons.textBox,
-            "screenshot" to XnotesIcons.screenshot,
             "markup" to XnotesIcons.markup,
+            "image" to XnotesIcons.paperclip,
             "undo" to XnotesIcons.undo,
             "redo" to XnotesIcons.redo,
             "search_in_doc" to XnotesIcons.search,
             "ai_label" to XnotesIcons.ai,
             "reading_mode" to XnotesIcons.bookOpen,
-            "custom_color" to XnotesIcons.palette,
             "selection_delete" to XnotesIcons.trash,
             "selection_cut" to XnotesIcons.cut,
             "selection_copy" to XnotesIcons.copy,
@@ -63,7 +62,7 @@ class ToolbarIconTest {
             "text_code" to XnotesIcons.code,
             "text_table" to XnotesIcons.table,
             "text_slash_menu" to XnotesIcons.slash,
-            "settings" to XnotesIcons.sliders,
+            "settings" to XnotesIcons.settings,
         )
         assertEquals(expected.keys.toList(), ToolbarButton.entries.map { it.labelKey })
         for (button in ToolbarButton.entries) {
@@ -73,11 +72,15 @@ class ToolbarIconTest {
         }
         assertEquals(
             listOf(
-                Tool.PAN, Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO,
-                Tool.SHAPE, Tool.TAPE, Tool.IMAGE, Tool.INSERT_SPACE, Tool.MAP, Tool.TEXT,
-                Tool.TEXT_BOX, Tool.SCREENSHOT, Tool.MARKUP,
+                Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.PAN, Tool.SELECT, Tool.LASSO,
+                Tool.INSERT_SPACE, Tool.SCREENSHOT, Tool.TAPE, Tool.SHAPE, Tool.MAP, Tool.TEXT,
+                Tool.TEXT_BOX, Tool.MARKUP, Tool.IMAGE,
             ),
             ToolbarButton.entries.mapNotNull { it.tool },
+        )
+        assertEquals(
+            5,
+            listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER).map(StrokeIcons::forTool).distinct().size,
         )
     }
 
