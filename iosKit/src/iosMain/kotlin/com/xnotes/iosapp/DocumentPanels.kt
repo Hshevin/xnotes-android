@@ -5,6 +5,8 @@ import com.xnotes.core.history.Command
 import com.xnotes.core.history.CompositeCommand
 import com.xnotes.core.history.EditLayers
 import com.xnotes.core.history.ReshapePages
+import com.xnotes.core.infinite.CanvasBackground
+import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.model.*
 import com.xnotes.edit.PageOps
 import com.xnotes.map.MapStateCommand
@@ -23,6 +25,48 @@ internal class ReshapeDocumentMargins(
     override fun undo() { doc.margins = before }
     override fun touched(locate: (CanvasItem) -> Page?): List<Pair<Page, CanvasItem>> = emptyList()
     override fun reshaped(): List<Page> = doc.pages.toList()
+}
+
+internal class SetBodyStartPageCommand(
+    private val doc: Document,
+    private val before: Int?,
+    private val after: Int?,
+) : Command {
+    override fun redo() { doc.bodyStartPage = after }
+    override fun undo() { doc.bodyStartPage = before }
+    override fun touched(locate: (CanvasItem) -> Page?): List<Pair<Page, CanvasItem>> = emptyList()
+}
+
+internal class SetDocumentStyleCommand(
+    private val doc: Document,
+    private val before: PageStyle,
+    private val after: PageStyle,
+) : Command {
+    override fun redo() { doc.style = after }
+    override fun undo() { doc.style = before }
+    override fun touched(locate: (CanvasItem) -> Page?): List<Pair<Page, CanvasItem>> = emptyList()
+    override fun reshaped(): List<Page> = doc.pages.toList()
+}
+
+internal class SetPageStyleCommand(
+    private val page: Page,
+    private val before: PageStyle,
+    private val after: PageStyle,
+) : Command {
+    override fun redo() { page.style = after }
+    override fun undo() { page.style = before }
+    override fun touched(locate: (CanvasItem) -> Page?): List<Pair<Page, CanvasItem>> = emptyList()
+    override fun reshaped(): List<Page> = listOf(page)
+}
+
+internal class SetCanvasBackgroundCommand(
+    private val doc: InfiniteDocument,
+    private val before: CanvasBackground,
+    private val after: CanvasBackground,
+) : Command {
+    override fun redo() { doc.background = after }
+    override fun undo() { doc.background = before }
+    override fun touched(locate: (CanvasItem) -> Page?): List<Pair<Page, CanvasItem>> = emptyList()
 }
 
 internal class DocumentPanels(private val editor: InkEditor) {
@@ -91,6 +135,50 @@ internal class DocumentPanels(private val editor: InkEditor) {
                 target.margins = next
                 ReshapePages(listOf(target), listOf(before), listOf(PageShape.bare(target)))
             }
+        }
+    }
+
+    fun setBodyStartPage(index: Int?) {
+        val note = doc ?: return
+        val clean = index?.takeIf { it in note.pages.indices }
+        val before = note.bodyStartPage
+        if (before == clean) return
+        editor.editPanel {
+            note.bodyStartPage = clean
+            SetBodyStartPageCommand(note, before, clean)
+        }
+    }
+
+    fun setPageStyle(allPages: Boolean, mutate: (PageStyle) -> PageStyle) {
+        val note = doc ?: return
+        if (allPages) {
+            val before = note.style
+            val after = mutate(before)
+            if (before == after) return
+            editor.editPanel {
+                note.style = after
+                SetDocumentStyleCommand(note, before, after)
+            }
+        } else {
+            val target = page?.takeIf(note.pages::contains) ?: note.pages.firstOrNull() ?: return
+            val before = target.style
+            val after = mutate(before)
+            if (before == after) return
+            editor.editPanel {
+                target.style = after
+                SetPageStyleCommand(target, before, after)
+            }
+        }
+    }
+
+    fun setCanvasBackground(mutate: (CanvasBackground) -> CanvasBackground) {
+        val model = canvas ?: return
+        val before = model.background
+        val after = mutate(before)
+        if (before == after) return
+        editor.editPanel {
+            model.background = after
+            SetCanvasBackgroundCommand(model, before, after)
         }
     }
 

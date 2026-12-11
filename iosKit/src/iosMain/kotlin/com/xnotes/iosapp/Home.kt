@@ -26,6 +26,7 @@ import com.xnotes.iosapp.home.library
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.map.NodeId
@@ -392,6 +393,7 @@ private fun Viewer(
         ) { if (model == null) back() else model.save(back = true) }
         val opened = result
         if (model != null) {
+            DocumentSearchBar(model, ToolbarPalette.forTheme(dark))
             model.warning?.let { message ->
                 BasicText(message, Modifier.padding(horizontal = Space.s12), style = detailStyle)
                 if (model.canLeaveProtected) Action("leave_protected", nameStyle, enabled = !model.active) { model.leaveProtected() }
@@ -420,7 +422,10 @@ private fun Viewer(
                     },
                     modifier = Modifier.fillMaxSize(),
                     properties = UIKitInteropProperties(interactionMode = UIKitInteropInteractionMode.NonCooperative),
-                    update = { view -> when (view) { is CanvasView -> view.configure(model.finger); is PagedView -> view.configure(model.finger) } },
+                    update = { view ->
+                        model.readingMode; model.tool
+                        when (view) { is CanvasView -> view.configure(model.finger); is PagedView -> view.configure(model.finger) }
+                    },
                     onRelease = { view ->
                         when (view) {
                             is CanvasView -> { view.close(); model.releaseSurface() }

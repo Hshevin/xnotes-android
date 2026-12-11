@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
 
 internal class CanvasView(
     private val editor: InkEditor,
-    dark: Boolean,
+    private val dark: Boolean,
     private val restoreMap: MapReturn? = null,
     private val onFollowMapSource: ((NodeId, SourceRef, MapReturn) -> Unit)? = null,
     private val fail: () -> Unit,
@@ -34,8 +34,9 @@ internal class CanvasView(
     private val metal = CAMetalLayer()
     private val ink = checkNotNull(MetalInk.createOrNull())
     private val view = CanvasViewport()
-    private val paper = doc.background.paperColor ?: if (dark) black else white
-    private val night = NightInk.enabled(dark, paper)
+    private val paper get() = doc.background.paperColor ?: if (dark) black else white
+    private val night get() = NightInk.enabled(dark, paper)
+    private var lastNight = NightInk.enabled(dark, doc.background.paperColor ?: if (dark) black else white)
     private val cache = mutableMapOf<CanvasItem, List<MetalPart>>()
     private val mapSession = CanvasMapSession(editor, doc, { night }) { cache.remove(it) }
     private val geometry = object : InfiniteDocument.Listener {
@@ -115,19 +116,29 @@ internal class CanvasView(
     }
 
     @ObjCAction fun blankTap(sender: UITapGestureRecognizer) {
-        if (editor.readOnly || editor.finger || editor.tool == Tool.TEXT || editor.active || sender.state != UIGestureRecognizerStateEnded) return
+        if (editor.active || sender.state != UIGestureRecognizerStateEnded) return
         val v = sender.locationInView(input).useContents { Pt(x, y) }
         val content = space.origin + v / space.zoom
+        if (editor.effectiveReadOnly || editor.tool == Tool.PAN || !editor.finger) {
+            if (input.tapeDraw.toggleTapeAt(content)) return
+        }
+        if (editor.effectiveReadOnly || editor.finger || editor.tool == Tool.TEXT || editor.tool == Tool.PAN) return
         mapSession.controller.tapBlank(content, mapTool = editor.tool == Tool.MAP)
     }
 
     private fun refreshItems() {
+        val currentNight = night
+        if (currentNight != lastNight) {
+            lastNight = currentNight
+            cache.clear()
+        }
         items = doc.layers.stacked(doc.items + mapSession.parts); setNeedsLayout()
     }
     fun configure(finger: Boolean) {
         textInput.configure()
-        val busy = editor.selection?.tracking == true || mapSession.controller.gestureActive
-        panGesture.minimumNumberOfTouches = if (finger || !textInput.view.hidden || busy) 2u else 1u
+        val busy = editor.selection?.tracking == true || input.shapeDraw.tracking || input.tapeDraw.tracking || mapSession.controller.gestureActive
+        val freePan = editor.effectiveReadOnly || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE
+        panGesture.minimumNumberOfTouches = if (!freePan && (finger || !textInput.view.hidden || busy)) 2u else 1u
         panGesture.maximumNumberOfTouches = 2u
         updateSidebarCover()
     }
@@ -220,7 +231,7 @@ internal class CanvasView(
                 else -> doc.layers.stacked(visible.filterNot { it is MapPart } + wet + visible.filterIsInstance<MapPart>())
             }
             for (item in stack) if (doc.layers.visible(item)) {
-                parts.addAll(if (item in wet) prepare(item) else cache.getOrPut(item) { prepare(item) })
+                parts.addAll(if (item in wet) prepare(item, bake = false) else cache.getOrPut(item) { prepare(item, bake = true) })
             }
             val accent = if (paper.luminance() > 0.5) black else white
             for (chromePart in mapSession.chromeMeshes(accent)) {
@@ -230,10 +241,12 @@ internal class CanvasView(
         } catch (_: Exception) { fail() }
     }
 
-    private fun prepare(item: CanvasItem): List<MetalPart> {
+    private fun prepare(item: CanvasItem, bake: Boolean): List<MetalPart> {
         val parts = mapSession.meshes[item] ?: ItemMesher.mesh(item)?.parts
         if (parts != null && (item as? Labelled)?.label == null && parts.all { it.pass == InkPass.OPAQUE }) {
-            return parts.map { part -> MetalMesh(part.mesh, part.color, night) }
+            return parts.map { part ->
+                if (bake) ink.bake(part.mesh, part.color, night) else MetalMesh(part.mesh, part.color, night)
+            }
         }
         val box = item.paintBounds().outset(1.0)
         val scale = minOf(maxOf(view.zoom, 1.0), 2048.0 / maxOf(box.w, box.h))

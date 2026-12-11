@@ -23,8 +23,9 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
         INFOPLIST_FILE: XNotes/Info.plist
-        MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: 1
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "0.9.9beta4"
+        CURRENT_PROJECT_VERSION: 105
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         FRAMEWORK_SEARCH_PATHS: '$(inherited) "$(SRCROOT)/../iosKit/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"'
         OTHER_LDFLAGS: '$(inherited) -framework XNotesKit -lc++'

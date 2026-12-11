@@ -9,6 +9,8 @@ import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.resolvedPageColor
 import com.xnotes.core.pal.NightInk
 import com.xnotes.core.tools.Tool
+import com.xnotes.platform.ios.SharpTileSpec
+import com.xnotes.platform.ios.computeSharpTile
 import com.xnotes.platform.ios.paperRect
 import kotlinx.cinterop.*
 import platform.CoreGraphics.*
@@ -38,6 +40,9 @@ internal class PagedView(
     private var wet = emptyMap<Int, List<Stroke>>()
     private var panelFocus: Page? = null
     private val wetViews = mutableMapOf<Int, PageWetImage>()
+    private val sharpViews = mutableMapOf<Int, Pair<SharpTileSpec, UIImageView>>()
+    private var sharpDirty = false
+
     private val invalidatePages: () -> Unit = {
         val nextPages = painter.displayPages.toList()
         val nextFrames = nextPages.map { it.paperRect(doc) }
@@ -54,10 +59,31 @@ internal class PagedView(
             if (editor.panels.page !in doc.pages) editor.panels.page = doc.pages.first()
         }
         painter.invalidateFlow()
-        visible.values.forEach { it.removeFromSuperview() }; visible.clear(); wetViews.clear(); setNeedsLayout()
+        visible.values.forEach { it.removeFromSuperview() }; visible.clear(); wetViews.clear()
+        clearSharpTiles()
+        sharpDirty = true
+        setNeedsLayout()
         input.setNeedsDisplay()
     }
+
+    private val invalidateSinglePage: (Int) -> Unit = { pageIndex ->
+        if (pageIndex in places.indices) {
+            visible.remove(pageIndex)?.removeFromSuperview()
+            wetViews.remove(pageIndex)
+            sharpViews.remove(pageIndex)?.second?.removeFromSuperview()
+            sharpDirty = true
+            setNeedsLayout()
+            input.setNeedsDisplay()
+        } else {
+            invalidatePages()
+        }
+    }
+
     private val visible = mutableMapOf<Int, UIImageView>()
+    private fun clearSharpTiles() {
+        sharpViews.values.forEach { it.second.removeFromSuperview() }
+        sharpViews.clear()
+    }
     private fun sizePaper() {
         val width = placement.width; val height = placement.height
         paper.setBounds(CGRectMake(0.0, 0.0, width, height))
@@ -70,6 +96,8 @@ internal class PagedView(
         places.getOrNull(doc.pages.indexOf(page))?.let { rect ->
             val maxY = contentSize.useContents { height } - bounds.useContents { size.height }
             setContentOffset(CGPointMake(contentOffset.useContents { x }, ((rect.y - placement.gap) * zoomScale).coerceIn(0.0, maxY.coerceAtLeast(0.0))))
+            sharpDirty = true
+            refreshSharpTiles()
         }
     }
     private var fittedWidth = 0.0
@@ -77,7 +105,24 @@ internal class PagedView(
     private val zoomDelegate = object : NSObject(), UIScrollViewDelegateProtocol {
         override fun viewForZoomingInScrollView(scrollView: UIScrollView): UIView = paper
         override fun scrollViewWillBeginDragging(scrollView: UIScrollView) { panelFocus = null }
-        override fun scrollViewWillBeginZooming(scrollView: UIScrollView, withView: UIView?) { panelFocus = null }
+        override fun scrollViewWillBeginZooming(scrollView: UIScrollView, withView: UIView?) {
+            panelFocus = null
+            clearSharpTiles()
+        }
+        override fun scrollViewDidEndZooming(scrollView: UIScrollView, withView: UIView?, atScale: Double) {
+            sharpDirty = true
+            refreshSharpTiles()
+        }
+        override fun scrollViewDidEndDecelerating(scrollView: UIScrollView) {
+            sharpDirty = true
+            refreshSharpTiles()
+        }
+        override fun scrollViewDidEndDragging(scrollView: UIScrollView, willDecelerate: Boolean) {
+            if (!willDecelerate) {
+                sharpDirty = true
+                refreshSharpTiles()
+            }
+        }
     }
 
     init {
@@ -108,11 +153,16 @@ internal class PagedView(
             override fun fromPage(page: Int, local: Pt) = local + offset(page)
             override fun night(page: Int): Boolean {
                 val model = placement.pages[page]
-                return NightInk.enabled(dark, model.resolvedPageColor(doc, if (dark) black else white) ?: white, model.pdfPage != null)
+                val filter = resolvedPdfColorFilter()
+                return NightInk.enabled(dark, model.resolvedPageColor(doc, if (dark) black else white) ?: white, model.pdfPage != null) ||
+                    (model.pdfPage != null && filter.lightensBlack)
             }
             override fun overlayInk(page: Int) = placement.pages[page].let { model ->
                 val color = model.resolvedPageColor(doc, if (dark) black else white) ?: white
-                if (model.pdfPage != null || color.luminance() > 0.5) black else white
+                val filter = resolvedPdfColorFilter()
+                if (model.pdfPage != null) {
+                    if (filter.lightensBlack) white else black
+                } else if (color.luminance() > 0.5) black else white
             }
         }
         input = InkInput(editor, spaceRef) { enabled -> configure(editor.finger); panGestureRecognizer.enabled = enabled; pinchGestureRecognizer?.enabled = enabled }
@@ -122,6 +172,7 @@ internal class PagedView(
         input.insertSpace = spaceController
         editor.pdfInteraction = pdfController
         editor.insertSpace = spaceController
+        editor.search.attachProviders(painter::pageText) { painter.flow(dark) }
         textInput = TextSurface(editor, spaceRef, painter) { index -> placement.pages[index].let { page ->
             page.pdfPage == null && (page.resolvedPageColor(doc, if (dark) black else white) ?: white).luminance() < 0.5
         } }
@@ -129,10 +180,12 @@ internal class PagedView(
             cancelsTouchesInView = false
             delaysTouchesBegan = false
             delaysTouchesEnded = false
-            allowedTouchTypes = if (editor.readOnly) listOf(UITouchTypeDirect, UITouchTypePencil) else fingerTypes
+            allowedTouchTypes = if (editor.effectiveReadOnly) listOf(UITouchTypeDirect, UITouchTypePencil) else fingerTypes
         }
         addSubview(input); addSubview(textInput.view); addGestureRecognizer(passiveTap)
-        configure(editor.finger); editor.invalidate = invalidatePages
+        configure(editor.finger)
+        editor.invalidate = invalidatePages
+        editor.invalidatePage = invalidateSinglePage
         input.layered = LayeredInk({ index -> doc.pages[index].layers.let { it.entries.size > 1 && it.writable } }) { next ->
             wet = next; setNeedsLayout()
         }
@@ -140,9 +193,53 @@ internal class PagedView(
 
     @ObjCAction fun tapped(sender: UITapGestureRecognizer) {
         if (closed || sender.state != UIGestureRecognizerStateEnded) return
-        if (!editor.readOnly && (editor.finger || editor.tool == Tool.TEXT || editor.active)) return
+        if (!editor.effectiveReadOnly && editor.tool != Tool.PAN && (editor.finger || editor.tool == Tool.TEXT || editor.active)) return
         val v = sender.locationInView(input).useContents { Pt(x, y) }
-        pdfController.handlePassiveTap(spaceRef.origin + v / spaceRef.zoom)
+        val contentPt = spaceRef.origin + v / spaceRef.zoom
+        if (input.tapeDraw.toggleTapeAt(contentPt)) return
+        pdfController.handlePassiveTap(contentPt)
+    }
+
+    private fun refreshSharpTiles() {
+        if (closed || fittedWidth == 0.0 || wet.isNotEmpty()) return
+        if (zoomScale <= minimumZoomScale * 1.25) {
+            if (sharpViews.isNotEmpty()) clearSharpTiles()
+            sharpDirty = false
+            return
+        }
+        val screenScale = window?.screen?.scale ?: contentScaleFactor
+        val viewport = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
+        val visibleIndices = places.indices.filter { places[it].intersects(viewport) }.toSet()
+        for (stale in sharpViews.keys - visibleIndices) {
+            sharpViews.remove(stale)?.second?.removeFromSuperview()
+        }
+        try {
+            for (index in visibleIndices) {
+                val baseView = visible[index] ?: continue
+                val pageRect = places[index]
+                val cover = frames[index]
+                val visibleInPage = Rect(
+                    viewport.left - (pageRect.x - cover.x),
+                    viewport.top - (pageRect.y - cover.y),
+                    viewport.w,
+                    viewport.h,
+                )
+                val spec = computeSharpTile(cover, visibleInPage, zoomScale, screenScale) ?: continue
+                val existing = sharpViews[index]
+                if (!sharpDirty && existing != null && existing.first == spec) continue
+                existing?.second?.removeFromSuperview()
+                val tileImage = painter.pageRegion(index, spec)
+                val tileView = UIImageView(image = tileImage)
+                val localX = spec.clipRect.x - cover.x
+                val localY = spec.clipRect.y - cover.y
+                tileView.setFrame(CGRectMake(localX, localY, spec.clipRect.w, spec.clipRect.h))
+                baseView.addSubview(tileView)
+                sharpViews[index] = spec to tileView
+            }
+            sharpDirty = false
+        } catch (_: Exception) {
+            clearSharpTiles()
+        }
     }
 
     override fun layoutSubviews() {
@@ -163,12 +260,13 @@ internal class PagedView(
         }
         val viewport = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
         input.setFrame(bounds)
-        if (editor.tool.selectsItems || editor.tool == Tool.INSERT_SPACE || pdfController.hasVisibleChrome) input.setNeedsDisplay()
+        if (editor.tool.selectsItems || editor.tool == Tool.INSERT_SPACE || editor.search.open || pdfController.hasVisibleChrome) input.setNeedsDisplay()
         textInput.view.setFrame(bounds); textInput.view.setNeedsDisplay()
         if (!editor.active) editor.panels.page = panelFocus ?: doc.pages[places.indexOfFirst { it.bottom >= viewport.centerY }.let { if (it in doc.pages.indices) it else doc.pages.lastIndex }]
         val indices = places.indices.filter { places[it].intersects(viewport) }.toSet()
         for (index in (visible.keys - indices) + (wetViews.keys - wet.keys)) {
             visible.remove(index)?.removeFromSuperview(); wetViews.remove(index)
+            sharpViews.remove(index)?.second?.removeFromSuperview()
         }
         try {
             for (index in indices) {
@@ -179,6 +277,7 @@ internal class PagedView(
                 val page = places[index]
                 val edge = (maxOf(page.w, page.h) * minimumZoomScale * (window?.screen?.scale ?: 1.0)).roundToInt().coerceIn(1, 2560)
                 visible.remove(index)?.removeFromSuperview()
+                sharpViews.remove(index)?.second?.removeFromSuperview()
                 val image = UIImageView(image = painter.page(index, edge, if (strokes != null) false else null))
                 image.setFrame(CGRectMake(page.x, page.y, page.w, page.h))
                 if (strokes != null) {
@@ -189,20 +288,27 @@ internal class PagedView(
                 }
                 paper.addSubview(image); visible[index] = image
             }
+            if (sharpDirty && !dragging && !decelerating && !zooming) refreshSharpTiles()
         } catch (_: Exception) { close(); fail() }
     }
 
     fun configure(finger: Boolean) {
         textInput.configure()
-        val toolHoldsTouch = editor.selection?.tracking == true || pdfController.tracking || spaceController.tracking
-        panGestureRecognizer.minimumNumberOfTouches = if (finger || toolHoldsTouch || !textInput.view.hidden) 2u else 1u
+        passiveTap.allowedTouchTypes = if (editor.effectiveReadOnly || editor.tool == Tool.PAN) listOf(UITouchTypeDirect, UITouchTypePencil) else fingerTypes
+        val freePan = editor.effectiveReadOnly || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE
+        val toolHoldsTouch = editor.selection?.tracking == true || pdfController.tracking || spaceController.tracking ||
+            input.shapeDraw.tracking || input.tapeDraw.tracking
+        panGestureRecognizer.minimumNumberOfTouches = if (!freePan && (finger || toolHoldsTouch || !textInput.view.hidden)) 2u else 1u
     }
     fun close() {
         if (closed) return
-        closed = true; delegate = null; textInput.close(); input.close(); painter.close()
+        closed = true; delegate = null; clearSharpTiles()
+        editor.search.attachProviders(null, null)
+        textInput.close(); input.close(); painter.close()
         if (editor.pdfInteraction === pdfController) editor.pdfInteraction = null
         if (editor.insertSpace === spaceController) editor.insertSpace = null
         if (editor.panels.scrollTo === jump) editor.panels.scrollTo = null
         if (editor.invalidate === invalidatePages) editor.invalidate = null
+        if (editor.invalidatePage === invalidateSinglePage) editor.invalidatePage = null
     }
 }

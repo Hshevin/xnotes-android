@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.ImageItem
 import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
@@ -26,9 +27,15 @@ internal class SelectionClipboard {
     var items by mutableStateOf(emptyList<CanvasItem>())
 }
 
-/** What the floating bar offers: Android's delete, cut, copy and duplicate over a selection, or paste where blank paper was tapped. */
-internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean): List<ToolbarButton> = when {
-    members -> listOf(ToolbarButton.DELETE, ToolbarButton.CUT, ToolbarButton.COPY, ToolbarButton.DUPLICATE)
+/** What the floating bar offers: Android's delete, cut, copy, duplicate (plus crop for a single image) over a selection, or paste where blank paper was tapped. */
+internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean, singleImage: Boolean = false): List<ToolbarButton> = when {
+    members -> buildList {
+        add(ToolbarButton.DELETE)
+        add(ToolbarButton.CUT)
+        add(ToolbarButton.COPY)
+        add(ToolbarButton.DUPLICATE)
+        if (singleImage) add(ToolbarButton.CROP)
+    }
     canPaste -> listOf(ToolbarButton.PASTE)
     else -> emptyList()
 }
@@ -39,7 +46,8 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
     val selection = editor.selection ?: return
     if (!editor.tool.selectsItems || editor.active) return
     val anchor = selection.anchor ?: return
-    val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste)
+    val singleImage = selection.members.singleOrNull()?.item as? ImageItem
+    val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste, singleImage != null)
     if (buttons.isEmpty()) return
     val shape = RoundedCornerShape(MenuSize.corner)
     Layout({
@@ -51,6 +59,7 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
                     ToolbarButton.COPY -> selection.copy()
                     ToolbarButton.DUPLICATE -> selection.insert(true)
                     ToolbarButton.PASTE -> selection.insert(false)
+                    ToolbarButton.CROP -> if (singleImage != null) editor.croppingImage = singleImage
                     else -> error("not a selection action: $button")
                 }
             }

@@ -2,6 +2,9 @@ package com.xnotes.iosapp
 
 import androidx.compose.runtime.*
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.TapeMode
+import com.xnotes.core.model.TapePattern
+import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.EraseMode
 import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.MarkupMode
@@ -16,17 +19,42 @@ internal enum class ToolPopup(val tool: Tool?) {
     PEN(Tool.PEN),
     HIGHLIGHTER(Tool.HIGHLIGHTER),
     ERASER(Tool.ERASER),
+    SHAPE(Tool.SHAPE),
+    TAPE(Tool.TAPE),
+    IMAGE(Tool.IMAGE),
     MARKUP(Tool.MARKUP),
     INSERT_SPACE(Tool.INSERT_SPACE),
     MAP(Tool.MAP),
+    COLOR(null),
     SETTINGS(null);
 
-    companion object { fun of(tool: Tool) = entries.firstOrNull { it.tool == tool } }
+    companion object {
+        fun of(tool: Tool): ToolPopup? = when {
+            tool in PEN_STYLES -> PEN
+            else -> entries.firstOrNull { it.tool == tool }
+        }
+    }
 }
+
+internal val PEN_STYLES: List<Tool> = listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER)
 
 /** Ink colour and per-tool width and modes, kept across launches; the swatches follow the Android set for the theme. */
 internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.standardUserDefaults) {
     var colorIndex by mutableIntStateOf(store.integerForKey(COLOR_KEY).toInt().coerceIn(0, SWATCHES - 1)); private set
+    var customColor by mutableStateOf(store.stringForKey(CUSTOM_COLOR_KEY)?.toIntOrNull()?.let(Rgba::fromArgb)); private set
+    var penStyle by mutableStateOf(Tool.fromId(store.stringForKey(PEN_STYLE_KEY))?.takeIf { it in PEN_STYLES } ?: Tool.PEN); private set
+    var neon by mutableStateOf(store.boolForKey(NEON_KEY)); private set
+    var opacityEnabled by mutableStateOf(store.boolForKey(OPACITY_ENABLED_KEY)); private set
+    var opacity by mutableDoubleStateOf(
+        (store.objectForKey(OPACITY_KEY)?.let { store.doubleForKey(OPACITY_KEY) } ?: 0.5).coerceIn(ToolConfig.OPACITY_MIN, 1.0),
+    ); private set
+    var stabilize by mutableStateOf(store.boolForKey(STABILIZE_KEY)); private set
+    var shapeSnap by mutableStateOf(store.objectForKey(SHAPE_SNAP_KEY)?.let { store.boolForKey(SHAPE_SNAP_KEY) } ?: true); private set
+    var highlighterStraight by mutableStateOf(store.boolForKey(HIGHLIGHTER_STRAIGHT_KEY)); private set
+    var highlighterAlpha by mutableDoubleStateOf(
+        (store.objectForKey(HIGHLIGHTER_ALPHA_KEY)?.let { store.doubleForKey(HIGHLIGHTER_ALPHA_KEY) }
+            ?: ToolDefaults.configFor(Tool.HIGHLIGHTER).highlighterAlpha).coerceIn(0.10, 1.0),
+    ); private set
     var area by mutableStateOf(store.boolForKey(AREA_KEY)); private set
     var eraseMarkups by mutableStateOf(
         store.objectForKey(ERASE_MARKUPS_KEY)?.let { store.boolForKey(ERASE_MARKUPS_KEY) } ?: true,
@@ -39,15 +67,47 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     var insertSpaceColor by mutableStateOf(
         store.stringForKey(INSERT_SPACE_COLOR_KEY)?.toIntOrNull()?.let(Rgba::fromArgb),
     ); private set
+    var shapeKind by mutableStateOf(
+        ShapeKind.fromId(store.stringForKey(SHAPE_KIND_KEY))?.takeIf { it in ShapeKind.DRAW_TOOL_KINDS } ?: ShapeKind.RECTANGLE,
+    ); private set
+    var shapeWidth by mutableDoubleStateOf(
+        (store.objectForKey(SHAPE_WIDTH_KEY)?.let { store.doubleForKey(SHAPE_WIDTH_KEY) } ?: 3.0).coerceIn(1.0, 20.0),
+    ); private set
+    var shapeFilled by mutableStateOf(store.boolForKey(SHAPE_FILLED_KEY)); private set
+    var shapeDashed by mutableStateOf(store.boolForKey(SHAPE_DASHED_KEY)); private set
+    var tapeMode by mutableStateOf(TapeMode.fromId(store.stringForKey(TAPE_MODE_KEY))); private set
+    var tapePattern by mutableStateOf(
+        store.stringForKey(TAPE_PATTERN_KEY)?.let(TapePattern::fromId) ?: ToolDefaults.configFor(Tool.TAPE).tapePattern,
+    ); private set
 
     private val widths = mutableStateMapOf<Tool, Double>().apply {
         for (tool in WIDTH_TOOLS) store.objectForKey(widthKey(tool))?.let { put(tool, ToolConversions.snapWidth(tool, store.doubleForKey(widthKey(tool)))) }
     }
 
-    fun pickColor(index: Int) { colorIndex = index.coerceIn(0, SWATCHES - 1); store.setInteger(colorIndex.toLong(), COLOR_KEY) }
-    fun ink(dark: Boolean): Rgba = swatches(dark)[colorIndex]
+    fun pickColor(index: Int) {
+        colorIndex = index.coerceIn(0, SWATCHES - 1)
+        customColor = null
+        store.setInteger(colorIndex.toLong(), COLOR_KEY)
+        store.removeObjectForKey(CUSTOM_COLOR_KEY)
+    }
+
+    fun setCustomColor(color: Rgba) {
+        val opaque = color.withAlpha(255)
+        customColor = opaque
+        store.setObject(opaque.toArgb().toString(), CUSTOM_COLOR_KEY)
+    }
+
+    fun ink(dark: Boolean): Rgba = customColor ?: swatches(dark)[colorIndex]
     fun width(tool: Tool): Double = widths[tool] ?: ToolDefaults.configFor(tool).baseWidth
     fun setWidth(tool: Tool, value: Double) { val snapped = ToolConversions.snapWidth(tool, value); widths[tool] = snapped; store.setDouble(snapped, widthKey(tool)) }
+    fun setPenStyle(style: Tool) { if (style in PEN_STYLES) { penStyle = style; store.setObject(style.id, PEN_STYLE_KEY) } }
+    fun setNeon(on: Boolean) { neon = on; store.setBool(on, NEON_KEY) }
+    fun setOpacityEnabled(on: Boolean) { opacityEnabled = on; store.setBool(on, OPACITY_ENABLED_KEY) }
+    fun setOpacity(value: Double) { val clamped = value.coerceIn(ToolConfig.OPACITY_MIN, 1.0); opacity = clamped; store.setDouble(clamped, OPACITY_KEY) }
+    fun setStabilize(on: Boolean) { stabilize = on; store.setBool(on, STABILIZE_KEY) }
+    fun setShapeSnap(on: Boolean) { shapeSnap = on; store.setBool(on, SHAPE_SNAP_KEY) }
+    fun setHighlighterStraight(on: Boolean) { highlighterStraight = on; store.setBool(on, HIGHLIGHTER_STRAIGHT_KEY) }
+    fun setHighlighterAlpha(value: Double) { val clamped = value.coerceIn(0.10, 1.0); highlighterAlpha = clamped; store.setDouble(clamped, HIGHLIGHTER_ALPHA_KEY) }
     fun setArea(on: Boolean) { area = on; store.setBool(on, AREA_KEY) }
     fun setEraseMarkups(on: Boolean) { eraseMarkups = on; store.setBool(on, ERASE_MARKUPS_KEY) }
     fun setMarkupMode(mode: MarkupMode) { markupMode = mode; store.setObject(mode.id, MARKUP_MODE_KEY) }
@@ -60,12 +120,32 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         insertSpaceColor = color
         if (color == null) store.removeObjectForKey(INSERT_SPACE_COLOR_KEY) else store.setObject(color.toArgb().toString(), INSERT_SPACE_COLOR_KEY)
     }
+    fun setShapeKind(kind: ShapeKind) { if (kind in ShapeKind.DRAW_TOOL_KINDS) { shapeKind = kind; store.setObject(kind.id, SHAPE_KIND_KEY) } }
+    fun setShapeWidth(value: Double) { val snapped = ToolConversions.snapWidth(Tool.PEN, value); shapeWidth = snapped; store.setDouble(snapped, SHAPE_WIDTH_KEY) }
+    fun setShapeFilled(on: Boolean) { shapeFilled = on; store.setBool(on, SHAPE_FILLED_KEY) }
+    fun setShapeDashed(on: Boolean) { shapeDashed = on; store.setBool(on, SHAPE_DASHED_KEY) }
+    fun setTapeMode(mode: TapeMode) { tapeMode = mode; store.setObject(mode.id, TAPE_MODE_KEY) }
+    fun setTapePattern(pattern: TapePattern) { tapePattern = pattern; store.setObject(pattern.id, TAPE_PATTERN_KEY) }
 
     fun config(tool: Tool, dark: Boolean): ToolConfig = ToolDefaults.configFor(tool).let { base ->
         when (tool) {
-            Tool.PEN, Tool.HIGHLIGHTER -> base.copy(baseWidth = width(tool), rgba = ink(dark))
+            Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER -> base.copy(
+                baseWidth = width(tool),
+                rgba = ink(dark),
+                neon = neon,
+                stabilize = stabilize,
+                opacityEnabled = opacityEnabled,
+                opacity = opacity,
+            )
+            Tool.HIGHLIGHTER -> base.copy(
+                baseWidth = width(tool),
+                rgba = ink(dark),
+                straightLine = highlighterStraight,
+                highlighterAlpha = highlighterAlpha,
+            )
             Tool.ERASER -> base.copy(baseWidth = width(tool), eraseMode = if (area) EraseMode.AREA else EraseMode.STROKE, eraseMarkups = eraseMarkups)
             Tool.MARKUP -> base.copy(rgba = ink(dark), markupMode = markupMode, markupIntensity = markupIntensity)
+            Tool.TAPE -> base.copy(baseWidth = width(tool), rgba = ink(dark), tapeMode = tapeMode, tapePattern = tapePattern)
             else -> base
         }
     }
@@ -73,14 +153,30 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     companion object {
         /** As many swatches as Android's bar shows by default. */
         const val SWATCHES = 5
-        private val WIDTH_TOOLS = listOf(Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER)
+        private val WIDTH_TOOLS = listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER, Tool.ERASER, Tool.TAPE)
         private const val COLOR_KEY = "activeColor"
+        private const val CUSTOM_COLOR_KEY = "customInkColor"
+        private const val PEN_STYLE_KEY = "penStyle"
+        private const val NEON_KEY = "penNeon"
+        private const val OPACITY_ENABLED_KEY = "penOpacityEnabled"
+        private const val OPACITY_KEY = "penOpacity"
+        private const val STABILIZE_KEY = "penStabilize"
+        private const val SHAPE_SNAP_KEY = "penShapeSnap"
+        private const val HIGHLIGHTER_STRAIGHT_KEY = "highlighterStraight"
+        private const val HIGHLIGHTER_ALPHA_KEY = "highlighterAlpha"
         private const val AREA_KEY = "areaEraser"
         private const val ERASE_MARKUPS_KEY = "eraseMarkups"
         private const val MARKUP_MODE_KEY = "markupMode"
         private const val MARKUP_INTENSITY_KEY = "markupIntensity"
         private const val INSERT_SPACE_COLOR_KEY = "insertSpaceColor"
+        private const val SHAPE_KIND_KEY = "shapeKind"
+        private const val SHAPE_WIDTH_KEY = "shapeWidth"
+        private const val SHAPE_FILLED_KEY = "shapeFilled"
+        private const val SHAPE_DASHED_KEY = "shapeDashed"
+        private const val TAPE_MODE_KEY = "tapeMode"
+        private const val TAPE_PATTERN_KEY = "tapePattern"
         private fun widthKey(tool: Tool) = "width." + tool.id
         fun swatches(dark: Boolean): List<Rgba> = (if (dark) InkPalette.dark else InkPalette.light).take(SWATCHES)
+        fun extendedSwatches(dark: Boolean): List<Rgba> = if (dark) InkPalette.dark else InkPalette.light
     }
 }

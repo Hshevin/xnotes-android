@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.model.Page
+import com.xnotes.core.model.PageNumbering
 import com.xnotes.core.pdf.OutlineNode
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
@@ -75,6 +76,9 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
         SelectionMenu(editor, palette)
         PdfMarkupChrome(editor, palette)
         CanvasMapChrome(editor, palette)
+        editor.croppingImage?.let { img ->
+            ImageCropDialog(editor, img, palette) { editor.croppingImage = null }
+        }
         val panel = editor.panels.shown ?: return@Box
         Column(Modifier.align(Alignment.CenterEnd).width(Space.sidebar).fillMaxHeight()
             .background(if (dark) Color.Black else Color.White).border(Dp.Hairline, Color.Gray)
@@ -99,13 +103,19 @@ private fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle, palett
     val enabled = editor.canChangePanel
     var deleting by remember(page, revision) { mutableStateOf(false) }
     var confirmEnablePageIds by remember(page, revision) { mutableStateOf(false) }
+    val numbering = PageNumbering(rows.size, doc.bodyStartPage ?: 0)
+    val byBody = AppPreferences.preferBodyPageNumbers && numbering.hasBodyOffset
+    val currentIdx = rows.indexOf(page).coerceAtLeast(0)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        BasicText(text("pages") + " · ${rows.indexOf(page) + 1}/${rows.size}", style = style)
+        BasicText(
+            text("pages") + " · ${numbering.displayLabel(currentIdx, byBody)}/${numbering.displayTotal(currentIdx, byBody)}",
+            style = style,
+        )
         Row {
             PanelIconAction(text("map2_copy_page_link"), XnotesIcons.link, enabled, palette) {
                 copyOpenPageLink(editor, page) { confirmEnablePageIds = true }
             }
-            if (!editor.readOnly) {
+            if (!editor.effectiveReadOnly) {
                 PanelIconAction(text("rotate_left"), XnotesIcons.rotateLeft, enabled, palette) { panels.turnPage(-1) }
                 PanelIconAction(text("rotate_right"), XnotesIcons.rotateRight, enabled, palette) { panels.turnPage(1) }
             }
@@ -123,7 +133,7 @@ private fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle, palett
             },
         )
     }
-    if (!editor.readOnly) {
+    if (!editor.effectiveReadOnly) {
         Row {
             Action("add_page", style, enabled = enabled) { panels.add(false) }
             Action("duplicate", style, enabled = enabled) { panels.add(true) }
@@ -134,8 +144,8 @@ private fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle, palett
     val painter = remember(doc, dark, revision) { PageImages(doc, dark) }
     DisposableEffect(painter) { onDispose { painter.close() } }
     val numbers = remember(rows) { rows.withIndex().associate { it.value to it.index } }
-    PanelList(rows, Page::uid, page, enabled, style, { text("page_label") + " ${numbers.getValue(it) + 1}" }, panels::focus,
-        if (editor.readOnly) null else panels::movePage) {
+    PanelList(rows, Page::uid, page, enabled, style, { text("page_label") + " ${numbering.displayLabel(numbers.getValue(it), byBody)}" }, panels::focus,
+        if (editor.effectiveReadOnly) null else panels::movePage) {
         PageThumb(painter, numbers.getValue(it), style)
     }
 }

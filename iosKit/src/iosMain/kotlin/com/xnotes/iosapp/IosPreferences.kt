@@ -37,6 +37,10 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private set
     var sidebarTrash by mutableStateOf(loadBool(SIDEBAR_TRASH, true))
         private set
+    var preferBodyPageNumbers by mutableStateOf(loadBool(PREFER_BODY_PAGES, true))
+        private set
+    var pdfFilterPreset by mutableStateOf(defaults.stringForKey(PDF_FILTER)?.takeIf { it in PDF_FILTERS } ?: PDF_FILTER_NONE)
+        private set
 
     fun updateFingerDrawing(on: Boolean) { fingerDrawing = on; defaults.setBool(on, FINGER) }
     fun updateDoubleTap(action: String) { if (action in PENCIL_ACTIONS) { doubleTapAction = action; defaults.setObject(action, DOUBLE_TAP) } }
@@ -55,6 +59,10 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     fun updateSidebarPinned(on: Boolean) { sidebarPinned = on; defaults.setBool(on, SIDEBAR_PINNED) }
     fun updateSidebarColours(on: Boolean) { sidebarColours = on; defaults.setBool(on, SIDEBAR_COLOURS) }
     fun updateSidebarTrash(on: Boolean) { sidebarTrash = on; defaults.setBool(on, SIDEBAR_TRASH) }
+    fun updatePreferBodyPageNumbers(on: Boolean) { preferBodyPageNumbers = on; defaults.setBool(on, PREFER_BODY_PAGES) }
+    fun updatePdfFilterPreset(preset: String) {
+        if (preset in PDF_FILTERS) { pdfFilterPreset = preset; defaults.setObject(preset, PDF_FILTER) }
+    }
 
     fun reset() {
         updateFingerDrawing(false)
@@ -69,6 +77,8 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         updateSidebarPinned(true)
         updateSidebarColours(true)
         updateSidebarTrash(true)
+        updatePreferBodyPageNumbers(true)
+        updatePdfFilterPreset(PDF_FILTER_NONE)
     }
 
     val doubleTapBinding: PencilBinding get() = bindingOf(doubleTapAction)
@@ -89,6 +99,10 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     companion object {
         const val ACTION_SYSTEM = "system"
         const val ACTION_NONE = "none"
+        const val PDF_FILTER_NONE = "none"
+        const val PDF_FILTER_DARK_INVERT = "dark_invert"
+        const val PDF_FILTER_SEPIA = "sepia_warm"
+        val PDF_FILTERS = setOf(PDF_FILTER_NONE, PDF_FILTER_DARK_INVERT, PDF_FILTER_SEPIA)
         const val TRASH_FOREVER = -1
         const val DEFAULT_TRASH_DAYS = 30
         val TRASH_CHOICES = setOf(0, 7, 30, TRASH_FOREVER)
@@ -127,6 +141,8 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private const val SIDEBAR_PINNED = "home.sidebarPinned"
         private const val SIDEBAR_COLOURS = "home.sidebarColours"
         private const val SIDEBAR_TRASH = "home.sidebarTrash"
+        private const val PREFER_BODY_PAGES = "note.preferBodyPageNumbers"
+        private const val PDF_FILTER = "note.pdfFilterPreset"
     }
 }
 

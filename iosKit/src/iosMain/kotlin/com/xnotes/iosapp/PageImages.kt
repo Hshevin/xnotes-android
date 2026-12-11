@@ -13,10 +13,18 @@ import com.xnotes.nativelibs.PdfiumLink
 import com.xnotes.platform.ios.*
 import com.xnotes.storage.lite.LiteNoteSetup
 import platform.UIKit.UIImage
+import kotlin.math.floor
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal val black = Rgba(0, 0, 0)
 internal val white = Rgba(255, 255, 255)
+
+internal fun resolvedPdfColorFilter(preset: String = AppPreferences.pdfFilterPreset): IosPdfColorFilter = when (preset) {
+    IosPreferencesState.PDF_FILTER_DARK_INVERT -> IosPdfColorFilter.DARK_INVERT
+    IosPreferencesState.PDF_FILTER_SEPIA -> IosPdfColorFilter.SEPIA_WARM
+    else -> IosPdfColorFilter.NONE
+}
 
 /** Render the new-note form's selected sheet with the same paper and templates as an opened note. */
 fun previewNotePage(setup: LiteNoteSetup, catalog: TemplateCatalog, cover: Boolean, edge: Int, dark: Boolean): UIImage {
@@ -25,8 +33,14 @@ fun previewNotePage(setup: LiteNoteSetup, catalog: TemplateCatalog, cover: Boole
     return PageImages(doc, dark, catalog).use { it.page(index, edge) }
 }
 
-internal class PageImages(private val doc: Document, private val dark: Boolean, catalog: TemplateCatalog? = null) : AutoCloseable {
+internal class PageImages(
+    private val doc: Document,
+    private val dark: Boolean,
+    catalog: TemplateCatalog? = null,
+    private val filterProvider: () -> IosPdfColorFilter = { resolvedPdfColorFilter() },
+) : AutoCloseable {
     private val drawing = CgPageDrawing(doc, catalog)
+    private val pdfCache = PagedPdfRasterCache()
     private val frames = mutableMapOf<Boolean, FlowFrame>()
     val slotHeight get() = drawing.slotHeight
     private var previewPages = emptyList<Page>()
@@ -90,7 +104,8 @@ internal class PageImages(private val doc: Document, private val dark: Boolean, 
             val paper = page.resolvedPageColor(doc, if (dark && page.pdfPage == null) black else white) ?: white
             surface.fill(if (upper == true) Rgba(0, 0, 0, 0) else paper)
             val raw = surface.renderer()
-            val night = NightInk.enabled(dark, paper, page.pdfPage != null)
+            val filter = filterProvider()
+            val night = NightInk.enabled(dark, paper, page.pdfPage != null) || (page.pdfPage != null && filter.lightensBlack)
             val renderer = if (night) NightInkRenderer(raw) else raw
             renderer.scale(scale, scale)
             renderer.translate(-cover.x, -cover.y)
@@ -109,14 +124,12 @@ internal class PageImages(private val doc: Document, private val dark: Boolean, 
                 val turn = PageTurn.normalize(page.pdfTurn)
                 val wide = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
                 val high = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
-                val original = CgSurfaceFactory.opaqueArgb(source.renderRegion(pdfIndex, turn, wide, high, 0, 0, wide, high), wide, high)
-                try {
-                    for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) renderer.withSave {
-                        renderer.clipRect(tile.display); renderer.translate(tile.dx, tile.dy)
-                        renderer.drawRaster(original, Rect(0.0, 0.0, page.sourceWidth, page.sourceHeight))
-                        MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
-                    }
-                } finally { original.recycle() }
+                val original = pdfCache.baseSurface(source, pdfIndex, turn, wide, high, filter)
+                for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) renderer.withSave {
+                    renderer.clipRect(tile.display); renderer.translate(tile.dx, tile.dy)
+                    renderer.drawRaster(original, Rect(0.0, 0.0, page.sourceWidth, page.sourceHeight))
+                    MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+                }
             } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
             PageLayers.paint(items, {
                 if (doc.flow.isEmpty) return@paint
@@ -131,5 +144,78 @@ internal class PageImages(private val doc: Document, private val dark: Boolean, 
         } finally { surface.recycle() }
     }
 
-    override fun close() { pdf?.close(); pdf = null; textCache.clear(); linkCache.clear(); drawing.close() }
+    /** Renders a high-resolution zoomed viewport tile for [index] so 2×–8× zoom stays sharp. */
+    fun pageRegion(index: Int, spec: SharpTileSpec): UIImage {
+        val page = displayPages[index]
+        val cover = page.paperRect(doc)
+        val clip = spec.clipRect
+        val scale = spec.scale
+        val surface = CgSurfaceFactory.create(spec.pixelWidth, spec.pixelHeight)
+        return try {
+            val paper = page.resolvedPageColor(doc, if (dark && page.pdfPage == null) black else white) ?: white
+            surface.fill(paper)
+            val raw = surface.renderer()
+            val filter = filterProvider()
+            val night = NightInk.enabled(dark, paper, page.pdfPage != null) || (page.pdfPage != null && filter.lightensBlack)
+            val renderer = if (night) NightInkRenderer(raw) else raw
+            renderer.scale(spec.pixelWidth / clip.w, spec.pixelHeight / clip.h)
+            renderer.translate(-clip.x, -clip.y)
+            paintPaperStrips(raw, page.paperStrips(doc, paper))
+            drawing.paintTemplate(page, renderer, cover)
+            val pdfIndex = page.pdfPage
+            if (pdfIndex != null) {
+                val source = checkNotNull(openPdf())
+                val turn = PageTurn.normalize(page.pdfTurn)
+                val fullW = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
+                val fullH = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
+                for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) {
+                    val visibleTile = intersectRect(tile.display, clip) ?: continue
+                    val srcLeft = (visibleTile.left - tile.dx).coerceIn(0.0, page.sourceWidth)
+                    val srcTop = (visibleTile.top - tile.dy).coerceIn(0.0, page.sourceHeight)
+                    val srcRight = (visibleTile.right - tile.dx).coerceIn(srcLeft, page.sourceWidth)
+                    val srcBottom = (visibleTile.bottom - tile.dy).coerceIn(srcTop, page.sourceHeight)
+                    val cx = floor(srcLeft * scale).toInt().coerceIn(0, fullW - 1)
+                    val cy = floor(srcTop * scale).toInt().coerceIn(0, fullH - 1)
+                    val cr = ceil(srcRight * scale).toInt().coerceIn(cx + 1, fullW)
+                    val cb = ceil(srcBottom * scale).toInt().coerceIn(cy + 1, fullH)
+                    val cw = cr - cx
+                    val ch = cb - cy
+                    if (cw <= 0 || ch <= 0) continue
+                    val regionSurf = pdfCache.regionSurface(source, pdfIndex, turn, fullW, fullH, cx, cy, cw, ch, filter)
+                    val dstInSource = Rect(cx / scale, cy / scale, cw / scale, ch / scale)
+                    renderer.withSave {
+                        renderer.clipRect(tile.display); renderer.translate(tile.dx, tile.dy)
+                        renderer.drawRaster(regionSurf, dstInSource)
+                        MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+                    }
+                }
+            } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+            val items = page.visibleItems.filter { it.bounds().outset(16.0).intersects(clip) }
+            PageLayers.paint(items, {
+                if (doc.flow.isEmpty) return@paint
+                val text = flow(night)
+                val flowRenderer = if (!night) renderer else object : Renderer by renderer {
+                    override fun drawTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) =
+                        renderer.drawTextRun(text, x, baseline, font, NightInk.color(color))
+                }
+                FlowPainter.paintPage(flowRenderer, text, index, cover)
+            }) { it.paint(renderer) }
+            surface.image()
+        } finally { surface.recycle() }
+    }
+
+    override fun close() {
+        pdfCache.close()
+        pdf?.close(); pdf = null
+        textCache.clear(); linkCache.clear()
+        drawing.close()
+    }
+}
+
+private fun intersectRect(a: Rect, b: Rect): Rect? {
+    val l = maxOf(a.left, b.left)
+    val t = maxOf(a.top, b.top)
+    val r = minOf(a.right, b.right)
+    val bt = minOf(a.bottom, b.bottom)
+    return if (r > l && bt > t) Rect(l, t, r - l, bt - t) else null
 }

@@ -14,6 +14,15 @@ import platform.QuartzCore.CAMetalLayer
 data class MetalViewport(val originX: Double, val originY: Double, val scale: Double)
 sealed interface MetalPart
 data class MetalMesh(val mesh: MeshData, val color: Rgba, val nightInk: Boolean = false) : MetalPart
+class MetalBakedMesh internal constructor(
+    internal val vertexBuffer: MTLBufferProtocol?,
+    internal val indexBuffer: MTLBufferProtocol?,
+    internal val indexCount: ULong,
+    internal val anchorX: Double,
+    internal val anchorY: Double,
+) : MetalPart {
+    internal val isEmpty: Boolean get() = indexCount == 0uL || vertexBuffer == null || indexBuffer == null
+}
 class MetalPicture internal constructor(internal val texture: MTLTextureProtocol, val bounds: Rect) : MetalPart
 
 class MetalInk private constructor(
@@ -23,6 +32,15 @@ class MetalInk private constructor(
     private val pictures: MTLRenderPipelineStateProtocol,
     private val samples: ULong,
 ) {
+    internal var msaaAllocationCount: Int = 0
+        private set
+    internal var meshBufferAllocationCount: Int = 0
+        private set
+
+    private var msaaTexture: MTLTextureProtocol? = null
+    private var msaaWidth: ULong = 0u
+    private var msaaHeight: ULong = 0u
+    private val zeroOriginDelta = floatArrayOf(0f, 0f)
     companion object {
         fun createOrNull(): MetalInk? {
             val device = MTLCreateSystemDefaultDevice() ?: return null
@@ -102,18 +120,83 @@ class MetalInk private constructor(
         return MetalPicture(texture, bounds)
     }
 
+    fun bake(mesh: MeshData, color: Rgba, nightInk: Boolean = false): MetalPart {
+        if (mesh.isEmpty) return MetalBakedMesh(null, null, 0uL, 0.0, 0.0)
+        validateMesh(mesh)
+        val anchorX = mesh.positions[0]
+        val anchorY = mesh.positions[1]
+        val vertices = packVertices(mesh, color, nightInk, anchorX, anchorY)
+        val vertexBuffer = newFloatBuffer(vertices)
+        val indexBuffer = newIntBuffer(mesh.indices)
+        return MetalBakedMesh(vertexBuffer, indexBuffer, mesh.indices.size.toULong(), anchorX, anchorY)
+    }
+
+    private fun msaaTarget(width: ULong, height: ULong): MTLTextureProtocol {
+        val cached = msaaTexture
+        if (cached != null && msaaWidth == width && msaaHeight == height) return cached
+        val desc = MTLTextureDescriptor.texture2DDescriptorWithPixelFormat(MTLPixelFormatBGRA8Unorm, width, height, false)
+        desc.usage = MTLTextureUsageRenderTarget
+        desc.textureType = MTLTextureType2DMultisample
+        desc.sampleCount = samples
+        desc.storageMode = MTLStorageModePrivate
+        val created = checkNotNull(device.newTextureWithDescriptor(desc))
+        msaaTexture = created
+        msaaWidth = width
+        msaaHeight = height
+        msaaAllocationCount++
+        return created
+    }
+
+    private fun newFloatBuffer(data: FloatArray): MTLBufferProtocol {
+        val buffer = data.usePinned {
+            checkNotNull(device.newBufferWithBytes(it.addressOf(0), data.size.toULong() * 4u, MTLResourceStorageModeShared))
+        }
+        meshBufferAllocationCount++
+        return buffer
+    }
+
+    private fun newIntBuffer(data: IntArray): MTLBufferProtocol {
+        val buffer = data.usePinned {
+            checkNotNull(device.newBufferWithBytes(it.addressOf(0), data.size.toULong() * 4u, MTLResourceStorageModeShared))
+        }
+        meshBufferAllocationCount++
+        return buffer
+    }
+
+    private fun validateMesh(mesh: MeshData) {
+        val count = mesh.vertexCount
+        require(count > 0 && mesh.positions.size % 2 == 0 && mesh.offsets.size == mesh.positions.size && count <= Int.MAX_VALUE / 8)
+        require(mesh.indices.size % 3 == 0 && mesh.indices.all { it in 0 until count })
+    }
+
+    private fun packVertices(mesh: MeshData, color: Rgba, nightInk: Boolean, refX: Double, refY: Double): FloatArray {
+        val count = mesh.vertexCount
+        val vertices = FloatArray(count * 8)
+        val base = color.toArgb()
+        val colors = mesh.colors?.takeIf { it.size >= count }
+        for (index in 0 until count) {
+            val at = index * 8
+            vertices[at] = (mesh.positions[2 * index] - refX).toFloat()
+            vertices[at + 1] = (mesh.positions[2 * index + 1] - refY).toFloat()
+            vertices[at + 2] = mesh.offsets[2 * index].toFloat()
+            vertices[at + 3] = mesh.offsets[2 * index + 1].toFloat()
+            val stored = colors?.get(index) ?: base
+            val argb = if (nightInk && (stored and 0xffffff) == 0) stored or 0xffffff else stored
+            vertices[at + 4] = ((argb ushr 16) and 255) / 255f
+            vertices[at + 5] = ((argb ushr 8) and 255) / 255f
+            vertices[at + 6] = (argb and 255) / 255f
+            vertices[at + 7] = (argb ushr 24) / 255f
+        }
+        return vertices
+    }
+
     private fun encodeFrame(output: MTLTextureProtocol, background: Rgba, viewport: MetalViewport,
                             parts: List<MetalPart>): MTLCommandBufferProtocol {
         val width = output.width; val height = output.height
         val pass = MTLRenderPassDescriptor()
         pass.colorAttachments.objectAtIndexedSubscript(0u).apply {
             if (samples > 1u) {
-                val desc = MTLTextureDescriptor.texture2DDescriptorWithPixelFormat(MTLPixelFormatBGRA8Unorm, width, height, false)
-                desc.usage = MTLTextureUsageRenderTarget
-                desc.textureType = MTLTextureType2DMultisample
-                desc.sampleCount = samples
-                desc.storageMode = MTLStorageModePrivate
-                texture = checkNotNull(device.newTextureWithDescriptor(desc))
+                texture = msaaTarget(width, height)
                 resolveTexture = output
                 storeAction = MTLStoreActionMultisampleResolve
             } else {
@@ -134,6 +217,10 @@ class MetalInk private constructor(
                     encoder.setRenderPipelineState(pipeline)
                     encode(encoder, part, viewport)
                 }
+                is MetalBakedMesh -> if (!part.isEmpty) {
+                    encoder.setRenderPipelineState(pipeline)
+                    encode(encoder, part, viewport)
+                }
                 is MetalPicture -> {
                     encoder.setRenderPipelineState(pictures)
                     val box = part.bounds
@@ -149,30 +236,23 @@ class MetalInk private constructor(
 
     private fun encode(encoder: MTLRenderCommandEncoderProtocol, entry: MetalMesh, viewport: MetalViewport) {
         val mesh = entry.mesh
-        val count = mesh.vertexCount
-        require(mesh.positions.size % 2 == 0 && mesh.offsets.size == mesh.positions.size && count <= Int.MAX_VALUE / 8)
-        require(mesh.indices.size % 3 == 0 && mesh.indices.all { it in 0 until count })
-        val vertices = FloatArray(count * 8)
-        val base = entry.color.toArgb()
-        val colors = mesh.colors?.takeIf { it.size >= count }
-        for (index in 0 until count) {
-            val at = index * 8
-            vertices[at] = (mesh.positions[2 * index] - viewport.originX).toFloat()
-            vertices[at + 1] = (mesh.positions[2 * index + 1] - viewport.originY).toFloat()
-            vertices[at + 2] = mesh.offsets[2 * index].toFloat()
-            vertices[at + 3] = mesh.offsets[2 * index + 1].toFloat()
-            val stored = colors?.get(index) ?: base
-            val argb = if (entry.nightInk && (stored and 0xffffff) == 0) stored or 0xffffff else stored
-            vertices[at + 4] = ((argb ushr 16) and 255) / 255f
-            vertices[at + 5] = ((argb ushr 8) and 255) / 255f
-            vertices[at + 6] = (argb and 255) / 255f
-            vertices[at + 7] = (argb ushr 24) / 255f
-        }
-        val vertexBuffer = vertices.usePinned { checkNotNull(device.newBufferWithBytes(it.addressOf(0), vertices.size.toULong() * 4u, MTLResourceStorageModeShared)) }
+        validateMesh(mesh)
+        val vertices = packVertices(mesh, entry.color, entry.nightInk, viewport.originX, viewport.originY)
+        val vertexBuffer = newFloatBuffer(vertices)
         val indices = mesh.indices
-        val indexBuffer = indices.usePinned { checkNotNull(device.newBufferWithBytes(it.addressOf(0), indices.size.toULong() * 4u, MTLResourceStorageModeShared)) }
+        val indexBuffer = newIntBuffer(indices)
+        zeroOriginDelta.usePinned { encoder.setVertexBytes(it.addressOf(0), 8u, 2u) }
         encoder.setVertexBuffer(vertexBuffer, 0u, 0u)
         encoder.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, indices.size.toULong(), MTLIndexTypeUInt32, indexBuffer, 0u)
+    }
+
+    private fun encode(encoder: MTLRenderCommandEncoderProtocol, entry: MetalBakedMesh, viewport: MetalViewport) {
+        val vertexBuffer = entry.vertexBuffer ?: return
+        val indexBuffer = entry.indexBuffer ?: return
+        val delta = floatArrayOf((entry.anchorX - viewport.originX).toFloat(), (entry.anchorY - viewport.originY).toFloat())
+        delta.usePinned { encoder.setVertexBytes(it.addressOf(0), 8u, 2u) }
+        encoder.setVertexBuffer(vertexBuffer, 0u, 0u)
+        encoder.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, entry.indexCount, MTLIndexTypeUInt32, indexBuffer, 0u)
     }
 }
 
@@ -182,9 +262,9 @@ using namespace metal;
 struct Vertex { float2 position; float2 offset; float4 color; };
 struct Varying { float4 position [[position]]; float4 color; };
 vertex Varying inkVertex(uint id [[vertex_id]], const device Vertex *vertices [[buffer(0)]],
-                         constant float4 &view [[buffer(1)]]) {
+                         constant float4 &view [[buffer(1)]], constant float2 &originDelta [[buffer(2)]]) {
     Vertex ink = vertices[id];
-    float2 point = ink.position * view.x;
+    float2 point = (ink.position + originDelta) * view.x;
     float2 spine = ink.offset * view.x;
     float reach = length(spine);
     if (reach > 0 && reach < view.y) {

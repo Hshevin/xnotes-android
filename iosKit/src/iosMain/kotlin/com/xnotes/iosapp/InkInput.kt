@@ -4,15 +4,19 @@ package com.xnotes.iosapp
 
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.tools.Tool
 import com.xnotes.edit.PageSpace
 import com.xnotes.pen.pencil.*
+import com.xnotes.platform.ios.CgSurfaceFactory
 import kotlinx.cinterop.*
 import platform.CoreGraphics.*
 import platform.Foundation.NSSelectorFromString
+import platform.Foundation.NSTimer
 import platform.UIKit.*
 import platform.darwin.NSObject
+import kotlin.math.roundToInt
 
 internal interface InkSpace : PageSpace {
     val origin: Pt
@@ -40,13 +44,19 @@ internal class InkInput(
     private var hover: Pt? = null
     private var detached = false
     private val selection = ItemSelection(editor, space, ::setNeedsDisplay)
+    val shapeDraw = ShapeDrawController(editor, space, ::setNeedsDisplay)
+    val tapeDraw = TapeDrawController(editor, space, ::setNeedsDisplay)
     private var selecting = false
     private var markingPdf = false
     private var spacingPage = false
+    private var shaping = false
+    private var taping = false
     private var mapOperating = false
     private var mapBlankStartView: Pt? = null
     private var mapBlankLastView: Pt? = null
     private var mapBlankPanned = false
+    private var snapTimer: NSTimer? = null
+    private var snapAnchorView: Pt? = null
     private val pencilDelegate = object : NSObject(), UIPencilInteractionDelegateProtocol {
         override fun pencilInteraction(interaction: UIPencilInteraction, didReceiveTap: UIPencilInteractionTap) {
             editor.gesture(PencilGesture.DOUBLE_TAP, preferred(UIPencilInteraction.preferredTapAction))
@@ -59,6 +69,9 @@ internal class InkInput(
 
     init {
         editor.selection = selection
+        editor.shapeDraw = shapeDraw
+        editor.tapeDraw = tapeDraw
+        editor.search.onHighlightChanged = ::setNeedsDisplay
         opaque = false; backgroundColor = UIColor.clearColor; multipleTouchEnabled = true
         addInteraction(UIPencilInteraction().apply { delegate = pencilDelegate })
         addGestureRecognizer(UIHoverGestureRecognizer(this, NSSelectorFromString("hovering:")).apply {
@@ -78,14 +91,16 @@ internal class InkInput(
     private fun predicted(touch: UITouch, event: UIEvent?) = event?.predictedTouchesForTouch(touch)?.filterIsInstance<UITouch>().orEmpty().map(::sample)
 
     private val specialTracking: Boolean
-        get() = selecting || markingPdf || spacingPage || mapOperating || mapBlankStartView != null
+        get() = selecting || markingPdf || spacingPage || shaping || taping || mapOperating || mapBlankStartView != null
 
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {
-        if (detached || editor.readOnly || editor.tool == Tool.TEXT || (owner?.type == UITouchTypePencil && !specialTracking)) return
+        if (detached || editor.effectiveReadOnly || editor.tool == Tool.TEXT || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE ||
+            (owner?.type == UITouchTypePencil && !specialTracking)) return
         val candidates = touches.filterIsInstance<UITouch>()
         val pencil = candidates.firstOrNull { it.type == UITouchTypePencil }
         val fingers = withEvent?.touchesForView(this)?.filterIsInstance<UITouch>().orEmpty().count { it.type == UITouchTypeDirect }
-        if (fingers >= 2 && (editor.tool.selectsItems || editor.tool == Tool.MARKUP || editor.tool == Tool.INSERT_SPACE || mapOperating || mapBlankStartView != null)) {
+        if (fingers >= 2 && (editor.tool.selectsItems || editor.tool == Tool.MARKUP || editor.tool == Tool.INSERT_SPACE ||
+                editor.tool == Tool.SHAPE || editor.tool == Tool.TAPE || mapOperating || mapBlankStartView != null)) {
             if (specialTracking) finish(emptyList(), true)
             return
         }
@@ -144,6 +159,24 @@ internal class InkInput(
             setNeedsDisplay()
             return
         }
+        if (editor.tool == Tool.SHAPE) {
+            owner = next; hover = null; shaping = true
+            if (pencil != null) navigate(false)
+            if (!shapeDraw.begin(batch.first().point, ::cancelPointer)) {
+                shaping = false; owner = null; if (pencil != null) navigate(true)
+            }
+            setNeedsDisplay()
+            return
+        }
+        if (editor.tool == Tool.TAPE) {
+            owner = next; hover = null; taping = true
+            if (pencil != null) navigate(false)
+            if (!tapeDraw.begin(batch.first().point, ::cancelPointer)) {
+                taping = false; owner = null; if (pencil != null) navigate(true)
+            }
+            setNeedsDisplay()
+            return
+        }
         owner = next; hover = null
         if (editor.tool.selectsItems) {
             selecting = true; selection.begin(batch.first().point, ::cancelPointer); navigate(true); setNeedsDisplay(); return
@@ -151,6 +184,7 @@ internal class InkInput(
         if (pencil != null) navigate(false)
         val gesture = InkGesture(editor, space, pencil != null && (next.maximumPossibleForce > 0 || traitCollection.forceTouchCapability == UIForceTouchCapabilityAvailable))
         ink = gesture; gesture.begin(batch.first(), ::cancelPointer); gesture.move(batch.drop(1), predicted(next, withEvent)); refreshInk()
+        scheduleHoldSnap(next.locationInView(this).useContents { Pt(x, y) })
     }
 
     override fun touchesMoved(touches: Set<*>, withEvent: UIEvent?) {
@@ -178,11 +212,29 @@ internal class InkInput(
             insertSpace?.move(actual(touch, withEvent).last().point)
             return
         }
+        if (shaping) {
+            shapeDraw.move(actual(touch, withEvent).last().point)
+            return
+        }
+        if (taping) {
+            tapeDraw.move(actual(touch, withEvent).last().point)
+            return
+        }
         if (selecting) {
             val batch = actual(touch, withEvent)
             if (editor.tool == Tool.LASSO && selection.ring.isNotEmpty()) batch.forEach { selection.move(it.point) }
             else selection.move(batch.last().point)
             return
+        }
+        val nowView = touch.locationInView(this).useContents { Pt(x, y) }
+        val anchor = snapAnchorView
+        if (ink?.snappedShape != null) {
+            if (anchor != null && anchor.distanceTo(nowView) > 16.0) {
+                ink?.clearSnappedShape()
+                scheduleHoldSnap(nowView)
+            }
+        } else if (anchor == null || anchor.distanceTo(nowView) > 8.0) {
+            scheduleHoldSnap(nowView)
         }
         ink?.move(actual(touch, withEvent), predicted(touch, withEvent)); refreshInk()
     }
@@ -204,7 +256,27 @@ internal class InkInput(
         if (owner in touches) finish(emptyList(), true)
     }
 
+    private fun cancelHoldSnap() {
+        snapTimer?.invalidate()
+        snapTimer = null
+        snapAnchorView = null
+    }
+
+    private fun scheduleHoldSnap(viewPt: Pt) {
+        cancelHoldSnap()
+        if (editor.tool !in PEN_STYLES || !editor.tools.shapeSnap) return
+        snapAnchorView = viewPt
+        snapTimer = NSTimer.scheduledTimerWithTimeInterval(0.45, repeats = false) {
+            snapTimer = null
+            if (ink?.trySnapShape() == true) {
+                layered?.update(null)
+                setNeedsDisplay()
+            }
+        }
+    }
+
     private fun finish(last: List<PencilSample>, cancelled: Boolean) {
+        cancelHoldSnap()
         val wasOwned = owner != null
         val gesture = ink; ink = null; owner = null
         if (mapOperating) {
@@ -229,6 +301,14 @@ internal class InkInput(
             spacingPage = false
             if (cancelled || last.isEmpty()) insertSpace?.cancel() else insertSpace?.finish(last.last().point)
         }
+        if (shaping) {
+            shaping = false
+            shapeDraw.finish(cancelled)
+        }
+        if (taping) {
+            taping = false
+            tapeDraw.finish(cancelled)
+        }
         if (selecting) {
             selecting = false
             if (cancelled || last.isEmpty()) selection.cancel() else {
@@ -248,10 +328,36 @@ internal class InkInput(
     fun close() {
         detached = true; finish(emptyList(), true)
         if (editor.selection === selection) editor.selection = null
+        if (editor.shapeDraw === shapeDraw) editor.shapeDraw = null
+        if (editor.tapeDraw === tapeDraw) editor.tapeDraw = null
+        if (editor.search.onHighlightChanged != null) editor.search.onHighlightChanged = null
+    }
+
+    override fun canBecomeFirstResponder(): Boolean = !detached
+
+    override fun pressesBegan(presses: Set<*>, withEvent: UIPressesEvent?) {
+        val key = presses.filterIsInstance<UIPress>().singleOrNull()?.key
+        if (key != null) {
+            val shift = key.modifierFlags and UIKeyModifierShift != 0L
+            if (key.modifierFlags and UIKeyModifierCommand != 0L) when (key.charactersIgnoringModifiers.lowercase()) {
+                "z" -> { editor.replay(!shift); return }
+                "f" -> { if (editor.session.note != null) { editor.search.show(); return } }
+            }
+            if (key.charactersIgnoringModifiers == UIKeyInputEscape) {
+                when {
+                    editor.popup != null -> { editor.popup = null; return }
+                    editor.search.open -> { editor.search.close(); return }
+                    editor.readingMode -> { editor.toggleReadingMode(); return }
+                    selection.members.isNotEmpty() -> { selection.clear(); return }
+                }
+            }
+        }
+        super.pressesBegan(presses, withEvent)
     }
 
     override fun drawRect(rect: CValue<CGRect>) {
         val context = UIGraphicsGetCurrentContext() ?: return
+        editor.search.drawHighlights(context, space)
         hover?.let { point ->
             val ring = CGRectMake(point.x - 5, point.y - 5, 10.0, 10.0)
             CGContextSetLineWidth(context, 3.0); CGContextSetStrokeColorWithColor(context, UIColor.whiteColor.CGColor); CGContextStrokeEllipseInRect(context, ring)
@@ -260,12 +366,52 @@ internal class InkInput(
         if (editor.tool.selectsItems) selection.place()
         val hasPdfChrome = pdf?.hasVisibleChrome == true
         val hasInsertSpace = editor.tool == Tool.INSERT_SPACE && insertSpace != null
-        if (ink == null && !editor.tool.selectsItems && !hasPdfChrome && !hasInsertSpace) {
+        val hasShape = shapeDraw.tracking
+        val hasTape = tapeDraw.tracking
+        if (ink == null && !editor.tool.selectsItems && !hasPdfChrome && !hasInsertSpace && !hasShape && !hasTape) {
             pdf?.place()
             return
         }
         val viewport = bounds.useContents { Rect(space.origin.x, space.origin.y, size.width / space.zoom, size.height / space.zoom) }
-        if (ink != null || editor.tool.selectsItems) {
+        val snapped = ink?.snappedShape
+        val snappedPage = ink?.snappedPage
+        if (snapped != null && snappedPage != null) {
+            val item = snapped.toShape(
+                color = editor.tools.ink(editor.dark),
+                width = editor.tools.width(editor.tool),
+                fill = null,
+                neon = editor.tools.neon,
+                neonStrength = 0.6,
+                dashed = editor.tool == Tool.DASHED,
+                dashLength = 10.0,
+                dashGap = 8.0,
+            )
+            val rawBox = item.bounds().outset(item.strokeWidth + 8.0)
+            if (rawBox.w > 0.0 && rawBox.h > 0.0) {
+                val tl = (space.fromPage(snappedPage, rawBox.topLeft) - space.origin) * space.zoom
+                val sw = (rawBox.w * space.zoom).coerceAtLeast(1.0)
+                val sh = (rawBox.h * space.zoom).coerceAtLeast(1.0)
+                val scale = space.density.coerceAtLeast(1.0)
+                val pxW = (sw * scale).roundToInt().coerceIn(1, 2048)
+                val pxH = (sh * scale).roundToInt().coerceIn(1, 2048)
+                val surface = CgSurfaceFactory.create(pxW, pxH, scale)
+                try {
+                    surface.fill(Rgba(0, 0, 0, 0))
+                    val r = surface.renderer(nightInk = space.night(snappedPage))
+                    r.scale(pxW / rawBox.w, pxH / rawBox.h)
+                    r.translate(-rawBox.x, -rawBox.y)
+                    item.paint(r)
+                    val img = surface.image()
+                    img.CGImage?.let { cgImg ->
+                        CGContextSaveGState(context)
+                        CGContextTranslateCTM(context, tl.x, tl.y + sh)
+                        CGContextScaleCTM(context, 1.0, -1.0)
+                        CGContextDrawImage(context, CGRectMake(0.0, 0.0, sw, sh), cgImg)
+                        CGContextRestoreGState(context)
+                    }
+                } finally { surface.recycle() }
+            }
+        } else if (ink != null || editor.tool.selectsItems) {
             CGContextSaveGState(context)
             CGContextScaleCTM(context, space.zoom, space.zoom); CGContextTranslateCTM(context, -space.origin.x, -space.origin.y)
             if (editor.tool.selectsItems) {
@@ -274,6 +420,8 @@ internal class InkInput(
             ink?.preview { page, stroke -> ribbon(context, page, stroke) }
             CGContextRestoreGState(context)
         }
+        if (hasShape) shapeDraw.drawOverlay(context)
+        if (hasTape) tapeDraw.drawOverlay(context)
         if (hasInsertSpace) insertSpace?.paint(context, viewport)
         if (hasPdfChrome) pdf?.paint(context, viewport) else pdf?.place()
     }

@@ -183,7 +183,15 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
                 "c" -> { copy(this); return }
                 "x" -> { cut(this); return }
                 "v" -> { paste(this); return }
+                "b" -> { surface.format("bold"); return }
+                "i" -> { surface.format("italic"); return }
+                "u" -> { surface.format("underline"); return }
+                "f" -> { if (surface.editor.session.note != null) { surface.editor.search.show(); return } }
                 "z" -> { surface.editor.replay(!shift); return }
+            }
+            if (key.charactersIgnoringModifiers == UIKeyInputEscape) {
+                if (surface.slashMenuOpen) { surface.slashMenuOpen = false; return }
+                surface.finishEditing(); return
             }
             if (key.modifierFlags and (UIKeyModifierAlternate or UIKeyModifierCommand or UIKeyModifierControl) == 0L) {
                 val direction = when (key.charactersIgnoringModifiers) {

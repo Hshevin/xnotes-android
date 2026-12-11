@@ -2,12 +2,30 @@
 
 package com.xnotes.iosapp
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.xnotes.core.geometry.*
 import com.xnotes.core.model.*
 import com.xnotes.core.text.*
 import com.xnotes.core.tools.Tool
+import com.xnotes.iosapp.ui.theme.MenuSize
+import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
+import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import kotlinx.cinterop.*
 import platform.CoreGraphics.*
@@ -23,12 +41,17 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     private var anchor: FlowPos? = null
     private var bold by mutableStateOf(false)
     private var italic by mutableStateOf(false)
-    private var list by mutableStateOf(false)
+    private var underline by mutableStateOf(false)
+    private var strike by mutableStateOf(false)
+    private var inlineCode by mutableStateOf(false)
+    private var headingLevel by mutableIntStateOf(0)
+    private var listKind by mutableStateOf(ListKind.NONE)
     private var editing by mutableStateOf(false)
+    var slashMenuOpen by mutableStateOf(false)
     private var keyboardCover: Rect? = null
 
     fun configure() {
-        val enabled = !editor.readOnly && editor.tool == Tool.TEXT
+        val enabled = !editor.effectiveReadOnly && editor.tool == Tool.TEXT
         view.hidden = !enabled
         if (!enabled) close() else editor.textSurface = this
     }
@@ -37,7 +60,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         if (editor.textSurface === this) editor.textSurface = null
     }
     fun finishEditing() {
-        view.cancelTracking(); anchor = null
+        view.cancelTracking(); anchor = null; slashMenuOpen = false
         if (target != null) {
             settle(); target = null; editing = false; space.scrollForCaret(Pt.ZERO, 0.0)
             view.resignFirstResponder(); view.setNeedsDisplay()
@@ -72,8 +95,10 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     fun selectionChanged() {
         val input = target?.input ?: return
         val style = input.typingStyle ?: FlowEditor(input.flow).styleAtRangeStart(input.selection)
-        bold = style.bold; italic = style.italic
-        list = input.flow.paragraphs.getOrNull(input.selection.normalized().start.para)?.list == ListKind.BULLET
+        bold = style.bold; italic = style.italic; underline = style.underline; strike = style.strike; inlineCode = style.code
+        val para = input.flow.paragraphs.getOrNull(input.selection.normalized().start.para)
+        listKind = para?.list ?: ListKind.NONE
+        headingLevel = para?.headingLevel ?: 0
         editing = true; view.setNeedsDisplay()
         ensureCaretVisible()
     }
@@ -201,26 +226,121 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
 
     @Composable fun formatButtons(palette: ToolbarPalette) {
         if (images == null) return
+        ToolbarIcon(ToolbarButton.HEADING, palette, chosen = headingLevel > 0, enabled = editing) { format("heading") }
         ToolbarIcon(ToolbarButton.BOLD, palette, chosen = bold, enabled = editing) { format("bold") }
         ToolbarIcon(ToolbarButton.ITALIC, palette, chosen = italic, enabled = editing) { format("italic") }
-        ToolbarIcon(ToolbarButton.LIST, palette, chosen = list, enabled = editing) { format("list") }
+        ToolbarIcon(ToolbarButton.UNDERLINE, palette, chosen = underline, enabled = editing) { format("underline") }
+        ToolbarIcon(ToolbarButton.STRIKE, palette, chosen = strike, enabled = editing) { format("strike") }
+        ToolbarIcon(ToolbarButton.LIST, palette, chosen = listKind == ListKind.BULLET, enabled = editing) { format("list") }
+        ToolbarIcon(ToolbarButton.LIST_ORDERED, palette, chosen = listKind == ListKind.ORDERED, enabled = editing) { format("ordered") }
+        ToolbarIcon(ToolbarButton.LIST_CHECK, palette, chosen = listKind == ListKind.CHECK, enabled = editing) { format("check") }
+        ToolbarIcon(ToolbarButton.CODE, palette, chosen = inlineCode, enabled = editing) { format("code") }
+        ToolbarIcon(ToolbarButton.TABLE, palette, chosen = false, enabled = editing) { format("table") }
+        Box {
+            ToolbarIcon(ToolbarButton.SLASH, palette, chosen = slashMenuOpen, enabled = editing) { slashMenuOpen = !slashMenuOpen }
+            if (slashMenuOpen && editing) {
+                SlashInsertPopup(palette, onDismiss = { slashMenuOpen = false }) { action ->
+                    slashMenuOpen = false
+                    format(action)
+                }
+            }
+        }
     }
     internal fun format(kind: String) {
         val current = target as? PageText ?: return
         settle()
-        val input = current.input; val flow = current.flow; val editor = FlowEditor(flow)
+        val input = current.input; val flow = current.flow; val flowEd = FlowEditor(flow)
         val range = input.selection
-        if (kind == "list") {
-            val create = if (flow.paragraphs.isEmpty()) editor.appendEmptyLines(1).first else null
-            val next = if (list) ListKind.NONE else ListKind.BULLET
-            val style = editor.setParaStyle(range) { it.list = next }
-            editor.combined(listOfNotNull(create, style))?.let(current::committed)
-        } else {
-            val transform: (CharStyle) -> CharStyle = { if (kind == "bold") it.copy(bold = !bold) else it.copy(italic = !italic) }
-            if (range.collapsed) input.typingStyle = transform(input.typingStyle ?: editor.styleAtRangeStart(range))
-            else editor.setCharStyle(range, transform)?.let(current::committed)
+        when (kind) {
+            "heading", "h1", "h2", "h3", "body" -> {
+                val create = if (flow.paragraphs.isEmpty()) flowEd.appendEmptyLines(1).first else null
+                val nextLevel = when (kind) {
+                    "h1" -> 1; "h2" -> 2; "h3" -> 3; "body" -> 0
+                    else -> if (headingLevel in 1..2) headingLevel + 1 else if (headingLevel >= 3) 0 else 1
+                }
+                val style = flowEd.setParaStyle(range) { it.headingLevel = nextLevel }
+                flowEd.combined(listOfNotNull(create, style))?.let(current::committed)
+            }
+            "list", "ordered", "check" -> {
+                val create = if (flow.paragraphs.isEmpty()) flowEd.appendEmptyLines(1).first else null
+                val targetKind = when (kind) {
+                    "ordered" -> ListKind.ORDERED
+                    "check" -> ListKind.CHECK
+                    else -> ListKind.BULLET
+                }
+                val next = if (listKind == targetKind) ListKind.NONE else targetKind
+                val style = flowEd.setParaStyle(range) { it.list = next }
+                flowEd.combined(listOfNotNull(create, style))?.let(current::committed)
+            }
+            "quote" -> {
+                val create = if (flow.paragraphs.isEmpty()) flowEd.appendEmptyLines(1).first else null
+                val quote = FlowQuote(null)
+                val style = flowEd.setParaStyle(range) { it.quote = if (it.quote == null) quote else null }
+                flowEd.combined(listOfNotNull(create, style))?.let(current::committed)
+            }
+            "table" -> {
+                val pos = range.normalized().end
+                val inserted = TableEditor(flow).insertTable(pos, rows = 3, cols = 3, style = TableStyle())
+                if (inserted != null) {
+                    current.committed(inserted.first)
+                    input.selection = FlowRange.caret(inserted.second)
+                }
+            }
+            "page_break" -> {
+                val create = if (flow.paragraphs.isEmpty()) flowEd.appendEmptyLines(1).first else null
+                val nextPage = (editor.panels.page?.let(editor.session.note?.pages.orEmpty()::indexOf) ?: 0) + 1
+                val style = flowEd.setParaStyle(range) { it.breakToPage = if (it.breakToPage == null) nextPage else null }
+                flowEd.combined(listOfNotNull(create, style))?.let(current::committed)
+            }
+            else -> {
+                val transform: (CharStyle) -> CharStyle = when (kind) {
+                    "bold" -> { s -> s.copy(bold = !bold) }
+                    "italic" -> { s -> s.copy(italic = !italic) }
+                    "underline" -> { s -> s.copy(underline = !underline) }
+                    "strike" -> { s -> s.copy(strike = !strike) }
+                    "code" -> { s -> s.copy(code = !inlineCode) }
+                    else -> return
+                }
+                if (range.collapsed) input.typingStyle = transform(input.typingStyle ?: flowEd.styleAtRangeStart(range))
+                else flowEd.setCharStyle(range, transform)?.let(current::committed)
+            }
         }
         changed()
+    }
+}
+
+@Composable
+private fun SlashInsertPopup(palette: ToolbarPalette, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val items = listOf(
+        "h1" to "slash_h1",
+        "h2" to "slash_h2",
+        "h3" to "slash_h3",
+        "body" to "slash_body",
+        "list" to "text_list",
+        "ordered" to "text_ordered_list",
+        "check" to "text_checklist",
+        "quote" to "slash_quote",
+        "code" to "text_code",
+        "table" to "text_table",
+    )
+    val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
+    val shape = RoundedCornerShape(MenuSize.corner)
+    Popup(onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+        Column(
+            Modifier.width(210.dp).clip(shape).background(palette.menu)
+                .border(MenuSize.hairline, palette.border, shape).padding(vertical = Space.s4),
+        ) {
+            for ((action, key) in items) {
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = MinTouchTarget)
+                        .clickable(role = Role.Button) { onPick(action) }
+                        .padding(horizontal = Space.s16),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    BasicText(text(key), style = style.copy(fontWeight = FontWeight.Normal))
+                }
+            }
+        }
     }
 }
 

@@ -25,25 +25,41 @@ class ToolbarIconTest {
             "pages" to XnotesIcons.sidebar,
             "contents" to XnotesIcons.contents,
             "layers" to XnotesIcons.layers,
+            "pan" to XnotesIcons.pan,
             "pen" to StrokeIcons.regular,
             "highlighter" to StrokeIcons.highlighter,
             "eraser" to XnotesIcons.eraser,
             "select" to XnotesIcons.select,
             "lasso" to XnotesIcons.lasso,
+            "shape" to XnotesIcons.shape,
+            "tape" to XnotesIcons.tape,
+            "image" to XnotesIcons.image,
             "insert_space" to XnotesIcons.insertSpace,
             "map" to XnotesIcons.mindMap,
             "text" to XnotesIcons.text,
             "markup" to XnotesIcons.markup,
             "undo" to XnotesIcons.undo,
             "redo" to XnotesIcons.redo,
+            "search_in_doc" to XnotesIcons.search,
+            "reading_mode" to XnotesIcons.bookOpen,
+            "custom_color" to XnotesIcons.palette,
             "selection_delete" to XnotesIcons.trash,
             "selection_cut" to XnotesIcons.cut,
             "selection_copy" to XnotesIcons.copy,
             "selection_paste" to XnotesIcons.paste,
             "selection_duplicate" to XnotesIcons.duplicate,
+            "crop_image" to XnotesIcons.crop,
+            "text_heading" to XnotesIcons.heading,
             "text_bold" to XnotesIcons.bold,
             "text_italic" to XnotesIcons.italic,
+            "underline" to XnotesIcons.underline,
+            "strikethrough" to XnotesIcons.strikethrough,
             "text_list" to XnotesIcons.listBullet,
+            "text_ordered_list" to XnotesIcons.listOrdered,
+            "text_checklist" to XnotesIcons.checkboxItem,
+            "text_code" to XnotesIcons.code,
+            "text_table" to XnotesIcons.table,
+            "text_slash_menu" to XnotesIcons.slash,
             "settings" to XnotesIcons.sliders,
         )
         assertEquals(expected.keys.toList(), ToolbarButton.entries.map { it.labelKey })
@@ -53,7 +69,10 @@ class ToolbarIconTest {
             assertTrue(text(button.labelKey).isNotBlank())
         }
         assertEquals(
-            listOf(Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO, Tool.INSERT_SPACE, Tool.MAP, Tool.TEXT, Tool.MARKUP),
+            listOf(
+                Tool.PAN, Tool.PEN, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO,
+                Tool.SHAPE, Tool.TAPE, Tool.IMAGE, Tool.INSERT_SPACE, Tool.MAP, Tool.TEXT, Tool.MARKUP,
+            ),
             ToolbarButton.entries.mapNotNull { it.tool },
         )
     }

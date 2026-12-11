@@ -1,0 +1,227 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
+package com.xnotes.iosapp
+
+import kotlinx.cinterop.refTo
+
+import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
+import com.xnotes.core.infinite.InfiniteDocument
+import com.xnotes.core.model.*
+import com.xnotes.core.shapes.ShapeKind
+import com.xnotes.core.tools.Tool
+import com.xnotes.format.CanvasCodec
+import com.xnotes.format.DocumentCodec
+import com.xnotes.kio.KFiles
+import com.xnotes.kio.Uuids
+import com.xnotes.platform.ios.CgImageCodec
+import com.xnotes.platform.ios.CgSurfaceFactory
+import com.xnotes.platform.ios.CgTextMeasurer
+import com.xnotes.storage.lite.*
+import platform.Foundation.NSData
+import platform.Foundation.NSUserDefaults
+import platform.UIKit.UIImagePNGRepresentation
+import kotlin.test.*
+
+class EditorWave6Test {
+    private val fs = KFiles.system
+    private val root = KFiles.tempDirectory() / "wave6-${Uuids.random()}"
+    private val editors = mutableListOf<InkEditor>()
+
+    @AfterTest fun cleanup() {
+        editors.forEach { it.releaseOwner() }
+        editors.clear()
+        fs.deleteRecursively(root)
+    }
+
+    private fun openNote(pages: Int = 3): InkEditor {
+        fs.createDirectories(root / "Documents")
+        val path = root / "Documents" / "note-${Uuids.random()}.xnote"
+        val doc = Document(MutableList(pages) { Page(600.0, 800.0) })
+        fs.write(path) { DocumentCodec(CgImageCodec, CgTextMeasurer).write(doc, this) }
+        val opened = assertIs<LiteOpen.Opened>(LiteStore(fs, root / "Documents", root / "Private", CgImageCodec, CgTextMeasurer).open(path))
+        return InkEditor(opened.session, SaveWorker.Inline) {}.also { editors += it }
+    }
+
+    private fun openCanvas(): InkEditor {
+        fs.createDirectories(root / "Documents")
+        val path = root / "Documents" / "canvas-${Uuids.random()}.xcanvas"
+        fs.write(path) { CanvasCodec(CgImageCodec, CgTextMeasurer).write(InfiniteDocument(), this) }
+        val opened = assertIs<LiteOpen.Opened>(LiteStore(fs, root / "Documents", root / "Private", CgImageCodec, CgTextMeasurer).open(path))
+        return InkEditor(opened.session, SaveWorker.Inline) {}.also { editors += it }
+    }
+
+    private fun pageSpace(pages: Int = 1) = object : InkSpace {
+        override val origin = Pt.ZERO
+        override val zoom = 1.0
+        override fun paper(page: Int) = if (page in 0 until pages) Rect(0.0, page * 820.0, 600.0, 800.0) else null
+        override fun pageAt(content: Pt) = (0 until pages).firstOrNull { paper(it)!!.contains(content) }
+        override fun hasPage(page: Int) = page in 0 until pages
+        override fun writable(page: Int) = page in 0 until pages
+        override fun toPage(page: Int, content: Pt) = Pt(content.x, content.y - page * 820.0)
+        override fun fromPage(page: Int, local: Pt) = Pt(local.x, local.y + page * 820.0)
+        override fun night(page: Int) = false
+    }
+
+    @Test fun brushStylesAndCustomColorPersist() {
+        val suite = "xnotes-wave6-${Uuids.random()}"
+        val defaults = NSUserDefaults(suiteName = suite)
+        try {
+            val s = ToolSettings(defaults)
+            s.setPenStyle(Tool.CALLIGRAPHY)
+            s.setNeon(true)
+            s.setStabilize(true)
+            s.setOpacityEnabled(true)
+            s.setOpacity(0.65)
+            s.setCustomColor(Rgba(42, 128, 210))
+            s.setShapeKind(ShapeKind.ARROW)
+            s.setShapeFilled(true)
+            s.setTapeMode(TapeMode.RECTANGLE)
+            s.setTapePattern(TapePattern.GRID)
+
+            val again = ToolSettings(defaults)
+            assertEquals(Tool.CALLIGRAPHY, again.penStyle)
+            assertTrue(again.neon)
+            assertTrue(again.stabilize)
+            assertTrue(again.opacityEnabled)
+            assertEquals(0.65, again.opacity, 0.01)
+            assertEquals(Rgba(42, 128, 210), again.ink(dark = false))
+            assertEquals(ShapeKind.ARROW, again.shapeKind)
+            assertTrue(again.shapeFilled)
+            assertEquals(TapeMode.RECTANGLE, again.tapeMode)
+            assertEquals(TapePattern.GRID, again.tapePattern)
+
+            val cfg = again.config(Tool.CALLIGRAPHY, dark = false)
+            assertTrue(cfg.neon)
+            assertTrue(cfg.stabilize)
+            assertTrue(cfg.opacityEnabled)
+            assertEquals(Rgba(42, 128, 210), cfg.rgba)
+
+            // Picking a standard swatch clears custom color.
+            again.pickColor(1)
+            assertNull(again.customColor)
+            assertEquals(ToolSettings.swatches(false)[1], again.ink(false))
+        } finally {
+            NSUserDefaults.standardUserDefaults.removePersistentDomainForName(suite)
+        }
+    }
+
+    @Test fun shapeAndTapeDrawCommitAndPeelCleanly() {
+        val editor = openNote(1)
+        val space = pageSpace(1)
+        val shapes = ShapeDrawController(editor, space) {}
+        editor.tools.setShapeKind(ShapeKind.RECTANGLE)
+        assertTrue(shapes.begin(Pt(20.0, 20.0)) {})
+        shapes.move(Pt(140.0, 120.0))
+        shapes.finish(cancelled = false)
+        val page = editor.session.note!!.pages[0]
+        assertEquals(1, page.items.size)
+        assertIs<ShapeItem>(page.items[0])
+
+        editor.replay(undo = true)
+        assertTrue(page.items.isEmpty())
+        editor.replay(undo = false)
+        assertEquals(1, page.items.size)
+
+        val tapes = TapeDrawController(editor, space) {}
+        editor.tools.setTapeMode(TapeMode.STRAIGHT)
+        assertTrue(tapes.begin(Pt(200.0, 200.0)) {})
+        tapes.move(Pt(340.0, 200.0))
+        tapes.finish(cancelled = false)
+        val tape = assertIs<TapeItem>(page.items.last())
+        assertFalse(tape.peeled)
+        assertTrue(tapes.toggleTapeAt(Pt(270.0, 200.0)))
+        assertTrue(tape.peeled)
+        assertTrue(tapes.toggleTapeAt(Pt(270.0, 200.0)))
+        assertFalse(tape.peeled)
+    }
+
+    @Test fun readingModePageNumberingPageStyleAndCanvasBackgroundUndoRedo() {
+        val noteEditor = openNote(4)
+        assertFalse(noteEditor.effectiveReadOnly)
+        noteEditor.toggleReadingMode()
+        assertTrue(noteEditor.effectiveReadOnly)
+        noteEditor.toggleReadingMode()
+        assertFalse(noteEditor.effectiveReadOnly)
+
+        val doc = noteEditor.session.note!!
+        noteEditor.panels.setBodyStartPage(2)
+        assertEquals(2, doc.bodyStartPage)
+        val numbering = PageNumbering(doc.pages.size, doc.bodyStartPage ?: 0)
+        assertEquals("i", numbering.displayLabel(0, byBody = true))
+        assertEquals("1", numbering.displayLabel(2, byBody = true))
+        noteEditor.replay(undo = true)
+        assertNull(doc.bodyStartPage)
+
+        noteEditor.panels.setPageStyle(allPages = true) { it.copy(template = PagePattern.GRID.id, pageColor = Rgba(251, 248, 239)) }
+        assertEquals(PagePattern.GRID.id, doc.style.template)
+        assertEquals(Rgba(251, 248, 239), doc.style.pageColor)
+        noteEditor.replay(undo = true)
+        assertNull(doc.style.template)
+
+        val canvasEditor = openCanvas()
+        val canvas = canvasEditor.session.canvas!!
+        canvasEditor.panels.setCanvasBackground { it.copy(pattern = PagePattern.DOTS, paperColor = Rgba(30, 30, 30)) }
+        assertEquals(PagePattern.DOTS, canvas.background.pattern)
+        assertEquals(Rgba(30, 30, 30), canvas.background.paperColor)
+        canvasEditor.replay(undo = true)
+        assertEquals(PagePattern.GRID, canvas.background.pattern)
+    }
+
+    @Test fun imageInsertAndCropAreUndoable() {
+        val editor = openNote(1)
+        val surf = CgSurfaceFactory.create(80, 40)
+        val pngData: NSData = try {
+            surf.fill(Rgba(120, 120, 120))
+            checkNotNull(UIImagePNGRepresentation(surf.image()))
+        } finally { surf.recycle() }
+        val bytes = ByteArray(pngData.length.toInt()).also { out ->
+            val src = pngData.bytes!!
+            platform.posix.memcpy(out.refTo(0), src, pngData.length)
+        }
+        assertTrue(IosImageInserter.insert(editor, bytes))
+        val page = editor.session.note!!.pages[0]
+        val img = assertIs<ImageItem>(page.items.single())
+        assertNull(img.part)
+
+        applyImageCrop(editor, img, 0.1, 0.1, 0.9, 0.9)
+        assertNotNull(img.part)
+        assertEquals(0.8, img.part!!.w, 0.001)
+        editor.replay(undo = true)
+        assertNull(img.part)
+    }
+
+    @Test fun richTextFormattingControlsWork() {
+        val editor = openNote(1)
+        val doc = editor.session.note!!
+        val images = PageImages(doc, false)
+        val surface = TextSurface(editor, pageSpace(1), images) { false }
+        try {
+            editor.invalidate = { images.invalidateFlow() }
+            editor.select(Tool.TEXT)
+            surface.configure()
+            assertTrue(surface.start(Pt(90.0, 90.0), true))
+            surface.view.insertText("Hello")
+            surface.view.selectAll(null)
+            surface.format("heading")
+            assertEquals(1, doc.flow.paragraphs.first().headingLevel)
+            surface.format("underline")
+            assertTrue(doc.flow.paragraphs.first().runs.all { it.style.underline })
+            surface.format("strike")
+            assertTrue(doc.flow.paragraphs.first().runs.all { it.style.strike })
+            surface.format("ordered")
+            assertEquals(com.xnotes.core.text.ListKind.ORDERED, doc.flow.paragraphs.first().list)
+            surface.format("check")
+            assertEquals(com.xnotes.core.text.ListKind.CHECK, doc.flow.paragraphs.first().list)
+            surface.format("code")
+            assertTrue(doc.flow.paragraphs.first().runs.all { it.style.code })
+            surface.format("quote")
+            assertNotNull(doc.flow.paragraphs.first().quote)
+            surface.format("table")
+            assertTrue(doc.flow.paragraphs.any { it.table != null })
+        } finally {
+            surface.close()
+            images.close()
+        }
+    }
+}
