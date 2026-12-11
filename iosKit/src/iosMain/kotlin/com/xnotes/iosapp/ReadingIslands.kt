@@ -1,7 +1,11 @@
 package com.xnotes.iosapp
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -632,6 +637,46 @@ private fun ReadingPageScrubber(
     val latestScrub by rememberUpdatedState(onScrub)
     val latestLetGo by rememberUpdatedState(onLetGo)
     val pageCaption = text("page_label")
+    val density = LocalDensity.current
+    val maxOvershootPx = with(density) { SliderSpringMath.MAX_OVERSHOOT_DP.dp.toPx() }
+    val targetFraction = if (lastIndex <= 0) 0f else (index / lastIndex.toFloat()).coerceIn(0f, 1f)
+
+    val animFraction = remember { Animatable(targetFraction) }
+    val animOvershootPx = remember { Animatable(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var movedDuringDrag by remember { mutableStateOf(false) }
+    var rawPointerX by remember { mutableStateOf<Float?>(null) }
+    var trackLeftPx by remember { mutableFloatStateOf(0f) }
+    var trackRightPx by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(targetFraction, dragging, movedDuringDrag, rawPointerX) {
+        val x = rawPointerX
+        if (dragging && x != null) {
+            val overshoot = SliderSpringMath.overshootPx(x, targetFraction, trackLeftPx, trackRightPx, maxOvershootPx)
+            if (movedDuringDrag) {
+                animFraction.snapTo(targetFraction)
+                animOvershootPx.snapTo(overshoot)
+            } else {
+                launch { animFraction.animateTo(targetFraction, animationSpec = sliderReleaseSpring()) }
+                launch { animOvershootPx.animateTo(overshoot, animationSpec = sliderReleaseSpring()) }
+            }
+        } else {
+            launch {
+                if (abs(animOvershootPx.value) > 0.05f) {
+                    animOvershootPx.animateTo(0f, animationSpec = sliderReleaseSpring())
+                } else {
+                    animOvershootPx.snapTo(0f)
+                }
+            }
+            launch {
+                if (abs(animFraction.value - targetFraction) > 1e-4f) {
+                    animFraction.animateTo(targetFraction, animationSpec = sliderReleaseSpring())
+                } else {
+                    animFraction.snapTo(targetFraction)
+                }
+            }
+        }
+    }
 
     Canvas(
         modifier
@@ -662,6 +707,11 @@ private fun ReadingPageScrubber(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
+                    trackLeftPx = insetPx
+                    trackRightPx = (size.width - insetPx).coerceAtLeast(insetPx + 1f)
+                    movedDuringDrag = false
+                    dragging = true
+                    rawPointerX = down.position.x
                     latestScrub(pageAt(down.position.x))
                     try {
                         while (true) {
@@ -669,9 +719,14 @@ private fun ReadingPageScrubber(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             change.consume()
                             if (!change.pressed) break
+                            movedDuringDrag = true
+                            rawPointerX = change.position.x
                             latestScrub(pageAt(change.position.x))
                         }
                     } finally {
+                        dragging = false
+                        movedDuringDrag = false
+                        rawPointerX = null
                         latestLetGo()
                     }
                 }
@@ -682,22 +737,28 @@ private fun ReadingPageScrubber(
         val trackWidth = (size.width - 2f * insetPx).coerceAtLeast(0f)
         val centerY = size.height / 2f
         val top = centerY - trackHeight / 2f
-        val fraction = if (lastIndex <= 0) 0f else (index / lastIndex.toFloat()).coerceIn(0f, 1f)
+        val overshoot = animOvershootPx.value
+        val trackExt = SliderSpringMath.trackExtensionPx(overshoot)
+        val railLeft = insetPx + trackExt.coerceAtMost(0f)
+        val railRight = (insetPx + trackWidth) + trackExt.coerceAtLeast(0f)
+        val railWidth = (railRight - railLeft).coerceAtLeast(0f)
+        val fraction = animFraction.value.coerceIn(0f, 1f)
+        val thumbX = insetPx + trackWidth * fraction + overshoot
+        val activeWidth = (thumbX - railLeft).coerceAtLeast(0f)
         val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
         drawRoundRect(
             color = palette.border,
-            topLeft = Offset(insetPx, top),
-            size = Size(trackWidth, trackHeight),
+            topLeft = Offset(railLeft, top),
+            size = Size(railWidth, trackHeight),
             cornerRadius = corner,
         )
         drawRoundRect(
             color = palette.text,
-            topLeft = Offset(insetPx, top),
-            size = Size(trackWidth * fraction, trackHeight),
+            topLeft = Offset(railLeft, top),
+            size = Size(activeWidth, trackHeight),
             cornerRadius = corner,
         )
-        val thumbX = insetPx + trackWidth * fraction
         val thumbRadius = thumbDiameter.toPx() / 2f
         drawCircle(color = palette.menu, radius = thumbRadius + Space.s2.toPx(), center = Offset(thumbX, centerY))
         drawCircle(color = palette.text, radius = thumbRadius, center = Offset(thumbX, centerY))

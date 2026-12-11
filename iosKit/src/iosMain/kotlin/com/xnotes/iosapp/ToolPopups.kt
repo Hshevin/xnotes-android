@@ -4,8 +4,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -23,9 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -477,26 +473,20 @@ private fun ColorPickerPopupSection(editor: InkEditor, palette: ToolbarPalette, 
 
 @Composable
 private fun ChannelSlider(label: String, value: Int, palette: ToolbarPalette, style: TextStyle, onChange: (Int) -> Unit) {
-    val fraction = (value / 255f).coerceIn(0f, 1f)
-    val latest by rememberUpdatedState(onChange)
-    BasicText("$label  $value", Modifier.padding(top = Space.s4), style = style.copy(fontSize = TextSize.body))
-    Box(
-        Modifier.fillMaxWidth().height(MinTouchTarget)
-            .pointerInput(Unit) {
-                fun at(x: Float) = ((x / size.width).coerceIn(0f, 1f) * 255f).roundToInt()
-                detectTapGestures { latest(at(it.x)) }
-            }
-            .pointerInput(Unit) {
-                fun at(x: Float) = ((x / size.width).coerceIn(0f, 1f) * 255f).roundToInt()
-                detectHorizontalDragGestures { change, _ -> change.consume(); latest(at(change.position.x)) }
-            }
-            .drawBehind {
-                val y = size.height / 2; val knob = MenuSize.knob.toPx() / 2
-                val left = knob; val right = size.width - knob; val x = left + (right - left) * fraction
-                drawLine(palette.fill, Offset(left, y), Offset(right, y), MenuSize.track.toPx(), StrokeCap.Round)
-                drawLine(palette.text, Offset(left, y), Offset(x, y), MenuSize.track.toPx(), StrokeCap.Round)
-                drawCircle(palette.text, knob, Offset(x, y))
-            },
+    val shown = value.coerceIn(0, 255)
+    val fraction = shown / 255f
+    BasicText("$label  $shown", Modifier.padding(top = Space.s4).clearAndSetSemantics {}, style = style.copy(fontSize = TextSize.body))
+    ElasticSliderTrack(
+        fraction = fraction,
+        trackColor = palette.fill,
+        activeColor = palette.text,
+        thumbColor = palette.text,
+        contentDesc = label,
+        stateDesc = shown.toString(),
+        rangeInfo = ProgressBarRangeInfo(shown.toFloat(), 0f..255f, 254),
+        onSetProgress = { onChange(it.roundToInt().coerceIn(0, 255)); true },
+        onDragFraction = { f -> onChange((f * 255f).roundToInt().coerceIn(0, 255)) },
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -908,41 +898,23 @@ private fun MarginEdgeSlider(
     var draggingPct by remember(percent) { mutableStateOf<Int?>(null) }
     val shown = draggingPct ?: percent
     val fraction = (shown / 100f).coerceIn(0f, 1f)
-    val latestCommit by rememberUpdatedState(onCommit)
-    Box(
-        Modifier.fillMaxWidth().height(MinTouchTarget)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                fun pctAt(x: Float) = ((x / size.width).coerceIn(0f, 1f) * 100f).roundToInt()
-                detectTapGestures { pos -> latestCommit(pctAt(pos.x)) }
-            }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                fun pctAt(x: Float) = ((x / size.width).coerceIn(0f, 1f) * 100f).roundToInt()
-                var last = percent
-                detectHorizontalDragGestures(
-                    onDragStart = { start -> last = pctAt(start.x); draggingPct = last },
-                    onDragCancel = { draggingPct = null },
-                    onDragEnd = { val final = draggingPct; draggingPct = null; if (final != null) latestCommit(final) },
-                ) { change, _ ->
-                    change.consume()
-                    last = pctAt(change.position.x)
-                    draggingPct = last
-                }
-            }
-            .semantics {
-                contentDescription = name
-                stateDescription = "$shown%"
-                progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), 0f..100f, 99)
-                setProgress { latestCommit(it.roundToInt().coerceIn(0, 100)); true }
-            }
-            .drawBehind {
-                val y = size.height / 2; val knob = MenuSize.knob.toPx() / 2
-                val left = knob; val right = size.width - knob; val x = left + (right - left) * fraction
-                drawLine(palette.fill, Offset(left, y), Offset(right, y), MenuSize.track.toPx(), StrokeCap.Round)
-                drawLine(palette.text, Offset(left, y), Offset(x, y), MenuSize.track.toPx(), StrokeCap.Round)
-                drawCircle(palette.text, knob, Offset(x, y))
-            },
+    ElasticSliderTrack(
+        fraction = fraction,
+        trackColor = palette.fill,
+        activeColor = palette.text,
+        thumbColor = palette.text,
+        contentDesc = name,
+        stateDesc = "$shown%",
+        rangeInfo = ProgressBarRangeInfo(shown.toFloat(), 0f..100f, 99),
+        onSetProgress = { onCommit(it.roundToInt().coerceIn(0, 100)); true },
+        onDragFraction = { f -> draggingPct = (f * 100f).roundToInt().coerceIn(0, 100) },
+        onCommitFraction = { f ->
+            val final = (f * 100f).roundToInt().coerceIn(0, 100)
+            draggingPct = null
+            onCommit(final)
+        },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -958,32 +930,20 @@ internal fun PercentSlider(
     onChange: (Int) -> Unit,
 ) {
     val shown = percent.roundToInt().coerceIn(min, max)
-    val fraction = ((shown - min).toFloat() / (max - min).coerceAtLeast(1)).coerceIn(0f, 1f)
-    val latest by rememberUpdatedState(onChange)
+    val span = (max - min).coerceAtLeast(1)
+    val fraction = ((shown - min).toFloat() / span).coerceIn(0f, 1f)
     BasicText("$label  $shown$unit", Modifier.padding(top = Space.s8).clearAndSetSemantics {}, style = style)
-    Box(
-        Modifier.fillMaxWidth().height(MinTouchTarget)
-            .pointerInput(min, max) {
-                fun at(x: Float) = (min + (x / size.width).coerceIn(0f, 1f) * (max - min)).roundToInt()
-                detectTapGestures { latest(at(it.x)) }
-            }
-            .pointerInput(min, max) {
-                fun at(x: Float) = (min + (x / size.width).coerceIn(0f, 1f) * (max - min)).roundToInt()
-                detectHorizontalDragGestures { change, _ -> change.consume(); latest(at(change.position.x)) }
-            }
-            .semantics {
-                contentDescription = label
-                stateDescription = "$shown$unit"
-                progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), min.toFloat()..max.toFloat(), (max - min - 1).coerceAtLeast(0))
-                setProgress { latest(it.roundToInt().coerceIn(min, max)); true }
-            }
-            .drawBehind {
-                val y = size.height / 2; val knob = MenuSize.knob.toPx() / 2
-                val left = knob; val right = size.width - knob; val x = left + (right - left) * fraction
-                drawLine(palette.fill, Offset(left, y), Offset(right, y), MenuSize.track.toPx(), StrokeCap.Round)
-                drawLine(palette.text, Offset(left, y), Offset(x, y), MenuSize.track.toPx(), StrokeCap.Round)
-                drawCircle(palette.text, knob, Offset(x, y))
-            },
+    ElasticSliderTrack(
+        fraction = fraction,
+        trackColor = palette.fill,
+        activeColor = palette.text,
+        thumbColor = palette.text,
+        contentDesc = label,
+        stateDesc = "$shown$unit",
+        rangeInfo = ProgressBarRangeInfo(shown.toFloat(), min.toFloat()..max.toFloat(), (max - min - 1).coerceAtLeast(0)),
+        onSetProgress = { onChange(it.roundToInt().coerceIn(min, max)); true },
+        onDragFraction = { f -> onChange((min + f * span).roundToInt().coerceIn(min, max)) },
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -998,33 +958,24 @@ private fun WidthSlider(label: String, value: Double, range: ClosedFloatingPoint
     val step = ToolConversions.WIDTH_STEP
     val number = if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()
     val name = text(label)
-    val fraction = ((value - range.start) / (range.endInclusive - range.start)).toFloat().coerceIn(0f, 1f)
-    val latest by rememberUpdatedState(onChange)
+    val span = (range.endInclusive - range.start).coerceAtLeast(1e-6)
+    val fraction = ((value - range.start) / span).toFloat().coerceIn(0f, 1f)
     BasicText("$name  $number", Modifier.padding(top = Space.s8).clearAndSetSemantics {}, style = style)
-    Box(
-        Modifier.fillMaxWidth().height(MinTouchTarget)
-            .pointerInput(range) {
-                fun at(x: Float) = range.start + (x / size.width).coerceIn(0f, 1f) * (range.endInclusive - range.start)
-                detectTapGestures { latest(at(it.x)) }
-            }
-            .pointerInput(range) {
-                fun at(x: Float) = range.start + (x / size.width).coerceIn(0f, 1f) * (range.endInclusive - range.start)
-                detectHorizontalDragGestures { change, _ -> change.consume(); latest(at(change.position.x)) }
-            }
-            .semantics {
-                contentDescription = name
-                stateDescription = number
-                progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), range.start.toFloat()..range.endInclusive.toFloat(),
-                    ((range.endInclusive - range.start) / step).roundToInt() - 1)
-                setProgress { latest(it.toDouble()); true }
-            }
-            .drawBehind {
-                val y = size.height / 2; val knob = MenuSize.knob.toPx() / 2
-                val left = knob; val right = size.width - knob; val x = left + (right - left) * fraction
-                drawLine(palette.fill, Offset(left, y), Offset(right, y), MenuSize.track.toPx(), StrokeCap.Round)
-                drawLine(palette.text, Offset(left, y), Offset(x, y), MenuSize.track.toPx(), StrokeCap.Round)
-                drawCircle(palette.text, knob, Offset(x, y))
-            },
+    ElasticSliderTrack(
+        fraction = fraction,
+        trackColor = palette.fill,
+        activeColor = palette.text,
+        thumbColor = palette.text,
+        contentDesc = name,
+        stateDesc = number,
+        rangeInfo = ProgressBarRangeInfo(
+            value.toFloat(),
+            range.start.toFloat()..range.endInclusive.toFloat(),
+            ((range.endInclusive - range.start) / step).roundToInt() - 1,
+        ),
+        onSetProgress = { onChange(it.toDouble()); true },
+        onDragFraction = { f -> onChange(range.start + f * span) },
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 

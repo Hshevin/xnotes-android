@@ -3,8 +3,6 @@ package com.xnotes.iosapp.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -18,10 +16,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -309,42 +305,20 @@ internal fun OptionSwitch(label: String, on: Boolean, onChange: (Boolean) -> Uni
 private fun TileSizeRow(current: TileSize, onPick: (TileSize) -> Unit) {
     val p = LocalHome.current
     val sizes = TileSize.entries
-    val latest by rememberUpdatedState(onPick)
     val fraction = current.ordinal.toFloat() / sizes.lastIndex.toFloat()
     Row(Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).padding(horizontal = Space.s12), verticalAlignment = Alignment.CenterVertically) {
         Label(text("opt_tile_size"), p.text, TextSize.bodyLarge, Modifier.weight(1f))
-        Box(
-            Modifier.width(148.dp).height(MinTouchTarget)
-                .pointerInput(Unit) {
-                    fun pickAt(x: Float) {
-                        val idx = ((x / size.width).coerceIn(0f, 1f) * sizes.lastIndex).roundToInt().coerceIn(0, sizes.lastIndex)
-                        latest(sizes[idx])
-                    }
-                    detectTapGestures { pickAt(it.x) }
-                }
-                .pointerInput(Unit) {
-                    fun pickAt(x: Float) {
-                        val idx = ((x / size.width).coerceIn(0f, 1f) * sizes.lastIndex).roundToInt().coerceIn(0, sizes.lastIndex)
-                        latest(sizes[idx])
-                    }
-                    detectHorizontalDragGestures { change, _ -> change.consume(); pickAt(change.position.x) }
-                }
-                .semantics {
-                    contentDescription = text("opt_tile_size")
-                    stateDescription = current.name
-                    progressBarRangeInfo = ProgressBarRangeInfo(current.ordinal.toFloat(), 0f..sizes.lastIndex.toFloat(), sizes.size - 2)
-                    setProgress { v -> latest(sizes[v.roundToInt().coerceIn(0, sizes.lastIndex)]); true }
-                }
-                .drawBehind {
-                    val y = size.height / 2
-                    val knob = MenuSize.knob.toPx() / 2
-                    val left = knob
-                    val right = size.width - knob
-                    val x = left + (right - left) * fraction
-                    drawLine(p.border, Offset(left, y), Offset(right, y), MenuSize.track.toPx(), StrokeCap.Round)
-                    drawLine(p.text, Offset(left, y), Offset(x, y), MenuSize.track.toPx(), StrokeCap.Round)
-                    drawCircle(p.text, knob, Offset(x, y))
-                },
+        com.xnotes.iosapp.ElasticSliderTrack(
+            fraction = fraction,
+            trackColor = p.border,
+            activeColor = p.text,
+            thumbColor = p.text,
+            contentDesc = text("opt_tile_size"),
+            stateDesc = current.name,
+            rangeInfo = ProgressBarRangeInfo(current.ordinal.toFloat(), 0f..sizes.lastIndex.toFloat(), sizes.size - 2),
+            onSetProgress = { v -> onPick(sizes[v.roundToInt().coerceIn(0, sizes.lastIndex)]); true },
+            onDragFraction = { f -> onPick(sizes[(f * sizes.lastIndex).roundToInt().coerceIn(0, sizes.lastIndex)]) },
+            modifier = Modifier.width(148.dp),
         )
     }
 }
