@@ -185,7 +185,7 @@ object AiProtocol {
     const val MAX_IMAGES = 6
 
     /** GET /models beside /chat/completions, under the same validated base URL. */
-    fun modelsEndpoint(raw: String): String = endpoint(raw).removeSuffix("/chat/completions") + "/models"
+    fun modelsEndpoint(raw: String): String = base(raw) + "/models"
 
     /** Model IDs from an OpenAI-style `{"data":[{"id":…}]}` list, deduplicated and sorted. */
     fun models(json: String): List<String> {
@@ -194,14 +194,19 @@ object AiProtocol {
             .distinct().sortedBy { it.lowercase() }.take(2000)
     }
 
-    fun endpoint(raw: String): String {
+    /** The validated base URL, without a pasted `/chat/completions` or `/responses` endpoint. */
+    fun base(raw: String): String {
         val uri = try { URI(raw.trim()) } catch (_: java.net.URISyntaxException) {
             throw IllegalArgumentException(AiText.t(AiMsg.ENDPOINT_INVALID))
         }
         require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null) { AiText.t(AiMsg.ENDPOINT_INVALID) }
-        val base = raw.trim().trimEnd('/')
-        return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        return raw.trim().trimEnd('/').removeSuffix("/chat/completions").removeSuffix("/responses")
     }
+
+    fun endpoint(raw: String): String = base(raw) + "/chat/completions"
+
+    /** Where [config]'s answers are requested, in the API its provider speaks. */
+    fun endpoint(config: AiConfig): String = base(config.url) + if (config.api() == AiApi.RESPONSES) "/responses" else "/chat/completions"
     fun request(model: String, messages: List<AiMessage>): JSONObject = request(AiConfig(model = model), messages)
 
     /**
@@ -242,7 +247,7 @@ object AiProtocol {
             items.put(JSONObject().put("role", message.role).put("content", content))
         }
         tail.forEach(items::put)
-        return JSONObject().put("model", model).put("stream", true).put(config.effectiveTokenField(), config.maxTokens.coerceIn(MIN_MAX_TOKENS, MAX_MAX_TOKENS)).put("messages", items)
+        return JSONObject().put("model", model).put("stream", true).put("stream_options", JSONObject().put("include_usage", true)).put(config.effectiveTokenField(), config.maxTokens.coerceIn(MIN_MAX_TOKENS, MAX_MAX_TOKENS)).put("messages", items)
             .also { body -> thinking?.keys()?.forEach { key ->
                 require(key !in AiThinking.RESERVED_REQUEST_KEYS) { AiText.t(AiMsg.CONFIG_THINKING_PAYLOAD_INVALID, config.effort, key) }
                 body.put(key, thinking.get(key))

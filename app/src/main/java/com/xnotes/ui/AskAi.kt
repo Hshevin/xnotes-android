@@ -149,6 +149,12 @@ private fun effortSummary(context: android.content.Context, level: String): Stri
     else -> level
 }
 
+private fun apiRes(api: String): Int = when (api) {
+    AiApi.CHAT -> R.string.ai_api_chat
+    AiApi.RESPONSES -> R.string.ai_api_responses
+    else -> R.string.ai_api_auto
+}
+
 private fun formatRes(format: String): Int = when (format) {
     AiThinking.OPENAI -> R.string.ai_format_openai
     AiThinking.OPENROUTER -> R.string.ai_format_openrouter
@@ -702,6 +708,7 @@ private fun AiProviderEditor(initial: AiProvider, isNew: Boolean, close: () -> U
     var error by remember { mutableStateOf("") }
     var newModel by remember { mutableStateOf("") }
     var formatMenu by remember { mutableStateOf(false) }
+    var apiMenu by remember { mutableStateOf(false) }
     var presetMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var configuringModel by remember { mutableStateOf<String?>(null) }
@@ -798,6 +805,20 @@ private fun AiProviderEditor(initial: AiProvider, isNew: Boolean, close: () -> U
                         label = { Text(stringResource(R.string.ai_provider_name)) }, supportingText = { Text(stringResource(R.string.ai_provider_name_hint)) })
                     OutlinedTextField(provider.url, { provider = provider.copy(url = it) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ai_settings_url)) }, singleLine = true)
                     OutlinedTextField(provider.key, { provider = provider.copy(key = it) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ai_settings_key)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    Box {
+                        Row(Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clip(MaterialTheme.shapes.small).clickable { apiMenu = true }.padding(horizontal = Space.s4),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            SettingsLabel(stringResource(R.string.ai_api), stringResource(R.string.ai_api_note), Modifier.weight(1f))
+                            Text(stringResource(apiRes(provider.api)), color = palette.text.toComposeColor(), fontSize = TextSize.body)
+                            Icon(XnotesIcons.chevronDown, null, Modifier.padding(start = Space.s4).size(16.dp), tint = palette.textDim.toComposeColor())
+                        }
+                        DropdownMenu(expanded = apiMenu, onDismissRequest = { apiMenu = false }) {
+                            AiApi.ALL.forEach { a ->
+                                DropdownMenuItem(text = { Text(stringResource(apiRes(a))) }, onClick = { provider = provider.copy(api = a); apiMenu = false },
+                                    trailingIcon = { if (a == provider.api) Icon(XnotesIcons.check, null, Modifier.size(16.dp)) })
+                            }
+                        }
+                    }
                 }
                 SettingsGroup(stringResource(R.string.ai_settings_models),
                     stringResource(R.string.ai_provider_models_note) + " " + stringResource(R.string.ai_models_saved_count, choices().size, AiProtocol.MAX_MODELS)) {
@@ -1346,6 +1367,57 @@ private fun AiComposer(sessions: AiSessions, chat: AiChat, modifier: Modifier, o
                         sessions.send(chat.id, AiMessage("user", prompt.trim(), screenshots.map { Base64.encodeToString(it, Base64.NO_WRAP) }, pdf = pdf), webSearch)
                         onSent()
                     }
+                }
+            }
+        }
+        AiUsageRow(chat)
+    }
+}
+
+/** 1234 → "1.2k", 12345 → "12.3k", 1234567 → "1.2M": a quiet reading under the composer. */
+private fun compactTokens(n: Long): String = when {
+    n < 1000 -> n.toString()
+    n < 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1fk", n / 1000.0)
+    else -> String.format(java.util.Locale.ROOT, "%.1fM", n / 1_000_000.0)
+}
+
+/**
+ * The chat's billed tokens and cache hit under the composer, as DSH's usage pill shows them; it moves
+ * as each request of a running answer ends, and a tap opens the breakdown. Hidden until a provider
+ * reports usage.
+ */
+@Composable
+private fun AiUsageRow(chat: AiChat) {
+    val palette = LocalPalette.current
+    val usage = chat.turns.mapNotNull { it.usage }.takeIf { it.isNotEmpty() }?.reduce(AiUsage::plus) ?: return
+    if (usage.isEmpty) return
+    var open by remember { mutableStateOf(false) }
+    // "+" while some request reported nothing, so a partial total never reads as the whole bill.
+    val total = stringResource(R.string.ai_usage_tokens, compactTokens(usage.total) + if (usage.missing > 0) "+" else "")
+    val label = usage.cacheHitPercent()?.takeIf { usage.cached > 0 }?.let { total + " · " + stringResource(R.string.ai_usage_cache_hit, it) } ?: total
+    val exact = java.text.NumberFormat.getIntegerInstance()
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Box {
+            Row(Modifier.heightIn(min = MinTouchTarget).clip(MaterialTheme.shapes.small).clickable(onClickLabel = stringResource(R.string.ai_usage_title)) { open = true }
+                .padding(horizontal = Space.s8), verticalAlignment = Alignment.CenterVertically) {
+                // Tabular digits keep the reading from shifting as it updates during an answer.
+                Text(label, color = palette.textDim.toComposeColor(), fontSize = TextSize.label, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+                Icon(XnotesIcons.chevronDown, null, Modifier.padding(start = Space.s4).size(12.dp), tint = palette.textDim.toComposeColor())
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                Column(Modifier.widthIn(min = 220.dp).padding(horizontal = Space.s16, vertical = Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+                    Text(stringResource(R.string.ai_usage_title), color = palette.text.toComposeColor(), fontSize = TextSize.body, fontWeight = FontWeight.Bold)
+                    @Composable fun line(name: Int, value: Long, indent: Boolean = false) = Row(Modifier.fillMaxWidth().padding(start = if (indent) Space.s12 else 0.dp)) {
+                        Text(stringResource(name), Modifier.weight(1f), color = (if (indent) palette.textDim else palette.text).toComposeColor(), fontSize = TextSize.label)
+                        Text(exact.format(value), color = palette.text.toComposeColor(), fontSize = TextSize.label, style = TextStyle(fontFeatureSettings = "tnum"))
+                    }
+                    line(R.string.ai_usage_input, usage.input)
+                    if (usage.cached > 0) line(R.string.ai_usage_cached, usage.cached, indent = true)
+                    line(R.string.ai_usage_output, usage.output)
+                    if (usage.reasoning > 0) line(R.string.ai_usage_reasoning, usage.reasoning, indent = true)
+                    HorizontalDivider(color = palette.border.toComposeColor())
+                    line(R.string.ai_usage_total, usage.total)
+                    if (usage.missing > 0) Text(pluralStringResource(R.plurals.ai_usage_missing, usage.missing, usage.missing), color = palette.textDim.toComposeColor(), fontSize = TextSize.label)
                 }
             }
         }

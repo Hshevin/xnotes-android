@@ -10,10 +10,14 @@ data class AiToolCall(val id: String, val name: String, val arguments: String)
 
 /**
  * One streamed completion: its text, reasoning to hand back alongside tool calls, and the calls.
- * [thinkingDropped] when it went without the chosen thinking level, which the model refuses.
+ * [items] are a Responses reply's output (reasoning, text, calls) to hand back in place of a Chat
+ * Completions assistant message. [thinkingDropped] when it went without the chosen thinking level,
+ * which the model refuses. [usage] is what the provider billed for it, null when it reported none;
+ * [truncated] when it stopped at the output limit.
  */
 data class AiReply(val content: String = "", val reasoning: String = "", val calls: List<AiToolCall> = emptyList(),
-                   val thinkingDropped: Boolean = false, val thinkingFallbackDetail: String = "")
+                   val thinkingDropped: Boolean = false, val thinkingFallbackDetail: String = "",
+                   val items: List<JSONObject> = emptyList(), val usage: AiUsage? = null, val truncated: Boolean = false)
 
 /** The provider rejected a request that offered tools: the model or API cannot take tool calls. */
 class AiToolsUnsupported(val status: Int, detail: String = "", val rawError: String = "") : IllegalStateException(AiConnection.httpFailure(status, detail))
@@ -30,9 +34,14 @@ class AiToolCallAssembler(private val limit: Int = AiProtocol.replyBudget(AiProt
     private val parts = sortedMapOf<Int, Part>()
     private val reasoning = StringBuilder()
     private var size = 0
+    private var usage: AiUsage? = null
+    private var truncated = false
 
     fun accept(chunk: JSONObject) {
-        val delta = chunk.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return
+        AiUsage.fromChat(chunk.optJSONObject("usage"))?.let { usage = it }
+        val choice = chunk.optJSONArray("choices")?.optJSONObject(0) ?: return
+        if (choice.opt("finish_reason") == "length") truncated = true
+        val delta = choice.optJSONObject("delta") ?: return
         (delta.opt("reasoning_content") as? String)?.let { grow(it.length); reasoning.append(it) }
         val calls = delta.optJSONArray("tool_calls") ?: return
         for (i in 0 until calls.length()) {
@@ -51,7 +60,8 @@ class AiToolCallAssembler(private val limit: Int = AiProtocol.replyBudget(AiProt
     fun grow(by: Int) { size += by; check(size <= limit) { AiText.t(AiMsg.ANSWER_TOO_LONG) } }
 
     fun reply(content: String) = AiReply(content, reasoning.toString(),
-        parts.entries.filter { it.value.name.isNotEmpty() }.map { (index, part) -> AiToolCall(part.id.ifEmpty { "call_$index" }, part.name, part.arguments.toString()) })
+        parts.entries.filter { it.value.name.isNotEmpty() }.map { (index, part) -> AiToolCall(part.id.ifEmpty { "call_$index" }, part.name, part.arguments.toString()) },
+        usage = usage, truncated = truncated)
 }
 
 /**
@@ -115,6 +125,9 @@ object AiWebTools {
     private fun function(name: String, description: String, properties: JSONObject, required: String) = JSONObject().put("type", "function").put("function",
         JSONObject().put("name", name).put("description", description)
             .put("parameters", JSONObject().put("type", "object").put("properties", properties).put("required", JSONArray().put(required))))
+
+    /** What the next request repeats of the turn that asked for [reply]'s calls, in the reply's own API. */
+    fun handback(reply: AiReply): List<JSONObject> = reply.items.ifEmpty { listOf(assistantMessage(reply)) }
 
     /** The assistant turn that asked for [reply]'s calls, as the next request must repeat it. */
     fun assistantMessage(reply: AiReply): JSONObject {

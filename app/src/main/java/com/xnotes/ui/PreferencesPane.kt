@@ -332,6 +332,18 @@ fun PreferencesPane(
             CheckRow(stringResource(R.string.pref_hide_page_borders), prefs.hidePageBorders) {
                 update(prefs.copy(hidePageBorders = it))
             }
+            FieldLabel(stringResource(R.string.number_display_mode))
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+                com.xnotes.core.model.PageNumberMode.entries.forEach { mode ->
+                    val isBody = mode == com.xnotes.core.model.PageNumberMode.BODY
+                    Chip(
+                        stringResource(if (isBody) R.string.number_body else R.string.number_absolute),
+                        prefs.showBodyPageNumbers == isBody,
+                    ) {
+                        update(prefs.copy(showBodyPageNumbers = isBody))
+                    }
+                }
+            }
             FieldLabel(stringResource(R.string.pref_side_margin_px, prefs.sideMargin.toInt()))
             Slider(
                 value = prefs.sideMargin.toFloat(),

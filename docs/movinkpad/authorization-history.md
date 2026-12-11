@@ -385,3 +385,19 @@
 ## 2026-11-27 导图节点整框书写与实时裁切
 
 - 用户要求「推送吧」：将本地 `master` 推送到 `origin/master`，包括本轮 `0b53a9a7`（节点整个框可书写、书写中实时裁切；JVM 3,940 项通过、仪器测试源码编译通过）、此前已在本地 `master` 上的 `d0f11302`（0.9.9beta3 版本准备）与本条记录。不新建远端分支，不打包、不安装、不发布 GitHub Release；前缓冲实时裁切待真机确认。
+
+## 2026-11-27 iPad 移植合入主线与 test17 安装
+
+- 用户同意 iPad 存储验收后把 `ipados` 合入本地 `master`（`76dac7d0`），并要求合并后打包安卓版、安装到平板测试：打包 `com.xnotes.movinkpad.branchtest.master` code 17 并安装到 MovinkPad Pro 14。不推送、不发布 GitHub Release。
+- 用户试用 test17 后回复「应该没问题，你推送吧」：将本地 `master`（含 iPad 移植合并、test17 记录与本条）推送到 `origin/master`。不推送 `ipados` 等其他分支，不发布 GitHub Release。
+
+## 2026-11-27 发布 0.9.9beta4
+
+- 用户要求「推送打包，安装到平板上并发布 beta4 release，release 文案让 neon 写一份先」：版本提高至 `0.9.9beta4`（versionCode 105，源码 `8ae3fe3b`），构建正式 ARM64 APK 并核验，覆盖安装到 MovinkPad Pro 14（原 0.9.9beta3），推送 `origin/master`，发布 GitHub 预发布版 `v0.9.9beta4`（附 APK 与 SHA256SUMS.txt，说明由 Gemini 4 Neon 撰写）。见 [发布记录](releases/release-0.9.9beta4-2026-11-27.md)。
+
+## 2026-11-27 页面跳转与页码显示同步：推送与 test18 打包
+
+- 用户要求「推送远端并打包，我看看」并记录打包耗时：基于 `3226e723` 在隔离工作树打包主线测试版 `com.xnotes.movinkpad.branchtest.master`（code 18，Release 签名与 16 KiB 对齐核验通过），记录 `--profile` 耗时拆解，并将本地 `master`（含 `6b8f6d0c`、`3226e723` 与本轮构建记录）推送到 `origin/master`。未安装到设备，不改动正式版，不发布 GitHub Release。见 [构建记录](test-builds/master-test18-2026-11-27.md)。
+- 用户随后要求「安装到平板上」：将 test18（`com.xnotes.movinkpad.branchtest.master`，code 18）覆盖安装到 MovinkPad Pro 14（原 test17 / code 17，首次安装时间不变），正式版未动。本次仅本地记录，未再推送。
+- 用户指出页面跳转子页上下分段顺序相反且「设当前页为正文第 1 页」不够像按钮，修复（`55295c50`）后要求「打debug包装上去，名字也不要用xnote，改成xnote-test吧」：在隔离工作树构建 Debug ARM64 包 `com.xnotes.movinkpad.branchtest.master`（code 19，应用名 `xnote-test`，沿用历史签名与 16 KiB 对齐核验通过，构建耗时 50 秒），并覆盖安装到 MovinkPad Pro 14（原 test18 / code 18，首次安装时间不变），正式版未动。本次未推送、未发布。
+- 用户随后要求「推送吧」：将本地 `master`（含 test18 安装记录 `92ab39fa`、左右顺序与按钮修正 `55295c50`、test19 安装记录 `fcd3f334` 及本条记录）推送到 `origin/master`。不新建远端分支，不打包、不安装、不发布 GitHub Release。

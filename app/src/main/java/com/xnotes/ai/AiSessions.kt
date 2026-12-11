@@ -368,6 +368,8 @@ class AiSessions(
                 var thinkingDiagnostic = ""
                 var toolsDiagnostic = ""
                 var rounds = 0
+                var usage: AiUsage? = null
+                var truncated = false
                 var lastSave = System.nanoTime()
                 val append: suspend (String) -> Unit = { chunk ->
                     withContext(scope.coroutineContext.minusKey(Job)) {
@@ -405,6 +407,10 @@ class AiSessions(
                         }
                         continue
                     }
+                    // Each request's bill joins the turn as it ends, so the chat's total moves while it answers.
+                    usage = (usage ?: AiUsage()) + (reply.usage ?: AiUsage.MISSING)
+                    truncated = reply.truncated
+                    update(id) { c -> c.copy(turns = c.turns.dropLast(1) + c.turns.last().copy(usage = usage)) }
                     if (reply.thinkingDropped) thinkingDropped = true
                     if (thinkingDiagnostic.isEmpty()) thinkingDiagnostic = reply.thinkingFallbackDetail
                     if (reply.calls.isEmpty() || choice != "auto") break
@@ -424,7 +430,7 @@ class AiSessions(
                         if (results[n] == null) results[n] = org.json.JSONObject().put("role", "tool").put("tool_call_id", call.id)
                             .put("content", "工具调用失败：" + AiText.t(AiMsg.WEB_TOOL_UNKNOWN))
                     }
-                    tail += AiWebTools.assistantMessage(reply)
+                    tail += AiWebTools.handback(reply)
                     // The next request withholds tools; the model is told why in the results it reads.
                     val messages = results.filterNotNull()
                     tail += if (rounds >= maxRounds) AiWebTools.withLimitNotice(messages, if (reader != null) AiPdfTools.LIMIT_NOTICE else AiWebTools.LIMIT_NOTICE) else messages
@@ -434,8 +440,8 @@ class AiSessions(
                 if (evidence.isNotEmpty()) update(id) { c ->
                     c.copy(turns = c.turns.dropLast(1) + c.turns.last().let { it.copy(user = it.user.copy(searchContext = evidence.joinToString("\n\n").take(AiWebTools.EVIDENCE_MAX))) })
                 }?.let { persist(it) }
-                check(chats[id]?.turns?.lastOrNull()?.answer?.isNotBlank() == true) { AiText.t(AiMsg.NO_TEXT_RETURNED) }
-                val notice = listOfNotNull(unsupported.ifEmpty { null }, AiText.t(AiMsg.THINKING_UNSUPPORTED).takeIf { thinkingDropped },
+                check(chats[id]?.turns?.lastOrNull()?.answer?.isNotBlank() == true) { AiText.t(if (truncated) AiMsg.TRUNCATED_BEFORE_ANSWER else AiMsg.NO_TEXT_RETURNED) }
+                val notice = listOfNotNull(AiText.t(AiMsg.ANSWER_TRUNCATED).takeIf { truncated }, unsupported.ifEmpty { null }, AiText.t(AiMsg.THINKING_UNSUPPORTED).takeIf { thinkingDropped },
                     failures.firstOrNull()?.let { AiText.t(AiMsg.WEB_TOOL_FAILED, it) }).joinToString(" · ")
                 finish(id, "已完成", AiProtocol.maskSecrets(notice, secrets),
                     AiProtocol.boundedError(AiProtocol.maskSecrets(thinkingDiagnostic.ifEmpty { toolsDiagnostic }, secrets)))
