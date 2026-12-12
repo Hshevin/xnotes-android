@@ -115,7 +115,7 @@ internal fun HomeMenu(onDismiss: () -> Unit, above: Boolean = false, width: Dp =
     val shape = RoundedCornerShape(HomeSize.sheetCorner)
     Popup(popupPositionProvider = remember(edge, above) { AnchorBelow(edge, above) }, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Column(
-            Modifier.width(width).heightIn(max = 420.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape)
+            Modifier.width(width).heightIn(max = 640.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape)
                 .verticalScroll(rememberScrollState()).padding(vertical = Space.s8),
             content = content,
         )

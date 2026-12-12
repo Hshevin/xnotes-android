@@ -181,7 +181,8 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
             is Labelled -> LabelText(editor, item, index)
             else -> return false
         }
-        return focus(next) { next.flow.endPos() }
+        // Asked for from a menu, which takes the keyboard with it as it goes.
+        return focus(next) { next.flow.endPos() }.also { refocus() }
     }
 
     private fun focus(next: TextTarget, textChanged: Boolean = false, position: () -> FlowPos): Boolean {

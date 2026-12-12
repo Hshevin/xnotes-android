@@ -26,6 +26,15 @@ class CgTextTest {
     }
 
     @Test
+    fun anEmojiOrAnAccentedLetterIsMeasuredOnceHoweverManyUnitsItTakes() {
+        for (whole in listOf("\uD83D\uDE00", "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67", "e\u0301")) {
+            val one = CgTextMeasurer.advances(whole, font)
+            assertTrue(one.first() > 0.0); assertTrue(one.drop(1).all { it == 0.0 })
+            assertEquals(3 * one.sum(), CgTextMeasurer.advances(whole.repeat(3), font).sum(), one.sum() * 0.1)
+        }
+    }
+
+    @Test
     fun measuringGrowsWithTextAndWrapsAtTheWidth() {
         val m = CgTextMeasurer
         val one = m.advances("a", font).sum()

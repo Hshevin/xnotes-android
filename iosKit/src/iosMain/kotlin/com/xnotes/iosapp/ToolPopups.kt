@@ -132,6 +132,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
     val width = when (popup) {
         ToolPopup.COLOR, ToolPopup.PEN -> 320.dp
         ToolPopup.SHAPE -> SHAPE_POPUP_WIDTH
+        ToolPopup.TEXT_BOX -> 340.dp
         else -> MenuSize.popupWidth
     }
     Popup(

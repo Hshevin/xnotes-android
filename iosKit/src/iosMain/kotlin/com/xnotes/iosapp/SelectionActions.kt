@@ -197,7 +197,7 @@ private fun StyleSheet(title: String, palette: ToolbarPalette, dismiss: () -> Un
     val shape = RoundedCornerShape(MenuSize.corner)
     Popup(remember(edge) { BelowAnchor(edge) }, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
         CompositionLocalProvider(LocalPanelPalette provides palette) {
-            Column(Modifier.width(MenuSize.popupWidth).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).padding(Space.s16),
+            Column(Modifier.width(340.dp).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).padding(Space.s16),
                 verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                 PanelText(title, Modifier.semantics { heading() }, weight = FontWeight.Medium)
                 content()

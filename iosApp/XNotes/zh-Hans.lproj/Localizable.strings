@@ -5,7 +5,7 @@
 "pages" = "页面";
 "layers" = "图层";
 "add_page" = "在后面加页";
-"duplicate" = "复制一页";
+"duplicate" = "创建副本";
 "delete" = "删除";
 "page_label" = "页";
 "delete_page_prompt" = "删除此页及其内容？可以撤销。";
@@ -58,7 +58,7 @@
 "selection_delete" = "删除";
 "selection_copy" = "复制";
 "selection_paste" = "粘贴";
-"selection_duplicate" = "复制一份";
+"selection_duplicate" = "创建副本";
 
 "home" = "首页";
 "split_workspace" = "分屏";

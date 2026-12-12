@@ -97,11 +97,19 @@ object CgTextMeasurer : TextMeasurer, BoxTextHost {
         return withSetter(text, font, null) { setter ->
             val line = checkNotNull(CTTypesetterCreateLine(setter, CFRangeMake(0, text.length.toLong())))
             try {
+                // Core Text has no sound offset inside an emoji or an accented letter: each is measured
+                // whole, and its first character takes the width, as Android's paint gives it.
+                val whole = NSString.create(string = text)
+                val widths = DoubleArray(text.length)
+                var start = 0
                 var previous = CTLineGetOffsetForStringIndex(line, 0, null)
-                DoubleArray(text.length) { index ->
-                    val next = CTLineGetOffsetForStringIndex(line, index + 1L, null)
-                    abs(next - previous).also { previous = next }
+                while (start < text.length) {
+                    val end = whole.rangeOfComposedCharacterSequenceAtIndex(start.toULong()).useContents { (location + length).toInt() }
+                    val next = CTLineGetOffsetForStringIndex(line, end.toLong(), null)
+                    widths[start] = abs(next - previous)
+                    previous = next; start = end
                 }
+                widths
             } finally { CFRelease(line) }
         }
     }
