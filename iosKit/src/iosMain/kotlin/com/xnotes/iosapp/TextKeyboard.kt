@@ -10,6 +10,8 @@ import kotlinx.cinterop.*
 import platform.CoreGraphics.*
 import platform.Foundation.*
 import platform.UIKit.*
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.native.ref.WeakReference
 
 private class Position(val index: Int, val owner: TextTarget?) : UITextPosition()
@@ -80,6 +82,7 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
     override fun markedTextRange() = nativeRange(input?.marked)
     override fun setSelectedTextRange(selectedTextRange: UITextRange?) {
         val range = selectedTextRange?.let(::flowRange) ?: return
+        if (input?.selection != range) surface.target?.breakTyping()
         input?.selection = range; input?.typingStyle = null; surface.selectionChanged()
     }
     override fun textInRange(range: UITextRange): String? {
@@ -89,7 +92,19 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
         val current = surface.target?.takeIf { !hidden && it.writable() } ?: return
         current.input.op(); surface.changed()
     }
-    override fun insertText(text: String) = edit { insertText(text) }
+    override fun insertText(text: String) {
+        val composing = input?.marked != null
+        if (!composing && text == "\n" && surface.commands.enter()) return
+        edit {
+            val at = selection.normalized().start
+            val para = flow.paragraphs.getOrNull(at.para)
+            val carry = if (text.endsWith('\n') && para != null && !(para.headingLevel > 0 && at.offset >= para.length))
+                typingStyle ?: FlowEditor(flow).charStyleAt(at) else null
+            insertText(text)
+            if (text.isNotEmpty()) typingStyle = carry
+            if (!composing) surface.commands.typed(text)
+        }
+    }
     override fun deleteBackward() = edit { deleteBackward() }
     override fun replaceRange(range: UITextRange, withText: String) {
         val replace = flowRange(range) ?: return
@@ -125,9 +140,15 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
         val current = surface.target ?: return null
         val start = index(position) ?: return null
         if (inDirection == UITextLayoutDirectionUp || inDirection == UITextLayoutDirectionDown) {
-            val local = current.caret(current.input.positionAt(start))?.let(surface::screen) ?: return null
+            val mark = current.caret(current.input.positionAt(start)) ?: return null
             val sign = if (inDirection == UITextLayoutDirectionUp) -1 else 1
-            val next = surface.hit(Pt(local.x, local.centerY + sign * offset * local.h)) ?: return null
+            val next = if (current is ObjectText) {
+                val dy = sign * offset * mark.rect.h
+                current.hit(mark.page, mark.rect.center + Pt(-sin(mark.turn) * dy, cos(mark.turn) * dy))
+            } else {
+                val local = surface.screen(mark)
+                surface.hit(Pt(local.x, local.centerY + sign * offset * local.h)) ?: return null
+            }
             return position(current.input.offsetOf(next))
         }
         return positionFromPosition(position, if (inDirection == UITextLayoutDirectionLeft) -offset else offset)
@@ -166,7 +187,14 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
 
     override fun copy(sender: Any?) { selectedTextRange()?.takeUnless { it.empty }?.let { UIPasteboard.generalPasteboard.string = textInRange(it) } }
     override fun cut(sender: Any?) { if (input?.selection?.collapsed == false) { copy(sender); externalChange(true) { deleteBackward() } } }
-    override fun paste(sender: Any?) { UIPasteboard.generalPasteboard.string?.let { externalChange(true) { insertText(it) } } }
+    override fun paste(sender: Any?) {
+        val text = UIPasteboard.generalPasteboard.string ?: return
+        externalChange(true) {
+            surface.target?.breakTyping()
+            edit { insertText(text) }
+            surface.target?.breakTyping()
+        }
+    }
     override fun selectAll(sender: Any?) { externalChange(false) { surface.settle(); setSelectedTextRange(span(0, count)) } }
     override fun canPerformAction(action: COpaquePointer?, withSender: Any?): Boolean = when (action?.let(::NSStringFromSelector)) {
         "copy:", "cut:" -> input?.selection?.collapsed == false
@@ -195,10 +223,16 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
                 "z" -> { surface.editor.replay(!shift); return }
             }
             if (key.charactersIgnoringModifiers == UIKeyInputEscape) {
+                if (surface.commands.slash != null || surface.commands.emoji != null) { surface.commands.dismiss(); return }
                 if (surface.slashMenuOpen) { surface.slashMenuOpen = false; return }
                 surface.finishEditing(); return
             }
             if (key.modifierFlags and (UIKeyModifierAlternate or UIKeyModifierCommand or UIKeyModifierControl) == 0L) {
+                if (!shift) when (key.charactersIgnoringModifiers) {
+                    UIKeyInputUpArrow -> if (surface.commands.step(-1)) return
+                    UIKeyInputDownArrow -> if (surface.commands.step(1)) return
+                    "\r", "\n" -> if (surface.commands.enter()) return
+                }
                 val direction = when (key.charactersIgnoringModifiers) {
                     UIKeyInputLeftArrow -> UITextLayoutDirectionLeft
                     UIKeyInputRightArrow -> UITextLayoutDirectionRight
@@ -214,6 +248,12 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
 
     private fun moveCaret(direction: Long, extend: Boolean) {
         val current = input ?: return
+        surface.target?.breakTyping()
+        if (!extend && (direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionRight) &&
+            (surface.target as? ItemText)?.stepMath(if (backwards(direction)) -1 else 1) == true) {
+            surface.selectionChanged()
+            return
+        }
         val previous = current.selection
         val pos = position(current.offsetOf(previous.end))
         val next = when {
@@ -254,7 +294,8 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
         touch = null
         val point = current.point()
         val previous = input?.takeIf { isFirstResponder() }; val oldCaret = previous?.selection?.end
-        if (selecting) surface.drag(point) else if (!surface.start(point, true)) return
+        if (selecting) surface.drag(point)
+        else if (!surface.start(down, true, point)) return
         val repeated = previous != null && previous === input && oldCaret == previous.selection.end
         if (current.tapCount >= 2u) input?.let { externalChange(false) { it.selection = wordRangeAt(it.flow, it.selection.end); surface.selectionChanged() } }
         if (selecting || repeated || current.tapCount >= 2u)

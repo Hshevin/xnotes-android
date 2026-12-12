@@ -342,20 +342,22 @@ private fun TapeBulkButton(
 
 @Composable
 private fun TextBoxPopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
+    val defaults = editor.tools.boxDefaults
+    val box = defaults.box
     PercentSlider(
         label = text("textbox_font_size"),
-        percent = editor.tools.textBoxFontSize,
+        percent = defaults.sizePt,
         min = 10,
         max = 48,
         palette = palette,
         style = style,
         unit = " pt",
-    ) { editor.tools.setTextBoxFontSize(it.toDouble()) }
-    SwitchRow("textbox_border", editor.tools.textBoxBordered, !editor.active, palette, style) {
-        editor.tools.setTextBoxBordered(!editor.tools.textBoxBordered)
+    ) { editor.tools.setBoxDefaults(defaults.copy(sizePt = it.toDouble())) }
+    SwitchRow("textbox_border", box.outlined, !editor.active, palette, style) {
+        editor.tools.setBoxDefaults(defaults.copy(box = box.copy(border = if (box.outlined) null else black, borderWidth = 1.5)))
     }
-    SwitchRow("textbox_fill", editor.tools.textBoxFilled, !editor.active, palette, style) {
-        editor.tools.setTextBoxFilled(!editor.tools.textBoxFilled)
+    SwitchRow("textbox_fill", box.fill != null, !editor.active, palette, style) {
+        editor.tools.setBoxDefaults(defaults.copy(box = box.copy(fill = if (box.fill == null) black.withAlpha(28) else null)))
     }
 }
 

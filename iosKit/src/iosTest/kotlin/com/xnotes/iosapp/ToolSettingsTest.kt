@@ -3,6 +3,10 @@ package com.xnotes.iosapp
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.*
+import com.xnotes.core.pal.FontFace
+import com.xnotes.core.text.TableBorders
+import com.xnotes.core.text.TableDefaults
+import com.xnotes.core.text.TableStyle
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.EraseMode
 import com.xnotes.core.tools.InkPalette
@@ -29,6 +33,22 @@ class ToolSettingsTest {
     @AfterTest fun cleanup() {
         editor?.releaseOwner(); fs.deleteRecursively(root)
         NSUserDefaults.standardUserDefaults.removePersistentDomainForName(suite)
+    }
+
+    @Test fun textAndTableDefaultsKeepColorsAlphaAndOptionalFields() {
+        val tools = ToolSettings(store)
+        val box = BoxDefaults(FontFace.SERIF, 19.25, Rgba(1, 2, 3), BoxStyle(Rgba(4, 5, 6, 7), black, 1.25, 11.0))
+        val table = TableDefaults(5, 4, TableStyle(3.0, black, 1.5, TableBorders.HORIZONTAL, true, true, Rgba(4, 5, 6, 7)))
+        tools.setBoxDefaults(box); tools.setTableDefaults(table)
+        tools.setCodeLanguage(tools.codeLanguages.last())
+        val again = ToolSettings(store)
+        assertEquals(box, again.boxDefaults); assertEquals(table, again.tableDefaults)
+        assertEquals(tools.codeLanguages.last(), again.codeLanguage)
+        again.setBoxDefaults(BoxDefaults()); again.setTableDefaults(TableDefaults())
+        again.setCodeLanguage("unknown")
+        val factory = ToolSettings(store)
+        assertEquals(BoxDefaults(), factory.boxDefaults); assertEquals(TableDefaults(), factory.tableDefaults)
+        assertEquals("plain", factory.codeLanguage)
     }
 
     @Test fun swatchesAreAndroidsFirstFiveForTheTheme() {
