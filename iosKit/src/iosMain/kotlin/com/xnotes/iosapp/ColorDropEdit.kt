@@ -21,7 +21,9 @@ internal class ColorDropEdit(
     private val layers = page?.layers ?: requireNotNull(canvas).layers
     private val layer = layers.activeId
     private val version = editor.revision
-    private val originals = (page?.items ?: requireNotNull(canvas).itemsIn(window)).filter(layers::editable)
+    private val originals = (page?.items ?: requireNotNull(canvas).itemsIn(window)).filter {
+        (it.layerId ?: DrawingLayers.DEFAULT) == layer
+    }
     private val snapshot = originals.deepCopyAll(CgTextMeasurer).also { items ->
         // General-purpose duplication covers a tape again. Colour drops have to see the current face.
         items.forEachIndexed { i, copy -> if (copy is TapeItem) copy.peeled = (originals[i] as TapeItem).peeled }
@@ -32,35 +34,56 @@ internal class ColorDropEdit(
     fun valid(): Boolean = editor.revision == version && !editor.active && !editor.effectiveReadOnly &&
         layers.activeId == layer && layers.writable && editor.session.note?.pages?.getOrNull(index) === page
 
+    private var lastArea: Probe.Enclosed? = null
+    private var lastLine: CanvasItem? = null
+    private var lastHint: ColorPreview? = null
+
+    private fun fillMap(cancelled: () -> Boolean) =
+        map ?: ColorDrop.map(snapshot, grid, cancelled)?.also { map = it }
+
+    // A drag has one colour and viewport. Only the final drop needs vector contours.
+    fun hint(pos: DropPosition, color: Rgba, superseded: () -> Boolean, cancelled: () -> Boolean): ColorPreview? {
+        if (!window.contains(pos.at)) return null
+        val line = ColorDrop.lineAt(snapshot, pos.at, 4.0 / zoom)
+        if (line != null) {
+            if (line === lastLine) return lastHint
+            if (superseded()) return null
+            lastLine = line
+            lastArea = null
+            val copy = line.deepCopy(CgTextMeasurer)
+            if (copy is TextItem) copy.rgba = color
+            else DrawStyle.of(copy)?.copy(color = color)?.applyTo(copy)
+            lastHint = pos.render(copy)
+            return lastHint
+        }
+        val fill = fillMap(cancelled) ?: return null
+        if (superseded()) return null
+        if (lastArea?.holds(fill.cellX(pos.at), fill.cellY(pos.at)) == true) return lastHint
+        val area = fill.probe(pos.at) as? Probe.Enclosed ?: return null
+        if (superseded()) return null
+        lastLine = null
+        lastArea = area
+        lastHint = pos.mask(grid, area, color)
+        return lastHint
+    }
+
     /** Called sequentially on a background dispatcher. No live item or mutable editor access here. */
     fun decide(at: Pt, color: Rgba, cancelled: () -> Boolean = { false }): DropAction {
         if (!window.contains(at)) return DropAction.None
         val reach = 4.0 / zoom
         ColorDrop.lineAt(snapshot, at, reach)?.let { return DropAction.Recolour(it) }
-        val fill = map ?: ColorDrop.map(snapshot, grid, cancelled)?.also { map = it } ?: return DropAction.None
+        val fill = fillMap(cancelled) ?: return DropAction.None
         if (cancelled()) return DropAction.None
         val smallHole = (6.0 / 25.4 * 132.0 / zoom * grid.scale).toInt()
         return ColorDrop.decide(snapshot, fill, at, color, reach, smallHole)
     }
 
-    fun preview(action: DropAction, color: Rgba): CanvasItem? = when (action) {
-        is DropAction.Recolour -> action.item.deepCopy(CgTextMeasurer).also { copy ->
-            if (copy is TextItem) copy.rgba = color
-            else DrawStyle.of(copy)?.copy(color = color)?.applyTo(copy)
-        }
-        is DropAction.AddFill -> action.fill
-        is DropAction.FillShape, is DropAction.Refill -> {
-            val shape = if (action is DropAction.FillShape) action.shape else (action as DropAction.Refill).fill
-            (shape.deepCopy(CgTextMeasurer) as ShapeItem).also { it.fillRgba = color.copy(a = shape.fillRgba?.a ?: 255) }
-        }
-        else -> null
-    }
-
     /** Resolve a probe only against its exact source items. One command covers any fills it replaces. */
     fun command(action: DropAction, color: Rgba): Command? {
         val items = page?.items ?: requireNotNull(canvas).items
-        fun original(copy: CanvasItem): CanvasItem? = originals.getOrNull(snapshot.indexOfFirst { it === copy })?.takeIf { item ->
-            layers.editable(item) && (canvas?.containsRef(item) ?: items.any { it === item })
+        fun original(copy: CanvasItem, anchor: Boolean = false): CanvasItem? = originals.getOrNull(snapshot.indexOfFirst { it === copy })?.takeIf { item ->
+            (if (anchor) (item.layerId ?: DrawingLayers.DEFAULT) == layer else layers.editable(item)) &&
+                (canvas?.containsRef(item) ?: items.any { it === item })
         }
         fun changed(item: CanvasItem, command: Command) =
             if (canvas == null) command else OnCanvas(canvas, command, listOf(item))
@@ -85,7 +108,7 @@ internal class ColorDropEdit(
             is DropAction.AddFill -> {
                 val gone = action.replaced.map { original(it) ?: return null }
                 val after = items.filterNot { item -> gone.any { it === item } }
-                val above = action.above?.let { original(it) ?: return null }
+                val above = action.above?.let { original(it, anchor = true) ?: return null }
                 val at = if (above == null) PageLayers.underText(after) else after.indexOfFirst { it === above } + 1
                 layers.adopt(action.fill)
                 if (canvas != null) {

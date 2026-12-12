@@ -60,6 +60,8 @@ class CgSurface internal constructor(
 
     internal val bytes get() = checkNotNull(CGBitmapContextGetData(backing.ref))
 
+    fun premultipliedRgba(): ByteArray = bytes.reinterpret<ByteVar>().readBytes(width * height * 4)
+
     fun image(): UIImage {
         val bitmap = checkNotNull(snapshot(false))
         return try { UIImage.imageWithCGImage(bitmap) } finally { CGImageRelease(bitmap) }

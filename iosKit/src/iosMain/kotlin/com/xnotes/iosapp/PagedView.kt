@@ -260,6 +260,9 @@ internal class PagedView(
             }
             override fun paper(page: Int) = places.getOrNull(page)
             override fun hasPage(page: Int) = page in places.indices
+            override fun stopMomentum() {
+                if (decelerating) setContentOffset(contentOffset, animated = false)
+            }
             override fun writable(page: Int) = doc.pages.getOrNull(page)?.layers?.writable == true
             override fun pageAt(content: Pt) = places.indexOfFirst { it.contains(content) }.takeIf { it >= 0 }
             private fun offset(page: Int) = Pt(places[page].x - frames[page].x, places[page].y - frames[page].y)

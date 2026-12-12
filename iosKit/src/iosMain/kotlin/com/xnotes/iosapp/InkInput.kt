@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
 internal interface InkSpace : PageSpace {
     val origin: Pt
     val density get() = 1.0
+    fun stopMomentum() {}
     fun paper(page: Int): Rect?
     fun night(page: Int): Boolean
     fun scrollForCaret(delta: Pt, bottomInset: Double) {}

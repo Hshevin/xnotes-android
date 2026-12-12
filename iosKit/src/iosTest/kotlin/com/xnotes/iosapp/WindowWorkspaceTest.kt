@@ -506,6 +506,61 @@ class WindowWorkspaceTest {
         assertFalse(left.canUndo || left.active)
     }
 
+    @Test fun lockedEdgesEncloseAndObscureWithoutBecomingEditable() = exercise {
+        for (kind in listOf(LiteKind.NOTE, LiteKind.CANVAS)) {
+            open(file("Locked-$kind", kind))
+            val model = window.focused.editor!!
+            val canvas = model.session.canvas
+            val page = model.session.note?.pages?.first()
+            val back = rectangle()
+            val locked = rectangle().also { it.locked = true; it.fillRgba = black }
+            for (item in listOf(back, locked)) if (canvas != null) canvas.add(item) else page!!.items.add(item)
+            fun edit() = ColorDropEdit(model, 0, Rect(0.0, 0.0, 240.0, 240.0), 1.0, 2.0)
+            assertFalse(edit().decide(Pt(25.0, 55.0), blue) is DropAction.Recolour)
+            back.locked = true
+            val drop = edit()
+            val decision = assertIs<DropAction.AddFill>(drop.decide(Pt(80.0, 80.0), blue))
+            assertNotNull(decision.above)
+            val change = assertNotNull(drop.command(decision, blue))
+            change.redo()
+            fun items() = canvas?.items ?: page!!.items
+            assertSame(decision.fill, items().last())
+            assertEquals(black, locked.fillRgba)
+            assertEquals(black, locked.strokeRgba)
+            change.undo()
+            assertEquals(2, items().size)
+            model.place(0f)
+            val pos = assertNotNull(model.dropSpace!!.dropPosition(Offset(200f, 320f), model.dropBounds, 0f))
+            val first = assertNotNull(drop.hint(pos, blue, { false }, { false }))
+            assertSame(first, drop.hint(pos.copy(at = Pt(60.0, 60.0)), blue, { false }, { false }))
+            assertNotNull(drop.hint(pos, blue, { false }, { false }))
+        }
+    }
+
+    @Test fun aWorkspaceLayoutChangeDiscardsPendingColourPreviews() = exercise {
+        open(file("First"))
+        val editor = window.focused.editor!!
+        editor.place(0f)
+        editor.session.note!!.pages.first().items.add(rectangle())
+        fun drag() {
+            assertTrue(window.colors.begin(blue))
+            window.colors.move(Offset(50f, 320f))
+            assertNotNull(window.colors.pointer)
+        }
+        drag()
+        window.openSide()
+        assertNull(window.colors.pointer)
+        drag()
+        window.rotate()
+        assertNull(window.colors.pointer)
+        drag()
+        window.swap()
+        finish()
+        assertNull(window.colors.preview)
+        assertNull(window.colors.pointer)
+        assertFalse(editor.canUndo)
+    }
+
     @Test fun freehandFillsStayOnTheActiveLayerAndOutdatedProbesCannotWriteOtherLayers() = exercise {
         for (kind in listOf(LiteKind.NOTE, LiteKind.CANVAS)) {
             open(file("Fill-$kind", kind))

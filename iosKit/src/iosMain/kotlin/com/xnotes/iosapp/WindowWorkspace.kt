@@ -138,6 +138,7 @@ internal class WindowWorkspace(
 
     private fun commit(next: List<WindowPane>, focus: WindowPane, strip: TabStrip? = null) {
         check(next.size in 1..2 && focus in next)
+        colors.cancelPreview()
         tabs.toolbar.capture()
         val removed = panes.filterNot { it in next }
         removed.forEach { pane -> pane.file?.let { tabs.rememberPage(it.path, it.page) } }
@@ -186,6 +187,7 @@ internal class WindowWorkspace(
 
     fun rotate() {
         if (!split || !canResize) return
+        colors.cancelPreview()
         stacked = !stacked
         defaults.setBool(stacked, layoutKey)
     }

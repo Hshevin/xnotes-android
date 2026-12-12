@@ -66,6 +66,7 @@ internal class CanvasView(
         override fun night(page: Int) = night
         override fun overlayInk(page: Int) = if (this@CanvasView.paper.luminance() > 0.5) black else white
         override fun hasPage(page: Int) = page == 0
+        override fun stopMomentum() = stopCoasting()
         override fun writable(page: Int) = doc.layers.writable
         override fun pageAt(content: Pt) = 0
         override fun toPage(page: Int, content: Pt) = content
