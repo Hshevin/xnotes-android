@@ -64,7 +64,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     TEXT_BOX(Tool.TEXT_BOX, XnotesIcons.textBox),
     MARKUP(Tool.MARKUP, XnotesIcons.markup),
     // Insert menu (paperclip, as on Android)
-    IMAGE(Tool.IMAGE, XnotesIcons.paperclip),
+    IMAGE("insert", XnotesIcons.paperclip, Tool.IMAGE),
     // History & utility buttons
     UNDO("undo", XnotesIcons.undo),
     REDO("redo", XnotesIcons.redo),

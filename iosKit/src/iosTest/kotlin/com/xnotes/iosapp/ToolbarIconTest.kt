@@ -40,7 +40,7 @@ class ToolbarIconTest {
             "text" to XnotesIcons.text,
             "text_box" to XnotesIcons.textBox,
             "markup" to XnotesIcons.markup,
-            "image" to XnotesIcons.paperclip,
+            "insert" to XnotesIcons.paperclip,
             "undo" to XnotesIcons.undo,
             "redo" to XnotesIcons.redo,
             "search_in_doc" to XnotesIcons.search,
