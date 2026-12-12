@@ -26,6 +26,7 @@ import com.xnotes.core.model.Arrange
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.model.TapePattern
 import com.xnotes.core.tools.ToolConversions
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.iosapp.home.HomeMenu
@@ -122,6 +123,7 @@ private fun MoreMenu(editor: InkEditor, edits: SelectionEdits, dismiss: () -> Un
     val look = edits.look
     HomeMenu(dismiss) {
         if (look.canRestyle || look.canFill) MenuRow(text("change_style"), XnotesIcons.palette, onClick = style)
+        if (edits.canReroute) MenuRow(text("connector_reroute"), XnotesIcons.magicWand) { dismiss(); edits.reroute() }
         if (look.canMirror) {
             MenuRow(text("mirror_left_right"), XnotesIcons.flipHorizontal) { dismiss(); edits.mirror(upsideDown = false) }
             MenuRow(text("mirror_upside_down"), XnotesIcons.flipVertical) { dismiss(); edits.mirror(upsideDown = true) }
@@ -166,10 +168,15 @@ private fun StylePopup(editor: InkEditor, edits: SelectionEdits, palette: Toolba
                     PanelCaption(text("caption_colour"))
                     ColorFlow { SwatchDots(editor, look.color, palette) { edits.restyle(it, null) } }
                 }
+                edits.tapePattern?.let { pattern ->
+                    PanelCaption(text("caption_pattern"))
+                    PanelSegmented(TapePattern.entries.map { text("tape_" + it.id) }, pattern.ordinal) { edits.setTapePattern(TapePattern.entries[it]) }
+                }
                 if (look.canFill) {
                     PanelCaption(text("caption_fill_colour"))
                     FillChoices(editor, look.color, look.fill?.withAlpha(255)?.takeIf { it != look.color?.withAlpha(255) }, palette) { edits.refill(it) }
                 }
+                edits.count?.let { CountRow(it.kind, it.n, it.range, palette, edits::setCount) }
                 if (look.canRestyle) {
                     val step = ToolConversions.WIDTH_STEP
                     PanelSlider(text("caption_thickness"), ((look.width ?: DrawStyle.MIN_WIDTH) / step).roundToInt(),
