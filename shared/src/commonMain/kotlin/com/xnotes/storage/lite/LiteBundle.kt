@@ -43,9 +43,17 @@ internal sealed class LiteBody {
 internal data class StoredAsset(val name: String, val file: Path, val stamp: Stamp)
 internal class Decoded(val body: LiteBody, val assets: List<StoredAsset>) {
     val documentId = body.documentId
-    val pdf = assets.singleOrNull { it.name == BundlePdf.ENTRY }
-    fun checkPdf() {
-        require(pdf == null || fileStamp(pdf.file) == pdf.stamp) { "Embedded PDF changed" }
+    @kotlin.concurrent.Volatile
+    private var pdfStamps = assets.filter { it.name == BundlePdf.ENTRY }.associate { it.file to it.stamp }
+
+    fun registerPdf(file: Path) {
+        pdfStamps = pdfStamps + (file to requireNotNull(fileStamp(file)))
+    }
+
+    fun checkPdf(snapshot: LiteBody) {
+        val file = (snapshot as? LiteBody.Note)?.doc?.pdfFile?.assetPath() ?: return
+        val expected = pdfStamps[file] ?: return
+        require(fileStamp(file) == expected) { "Embedded PDF changed" }
     }
 }
 

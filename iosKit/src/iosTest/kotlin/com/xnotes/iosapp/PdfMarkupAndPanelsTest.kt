@@ -43,8 +43,8 @@ class PdfMarkupAndPanelsTest {
             val page = doc.pages.first()
             editor.panels.toggleBookmark(page)
             editor.panels.updateBookmark(doc.bookmarks.single(), "Chapter")
-            editor.panels.add(false)
-            editor.panels.movePage(page, doc.pages.last())
+            editor.panels.add()
+            editor.panels.pages.move(listOf(page), doc.pages.size)
             assertEquals(1, doc.bookmarks.single().page)
             editor.panels.toggleBookmark(page)
             assertTrue(doc.bookmarks.isEmpty())
@@ -67,7 +67,7 @@ class PdfMarkupAndPanelsTest {
         session.use {
             val editor = InkEditor(it, SaveWorker.Inline) {}
             val note = it.note!!
-            editor.panels.add(false)
+            editor.panels.add()
             val marks = listOf(Bookmark(0, "One"), Bookmark(1, "Other"), Bookmark(0, "Two"))
             note.bookmarks.addAll(marks)
             editor.panels.toggleBookmark(note.pages.first())
@@ -119,7 +119,7 @@ class PdfMarkupAndPanelsTest {
             assertEquals(0.2, page.resolvedMargins(doc).left)
 
             // Quarter turn clockwise swaps width and height and rotates resolved margins
-            editor.panels.turnPage(1)
+            editor.panels.pages.turn(listOf(page), 1)
             assertEquals(origH, page.width, 1e-3)
             assertEquals(origW, page.height, 1e-3)
 

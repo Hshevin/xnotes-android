@@ -48,6 +48,7 @@ internal class PageImages(
     private val filterProvider: () -> IosPdfColorFilter = { IosPdfColorFilter.NONE },
     /** Small pictures keep their ruling at least one pixel wide. */
     private val thumbnail: Boolean = false,
+    private val forExport: Boolean = false,
 ) : AutoCloseable {
     private val lock = NSRecursiveLock()
     private inline fun <R> NSRecursiveLock.locked(block: () -> R): R {
@@ -87,13 +88,27 @@ internal class PageImages(
         drawing.layoutFlow(if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages, if (night) white else black)
     }
     private var pdf: PdfiumDocument? = null
+    private var pdfFile = doc.pdfFile
+
+    private fun syncPdfLocked() {
+        if (pdfFile == doc.pdfFile) return
+        pdf?.close()
+        pdf = null
+        pdfFile = doc.pdfFile
+        pdfCache.clear()
+        textCache.clear()
+        linkCache.clear()
+    }
+
     private fun openPdfLocked(): PdfiumDocument? {
         if (closed) return null
-        val file = doc.pdfFile ?: return null
+        syncPdfLocked()
+        val file = pdfFile ?: return null
         return pdf ?: Pdfium.openFile(file.toString())?.also { pdf = it }
     }
 
     fun pageText(index: Int): PageText? = lock.locked {
+        syncPdfLocked()
         if (closed) return@locked null
         val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
         val page = pages.getOrNull(index) ?: return@locked null
@@ -108,6 +123,7 @@ internal class PageImages(
     }
 
     fun pageLinks(index: Int): List<PdfiumLink> = lock.locked {
+        syncPdfLocked()
         if (closed) return@locked emptyList()
         val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
         val page = pages.getOrNull(index) ?: return@locked emptyList()
@@ -137,7 +153,7 @@ internal class PageImages(
             val renderer = raw.pageInk(night)
             renderer.scale(scale, scale)
             renderer.translate(-cover.x, -cover.y)
-            val items = if (upper == null) page.visibleItems else {
+            val items = if (forExport) page.visibleItems.forExport() else if (upper == null) page.visibleItems else {
                 val topIds = page.layers.entries.dropWhile { it.id != page.layers.activeId }.drop(1).map { it.id }.toSet()
                 page.visibleItems.filter { ((it.layerId ?: DrawingLayers.DEFAULT) in topIds) == upper }
             }
@@ -228,6 +244,7 @@ internal class PageImages(
 
     /** Returns true when [index] can be composed immediately without calling PDFium. */
     fun isBaseCached(index: Int, edge: Int): Boolean = lock.locked {
+        syncPdfLocked()
         if (closed) return@locked false
         val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
         val page = pages.getOrNull(index) ?: return@locked false
@@ -241,6 +258,7 @@ internal class PageImages(
 
     /** Returns true when all PDF region tiles intersecting [spec] are already cached in RAM. */
     fun isRegionCached(index: Int, spec: SharpTileSpec): Boolean = lock.locked {
+        syncPdfLocked()
         if (closed) return@locked false
         val pages = if (previewPages.isEmpty()) doc.pages else doc.pages + previewPages
         val page = pages.getOrNull(index) ?: return@locked false

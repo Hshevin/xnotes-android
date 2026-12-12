@@ -2,6 +2,7 @@ package com.xnotes.storage.lite
 
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.model.Document
+import com.xnotes.core.pal.asAssetFile
 import com.xnotes.core.util.CoreLock
 import com.xnotes.core.util.locked
 import okio.Path
@@ -34,6 +35,21 @@ class LiteSession internal constructor(
     // A restored model describes the private copy, not the original file's stored prefix.
     private var savedAssets = if (recovery == null) original.assets else emptyList()
     val dirty get() = lock.locked { refreshDirty() }
+    val editRevision get() = lock.locked { revision }
+
+    /** Immutable files here live through outstanding save snapshots and undo, until close. */
+    val pageAssets: Path get() = assets
+
+    fun adoptPagePdf(file: Path) = lock.locked {
+        check(!closed && file.parent?.parent == assets)
+        val doc = requireNotNull((original.body as? LiteBody.Note)?.doc)
+        original.registerPdf(file)
+        doc.pdfFile = file.asAssetFile()
+        doc.identity = com.xnotes.format.BundleIdentity(doc.identity.documentId)
+    }
+
+    fun writeExtract(source: Path, name: String, extracted: Document, checkActive: () -> Unit): Path =
+        store.extract(source, name, extracted, checkActive)
 
     /** A candidate opened before awaiting another editor must still represent the same file. */
     fun sourceIsCurrent(): Boolean = lock.locked {

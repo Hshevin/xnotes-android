@@ -207,7 +207,7 @@ class InkEditorTest {
             editor.toggleReadingMode()
             editor.gesture(PencilGesture.DOUBLE_TAP, PencilPreferredAction.SWITCH_ERASER)
             editor.replay(true)
-            editor.panels.deletePage(editor.session.note!!.pages.first())
+            editor.panels.pages.delete(listOf(editor.session.note!!.pages.first()))
             assertEquals(listOf(1, 0), counts())
             editor.toggleReadingMode()
             editor.gesture(PencilGesture.DOUBLE_TAP, PencilPreferredAction.SWITCH_ERASER)

@@ -72,22 +72,10 @@ object PdfImporter {
      * pages from [first] on. A page that doesn't load sizes itself after the page before it,
      * the first one after [before].
      */
-    fun pages(sizes: FloatArray, first: Int, dpi: Int, before: Page?): List<Page> {
-        val out = ArrayList<Page>(sizes.size / 2)
-        for (i in 0 until sizes.size / 2) {
-            val wPts = sizes[2 * i]
-            val hPts = sizes[2 * i + 1]
-            if (wPts < 1f || hPts < 1f) {
-                // A page that doesn't load (0x0), or one too small to see, takes the previous page's size
-                val (w, h) = (out.lastOrNull() ?: before)?.let { it.width to it.height }
-                    ?: PageSize.A4.pixels(com.xnotes.core.model.Orientation.PORTRAIT, dpi)
-                out.add(Page(w, h))
-                continue
-            }
-            out.add(Page(wPts / 72.0 * dpi, hPts / 72.0 * dpi, pdfPage = first + i))
-        }
-        return out
-    }
+    fun pages(sizes: FloatArray, first: Int, dpi: Int, before: Page?): List<Page> =
+        com.xnotes.edit.PageOps.pdfPages(List(sizes.size / 2) { i ->
+            sizes[2 * i].toDouble() to sizes[2 * i + 1].toDouble()
+        }, first, dpi, before)
 }
 
 /**

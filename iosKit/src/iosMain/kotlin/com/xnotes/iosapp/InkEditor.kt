@@ -76,7 +76,10 @@ internal class InkEditor(
     var onReopenTab: (() -> Unit)? = null
     var onToggleTabs: (() -> Unit)? = null
     val finger: Boolean get() = prefs.fingerDrawing
-    val hasPdf: Boolean get() = session.note?.let { doc -> doc.pdfFile != null && doc.pages.any { it.pdfPage != null } } == true
+    val hasPdf: Boolean get() {
+        revision
+        return session.note?.let { doc -> doc.pdfFile != null && doc.pages.any { it.pdfPage != null } } == true
+    }
     var warning by mutableStateOf<String?>(null); private set
     var notice by mutableStateOf<String?>(null)
     var canLeaveProtected by mutableStateOf(false); private set
@@ -241,12 +244,17 @@ internal class InkEditor(
         return !active
     }
 
-    fun editPanel(edit: () -> Command?): Boolean {
+    inline fun editPanel(edit: () -> Command?): Boolean {
         if (effectiveReadOnly || !preparePanelChange()) return false
-        edit()?.let { history.push(PanelCommand(it)) }; edited()
+        finishPanelEdit(edit())
+        return true
+    }
+
+    private fun finishPanelEdit(command: Command?) {
+        command?.let { history.push(PanelCommand(it)) }
+        edited()
         mapSession?.reprojectForLayersOrTheme()
         invalidate?.invoke()
-        return true
     }
     private var surfaces = 0
     private var released = false
@@ -416,16 +424,22 @@ internal class InkEditor(
         textSurface?.settle()
         mapSession?.controller?.settleForHistory()
         if (active || !(if (undo) canUndo else canRedo)) return
-        if ((if (undo) history.nextUndo else history.nextRedo) is PanelCommand) textSurface?.finishEditing()
+        val panelEdit = (if (undo) history.nextUndo else history.nextRedo) is PanelCommand
+        if (panelEdit) {
+            textSurface?.finishEditing()
+            pdfInteraction?.clear()
+        }
         selection?.clear()
         if (undo) history.undo() else history.redo()
         pdfInteraction?.refreshModels()
         mapSession?.syncAfterUndoRedo()
         edited(); invalidate?.invoke(); textSurface?.replayed()
+        if (panelEdit) search.pagesChanged()
     }
 
     private fun edited() {
         session.markEdited(); revision++
+        panels.pages.prune()
         historyCanUndo = history.canUndo; canRedo = history.canRedo
         canLeaveProtected = false; warning = null
     }

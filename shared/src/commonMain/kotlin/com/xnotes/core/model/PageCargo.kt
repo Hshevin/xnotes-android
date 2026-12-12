@@ -3,6 +3,7 @@ package com.xnotes.core.model
 import com.xnotes.core.audio.RecordingIds
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Pt
+import com.xnotes.core.pal.AssetFile
 import com.xnotes.core.pal.TextMeasurer
 
 /**
@@ -30,6 +31,32 @@ class PageCargo private constructor(
     var pdf: com.xnotes.core.pal.AssetFile? = null
 
     val size: Int get() = pages.size
+
+    /** Files to keep alive when a clipboard can outlive the session owning the originals. */
+    fun files(): Set<AssetFile> = buildSet {
+        addAll(templatePackages.values)
+        for (page in pages) for (item in page.items) when (item) {
+            is AudioItem -> add(item.audio.file)
+            is ImageItem -> add(item.image.file)
+            else -> Unit
+        }
+    }
+
+    /** Build an independent note. The supplied PDF contains just [pdfIndices], in order. */
+    fun extract(from: Document, source: AssetFile?, measurer: TextMeasurer, created: Long): Document {
+        require((source == null) == pdfIndices.isEmpty())
+        val note = Document(dpi = dpi, created = created, pdfFile = source, style = from.style,
+            margins = from.margins, newPageSize = from.newPageSize)
+        from.style.template?.let { key ->
+            from.templates[key]?.let { note.templates = mapOf(key to it) }
+            from.templatePackages[key]?.let { note.templatePackages = mapOf(key to it) }
+        }
+        note.pages.addAll(unpack(note, if (source == null) null else 0, measurer))
+        if (cover) note.pages.first().cover = true
+        note.bookmarks.addAll(bookmarks.map { it.copy() })
+        if (from.hasReferenceAnchors) note.enableReferenceAnchors()
+        return note
+    }
 
     /**
      * Fresh copies of the pages for [target], another note: each in its own look, sized to its

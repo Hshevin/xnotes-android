@@ -41,10 +41,9 @@ import com.xnotes.core.history.ReplaceMarkup
 import com.xnotes.core.history.CompositeCommand
 import com.xnotes.core.history.DeletePage
 import com.xnotes.core.history.EraseItems
+import com.xnotes.edit.PageOps
 import com.xnotes.core.history.History
 import com.xnotes.core.history.InsertItem
-import com.xnotes.core.history.MovePages
-import com.xnotes.core.history.ReshapePages
 import com.xnotes.core.history.RefillShapes
 import com.xnotes.core.history.RestyleItems
 import com.xnotes.core.model.Bookmark
@@ -59,8 +58,6 @@ import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageLayers
 import com.xnotes.core.model.PageMargins
-import com.xnotes.core.model.PageShape
-import com.xnotes.core.model.PageTurn
 import com.xnotes.core.model.PageSizeChoice
 import com.xnotes.core.model.PagePattern
 import com.xnotes.core.model.PageSize
@@ -83,7 +80,6 @@ import com.xnotes.core.search.SearchSession
 import com.xnotes.core.search.SearchText
 import com.xnotes.core.search.TypedText
 import com.xnotes.core.search.TypedTexts
-import com.xnotes.core.model.deepCopy
 import com.xnotes.core.model.snapshot
 import com.xnotes.core.model.fixedWriteSnapshot
 import com.xnotes.core.model.enableReferenceAnchors
@@ -6472,20 +6468,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         raw: String,
         kind: com.xnotes.core.util.DocumentKind,
     ): String {
-        val ext = kind.suffix
         val taken = browseChildren(treeUri, parentDocId).map { it.name.lowercase() }.toSet()
-        val base = com.xnotes.core.util.DocumentKind.stripSuffix(raw.trim()).trim()
-        if (base.isEmpty()) {
-            val stem = newNoteStem(taken)
-            if ("${stem.lowercase()}$ext" !in taken) return "$stem$ext"
-            var n = 1
-            while ("${stem.lowercase()}_$n$ext" in taken) n++
-            return "${stem}_$n$ext"
-        }
-        if ("${base.lowercase()}$ext" !in taken) return "$base$ext"
-        var n = 1
-        while ("${base.lowercase()}_$n$ext" in taken) n++
-        return "${base}_$n$ext"
+        return PageOps.uniqueName(raw, kind, taken) { newNoteStem(taken) }
     }
 
     /** A provider's returned URI is only a proposed target, never evidence that we own its contents. */
@@ -9320,10 +9304,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             applyStyleChange(prev, style, listOf(current))
             return
         }
-        val ref = pages.firstOrNull()
-        val (w, h) = if (ref != null) ref.width to ref.height else PageSize.A4.pixels(Orientation.PORTRAIT, state.document.dpi)
-        // The cover's design runs to the paper's edge, whatever margins the pages have.
-        val page = Page(w, h, style = style, margins = PageMargins(0.0, 0.0, 0.0, 0.0)).also { it.cover = true }
+        val page = PageOps.cover(state.document, style)
         controller.clearSelection()
         history.push(AddPage(state.document, page, 0).also { it.redo() })
         afterPageEdit()
@@ -9415,8 +9396,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         rebuildPdfSource()
         val pages = com.xnotes.platform.PdfImporter.pages(joined.sizes, joined.first, doc.dpi, doc.pages.getOrNull(index))
         val at = (index + 1).coerceIn(0, doc.pages.size)
-        val cmds = pages.mapIndexed { i, page -> AddPage(doc, page, at + i).also { it.redo() } }
-        history.push(CompositeCommand(cmds))
+        history.push(PageOps.insert(doc, at, pages))
         afterPageEdit()
         goToPage(at)
     }
@@ -9482,16 +9462,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /** Clear every item off the pages at [indices] but keep the pages and their backgrounds, as one undo step. */
     fun erasePages(indices: List<Int>) {
         val pages = indices.distinct().sorted().mapNotNull { pageAt(it) }
-        val removals = pages.flatMap { page -> page.items.map { page to it } }
-        if (removals.isEmpty()) {
+        val command = PageOps.erase(pages)
+        if (command == null) {
             message = appContext.getString(if (pages.size > 1) R.string.pages_already_empty else R.string.page_already_empty)
             return
         }
-        for (page in pages) {
-            page.items.clear()
-            state.invalidatePage(page)
-        }
-        history.push(EraseItems(removals))
+        for (page in pages) state.invalidatePage(page)
+        history.push(command)
         afterPageEdit()
     }
 
@@ -9576,15 +9553,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private fun landPages(pages: List<Page>, index: Int, marks: List<Bookmark>) {
         if (pages.isEmpty()) return
         val doc = state.document
-        var taken = doc.pages.flatMap { it.items }
-        for (page in pages) {
-            com.xnotes.core.model.Groups.refresh(page.items, taken)
-            taken = taken + page.items
-        }
         val firstAt = (index + 1).coerceIn(0, doc.pages.size)
-        val cmds = pages.mapIndexed { n, page -> AddPage(doc, page, firstAt + n).also { it.redo() } }
-        for (b in marks) doc.bookmarks.add(Bookmark(firstAt + b.page, b.label))
-        history.push(CompositeCommand(cmds))
+        history.push(PageOps.insert(doc, firstAt, pages, marks))
         afterPageEdit()
         goToPage(firstAt)
     }
@@ -9662,23 +9632,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         root: String, parentId: String, rawName: String, from: Document,
         cargo: com.xnotes.core.model.PageCargo, sourcePdf: java.io.File?,
     ): MadeFile? {
-        val note = Document(dpi = cargo.dpi, created = System.currentTimeMillis())
-        note.style = from.style
-        note.margins = from.margins
-        note.newPageSize = from.newPageSize
-        from.style.template?.let { key ->
-            from.templates[key]?.let { note.templates = note.templates + (key to it) }
-            from.templatePackages[key]?.let { note.templatePackages = note.templatePackages + (key to it) }
-        }
-        (settings.newNoteFlow ?: factoryFlow).applyTo(note.flow)
         val pdf = cargoPdf(cargo, sourcePdf)
         if (cargo.pdfIndices.isNotEmpty() && pdf == null) return null
-        note.pdfFile = pdf
-        val pages = cargo.unpack(note, if (pdf != null) 0 else null, textMeasurer)
-        if (cargo.cover) pages.firstOrNull()?.cover = true
-        note.pages.addAll(pages)
-        note.bookmarks.addAll(cargo.bookmarks.map { Bookmark(it.page, it.label) })
-        if(from.hasReferenceAnchors) note.enableReferenceAnchors()
+        val note = cargo.extract(from, pdf, textMeasurer, System.currentTimeMillis())
+        (settings.newNoteFlow ?: factoryFlow).applyTo(note.flow)
         val name = uniqueDocumentName(root, parentId, rawName, com.xnotes.core.util.DocumentKind.NOTE)
         val uri=createNoteFile(root,parentId,name,note,checkActive={if(importCancelled.get()) throw DocumentCodec.WriteCancelled()}) ?: return null
         return MadeFile(uri, name)
@@ -9790,14 +9747,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     /** The name Extract suggests for the pages at [indices]: the note's, then which pages or how many. */
     fun extractName(indices: List<Int>): String {
-        val picked = indices.distinct().sorted()
         val title = state.document.title
-        val run = picked.isNotEmpty() && picked.last() - picked.first() == picked.size - 1
-        return when {
-            picked.size == 1 -> appContext.getString(R.string.extract_name_page, title, picked[0] + 1)
-            run -> appContext.getString(R.string.extract_name_run, title, picked.first() + 1, picked.last() + 1)
-            else -> appContext.getString(R.string.extract_name_count, title, picked.size)
-        }
+        return PageOps.extractName(indices,
+            page = { appContext.getString(R.string.extract_name_page, title, it) },
+            range = { first, last -> appContext.getString(R.string.extract_name_run, title, first, last) },
+            count = { appContext.getString(R.string.extract_name_count, title, it) })
     }
 
     /**
@@ -9808,17 +9762,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val pages = state.document.pages
         val picked = indices.filter { it in pages.indices }.distinct().sorted()
         if (picked.isEmpty()) return
-        val clones = picked.map { pages[it].deepCopy(textMeasurer) }
-        var taken = pages.flatMap { it.items }
-        for (clone in clones) {
-            com.xnotes.core.model.Groups.refresh(clone.items, taken)
-            taken = taken + clone.items
-        }
-        // Adopted together, so ink tied to a recording on another copied page follows that copy.
-        com.xnotes.core.audio.RecordingIds.adopt(clones.flatMap { it.items }, pages.flatMap { it.items }, moves = true)
         val firstAt = picked.last() + 1
-        val cmds = clones.mapIndexed { n, clone -> AddPage(state.document, clone, firstAt + n).also { it.redo() } }
-        history.push(CompositeCommand(cmds))
+        history.push(PageOps.duplicate(state.document, picked, textMeasurer))
         clearPageSelection()
         afterPageEdit()
         goToPage(firstAt)
@@ -9829,9 +9774,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val pages = indices.distinct().sorted().mapNotNull { pageAt(it) }
         if (pages.isEmpty()) return
         pdfText.clear()
-        val before = pages.map { PageShape.of(it) }
-        for (page in pages) PageTurn.turn(page, state.document, turns)
-        history.push(ReshapePages(pages, before, pages.map { PageShape.of(it) }))
+        history.push(PageOps.turn(state.document, pages, turns))
         afterReshape(pages)
     }
 
@@ -9848,19 +9791,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      */
     fun resizePages(indices: List<Int>, choice: PageSizeChoice) {
         val all = indices.distinct().sorted().mapNotNull { pageAt(it) }
-        val plain = all.filter { it.pdfPage == null }
-        if (plain.size < all.size) message = appContext.getString(R.string.pdf_pages_keep_size)
-        val (w, h) = choice.pixels(state.document.dpi)
-        val pages = plain.filter { it.width != w || it.height != h || it.rooms.isNotEmpty() }
-        if (pages.isEmpty()) return
-        val before = pages.map { PageShape.of(it) }
-        for (page in pages) {
-            page.width = w
-            page.height = h
-            page.rooms = emptyList()
-        }
-        history.push(ReshapePages(pages, before, pages.map { PageShape.of(it) }))
-        afterReshape(pages)
+        if (all.any { it.pdfPage != null }) message = appContext.getString(R.string.pdf_pages_keep_size)
+        val command = PageOps.resize(state.document, all, choice) ?: return
+        history.push(command)
+        afterReshape(command.reshaped())
     }
 
     /** Lay the note out again round [pages], whose shape changed, and repaint them whole. */
@@ -9888,13 +9822,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             message = appContext.getString(R.string.err_keep_one_page)
             return
         }
-        val cmds = ArrayList<Command>()
-        for (i in targets) { // descending, so each removeAt index stays valid and DeletePage stores the original index
-            val page = pages[i]
-            cmds.add(DeletePage(state.document, page, i).also { it.redo() })
-            state.invalidatePage(page)
-        }
-        history.push(CompositeCommand(cmds))
+        val removed = targets.map { pages[it] }
+        history.push(PageOps.delete(state.document, targets))
+        for (page in removed) state.invalidatePage(page)
         clearPageSelection()
         afterPageEdit()
     }
@@ -9904,16 +9834,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * pages as they stand), as one undoable step. The cover stays first. True when the order changed.
      */
     fun movePages(moving: List<Page>, gap: Int): Boolean {
-        val pages = state.document.pages
-        val cover = pages.firstOrNull()?.takeIf { it.cover }
-        val carried = moving.filter { p -> p !== cover && pages.any { it === p } }
-        if (carried.isEmpty()) return false
-        val before = pages.toList()
-        val after = MovePages.order(before, carried, gap.coerceIn(if (cover != null) 1 else 0, before.size))
-        if (after == before) return false
         val viewed = viewedPage()
-        val cmd = MovePages(state.document, before, after)
-        cmd.redo()
+        val cmd = PageOps.move(state.document, moving, gap) ?: return false
         history.push(cmd)
         state.relayout()
         viewed?.let { (page, was) -> state.keepPageInPlace(page, was) }

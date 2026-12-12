@@ -85,7 +85,7 @@ class WindowWorkspaceTest {
         finish()
         val reader = window.focused.editor!!
         assertTrue(reader.readOnly)
-        writer.panels.add(copy = false)
+        writer.panels.add()
         assertEquals(1, writer.pageIndex())
         var problem: String? = "pending"
         window.renameTab(target!!, "Renamed.xnote") { problem = it }
@@ -374,7 +374,7 @@ class WindowWorkspaceTest {
         val a = file("A")
         open(b)
         open(a)
-        window.focused.editor!!.panels.add(copy = false)
+        window.focused.editor!!.panels.add()
         window.duplicateView(window.focused)
         finish()
         val writer = window.panes.first()

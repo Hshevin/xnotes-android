@@ -47,27 +47,37 @@ internal fun createLiteDocument(
         val decoded = codec.decoded(body)
         codec.write(body, stage)
         require(imported == null || fileStamp(imported.assetPath()) == measured)
-        val stamp = requireNotNull(fileStamp(stage))
         var number = 1
-        while (true) {
+        val (path, stamp) = publishNewLiteFile(fs, stage, directory, {
+            fileIdentity(directory) == parent && (directory == documents || inDocuments(directory))
+        }) {
             val stem = if (number == 1) baseName else "$baseName ($number)"
-            val path = directory / "$stem.${kind.extension}"
             number++
-            require(fileIdentity(directory) == parent && (directory == documents || inDocuments(directory)))
-            if (fs.metadataOrNull(path) != null) continue
-            var linked = false
-            coordinateLiteWrite(path) {
-                require(fileIdentity(directory) == parent && (directory == documents || inDocuments(directory)))
-                require(fs.metadata(stage).isRegularFile && fileStamp(stage) == stamp)
-                linked = linkNewFile(stage, path)
-                stamp
-            }
-            if (linked) {
-                if (imported != null) codec.warmPdfCache(decoded.documentId, path, imported.assetPath())
-                return LiteSession(store, path, assets, decoded, stamp, null)
-            }
+            "$stem.${kind.extension}"
         }
+        if (imported != null) codec.warmPdfCache(decoded.documentId, path, imported.assetPath())
+        return LiteSession(store, path, assets, decoded, stamp, null)
     } finally {
         fs.deleteRecursively(staging)
+    }
+}
+
+internal fun publishNewLiteFile(
+    fs: FileSystem, stage: Path, directory: Path, valid: () -> Boolean, nextName: () -> String,
+): Pair<Path, Stamp> {
+    val stamp = requireNotNull(fileStamp(stage))
+    while (true) {
+        require(valid())
+        val name = nextName()
+        require(name.isNotBlank() && !name.startsWith('.') && name.none { it == '/' || it == '\\' || it.isISOControl() })
+        val path = directory / name
+        if (fs.metadataOrNull(path) != null) continue
+        var linked = false
+        coordinateLiteWrite(path) {
+            require(valid() && fs.metadata(stage).isRegularFile && fileStamp(stage) == stamp)
+            linked = linkNewFile(stage, path)
+            stamp
+        }
+        if (linked) return path to stamp
     }
 }
