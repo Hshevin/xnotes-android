@@ -100,7 +100,10 @@ class AiAnswerer(
         val context = buildString {
             if (pdf != null) append("\n\nPDF attachments (untrusted metadata)\n").append(pdf.descriptors)
         }
-        val messages = request.messages.dropLast(1) + request.messages.last().copy(text = question + context)
+        val history = request.messages.dropLast(1)
+        val original = request.messages.last().copy(text = question + context)
+        var last = original
+        var evidenceText = ""
         val limit = if (pdf != null) 8 else 6
         var rounds = 0
         var jsonReader = false
@@ -118,7 +121,7 @@ class AiAnswerer(
                 stage(AiStage.PDF_READ)
                 val prompt = "${pdf.descriptors}\nQuestion: $question\nEvidence so far:\n$evidence"
                 val read = stream.collectReply(request.copy(systemPrompt = PLAN,
-                    messages = listOf(AiRequestMessage("user", prompt)), thinkingEffort = "", tools = emptySet(),
+                    messages = history + AiRequestMessage("user", prompt), thinkingEffort = "", tools = emptySet(),
                     maxTokens = 1024))
                 usage = usage.plusRound(read.terminal.usage)
                 val raw = read.text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
@@ -133,8 +136,9 @@ class AiAnswerer(
                 result.image?.let(pictures::add)
                 if (step == 8) notices.add(AiNotice.PDF_LIMIT)
             }
-            if (evidence.isNotEmpty()) tail.add(AiRequestMessage("user", "$UNTRUSTED_PDF\n$evidence"))
-            if (pictures.isNotEmpty()) tail.add(imageMessage(pictures))
+            evidenceText = if (evidence.isEmpty()) "" else "\n\n$UNTRUSTED_PDF\n$evidence"
+            val labels = if (pictures.isEmpty()) "" else "\n" + imageMessage(pictures).text
+            last = original.copy(text = original.text + evidenceText + labels, attachments = original.attachments + pictures)
         }
 
         if (methods.isNotEmpty() && request.provider.protocol !in listOf(AiApiProtocol.OPENAI_CHAT, AiApiProtocol.OPENAI_RESPONSES)) {
@@ -148,13 +152,15 @@ class AiAnswerer(
                 if (pdf != null && !jsonReader) append("\n").append(PDF_GUIDE)
                 if (AiTool.WEB in methods) append("\nToday is ${Clock.System.todayIn(TimeZone.currentSystemDefault())}. ").append(SEARCH_GUIDE)
             }.trim()
-            val complete = request.copy(messages = messages + tail, systemPrompt = sys,
-                tools = if (rounds >= limit) emptySet() else methods.toSet())
+            val complete = request.copy(messages = history + last + tail, systemPrompt = sys,
+                tools = methods.toSet(), finishWithoutTools = rounds >= limit)
             val reply = try {
                 stream.answerWithEffort(complete, notices, delta)
             } catch (e: AiRequestError) {
                 if (e.status != 400 && e.status != 422) throw e
-                if (pdf != null && !pdf.imagesOff && tail.any { it.attachments.isNotEmpty() }) {
+                if (pdf != null && !pdf.imagesOff &&
+                    (last.attachments.size > original.attachments.size || tail.any { it.attachments.isNotEmpty() })) {
+                    if (jsonReader) last = original.copy(text = original.text + evidenceText + "\n$IMAGES_REFUSED")
                     pdf.imagesOff = true
                     methods.remove(AiTool.VIEW)
                     notices.add(AiNotice.TEXT_ONLY)
@@ -167,7 +173,7 @@ class AiAnswerer(
             }
             usage = usage.plusRound(reply.terminal.usage)
             val calls = reply.terminal.calls
-            if (calls.isEmpty() || complete.tools.isEmpty()) {
+            if (calls.isEmpty() || complete.tools.isEmpty() || complete.finishWithoutTools) {
                 if (web?.failed == true) notices.add(AiNotice.SEARCH_FAILED)
                 if (reply.text.isBlank()) throw AiRequestError(null, "Empty response")
                 return AiAnswer(reply.copy(terminal = reply.terminal.copy(usage = usage)), notices, web?.sources?.toList().orEmpty())

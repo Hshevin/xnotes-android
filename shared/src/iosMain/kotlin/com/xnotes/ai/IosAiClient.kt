@@ -257,6 +257,7 @@ internal fun buildRequest(
     thinkingEffort: String = "",
     maxTokens: Int = provider.maxTokens,
     tools: Set<AiTool> = emptySet(),
+    finishWithoutTools: Boolean = false,
 ): AiPreparedRequest {
     val validated = validateBaseUrl(provider.baseUrl)
     val cleanModel = model.trim()
@@ -290,6 +291,7 @@ internal fun buildRequest(
     val body = when (provider.protocol) {
         AiApiProtocol.OPENAI_CHAT -> buildOpenAiChatBody(
             tools = tools,
+            finishWithoutTools = finishWithoutTools,
             provider = provider,
             host = validated.host,
             model = cleanModel,
@@ -300,6 +302,7 @@ internal fun buildRequest(
         )
         AiApiProtocol.OPENAI_RESPONSES -> buildOpenAiResponsesBody(
             tools = tools,
+            finishWithoutTools = finishWithoutTools,
             model = cleanModel,
             systemPrompt = systemPrompt,
             messages = messages,
@@ -326,6 +329,7 @@ internal fun buildRequest(
 
 private fun buildOpenAiChatBody(
     tools: Set<AiTool>,
+    finishWithoutTools: Boolean,
     provider: AiProviderConfig,
     host: String,
     model: String,
@@ -347,7 +351,7 @@ private fun buildOpenAiChatBody(
     }
     out.name(tokenField).value(maxTokens)
 
-    out.functions(tools, responses = false)
+    out.functions(tools, finishWithoutTools, responses = false)
     out.name("messages").beginArray()
     val sys = systemPrompt.trim()
     if (sys.isNotEmpty()) {
@@ -415,6 +419,7 @@ private fun buildOpenAiChatBody(
 
 private fun buildOpenAiResponsesBody(
     tools: Set<AiTool>,
+    finishWithoutTools: Boolean,
     model: String,
     systemPrompt: String,
     messages: List<AiRequestMessage>,
@@ -432,7 +437,7 @@ private fun buildOpenAiResponsesBody(
         out.name("instructions").value(sys)
     }
 
-    out.functions(tools, responses = true)
+    out.functions(tools, finishWithoutTools, responses = true)
     out.name("input").beginArray()
     for (msg in messages) {
         if (out.responseCalls(msg)) continue
@@ -877,7 +882,7 @@ private object NoopCallHandle : AiCallHandle {
 
 class IosAiClient : AiStream {
     override fun stream(request: AiAsk, onEvent: (AiStreamEvent) -> Unit): AiCallHandle = with(request) {
-        stream(provider, apiKey, model, systemPrompt, messages, thinkingEffort, maxTokens, tools, onEvent)
+        stream(provider, apiKey, model, systemPrompt, messages, thinkingEffort, maxTokens, tools, finishWithoutTools, onEvent)
     }
 
     fun stream(
@@ -889,6 +894,7 @@ class IosAiClient : AiStream {
         thinkingEffort: String = "",
         maxTokens: Int = provider.maxTokens,
         tools: Set<AiTool> = emptySet(),
+        finishWithoutTools: Boolean = false,
         onEvent: (AiStreamEvent) -> Unit,
     ): AiCallHandle {
         val prepared = try {
@@ -901,6 +907,7 @@ class IosAiClient : AiStream {
                 thinkingEffort = thinkingEffort,
                 maxTokens = maxTokens,
                 tools = tools,
+                finishWithoutTools = finishWithoutTools,
             )
         } catch (failure: Throwable) {
             onEvent(AiStreamEvent.Failed(failure.message ?: "Invalid request"))

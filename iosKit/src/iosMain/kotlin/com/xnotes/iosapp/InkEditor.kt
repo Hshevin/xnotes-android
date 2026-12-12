@@ -99,7 +99,19 @@ internal class InkEditor(
     var tapeDraw by mutableStateOf<TapeDrawController?>(null)
     var screenshot by mutableStateOf<ScreenshotController?>(null)
     var croppingImage by mutableStateOf<ImageItem?>(null)
-    var aiOpen by mutableStateOf(false)
+    val aiChat by lazy { sharedAiController.Chat(openLatest = false) }
+    var aiOpen by mutableStateOf(false); private set
+
+    fun showAi(open: Boolean) {
+        if (open != aiOpen) {
+            aiOpen = open
+            if (open) aiChat.offerDocument(this) else {
+                aiChat.discardEmptyDraft()
+                screenshotSession = null
+            }
+        }
+        aiCollapsed = false
+    }
     var aiCollapsed by mutableStateOf(false)
     var screenshotSession: String? = null
     var captureCurrentPageForAi: (() -> String?)? = null
@@ -235,6 +247,7 @@ internal class InkEditor(
 
     fun releaseOwner() {
         if (released) return
+        showAi(false)
         onFocus = null
         onReopenTab = null
         onToggleTabs = null

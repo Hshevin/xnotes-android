@@ -194,8 +194,8 @@ private fun ColumnScope.Viewer(
         BasicText(text("render_failed"), Modifier.padding(Space.s24), style = detailStyle)
         return
     }
-    key(dark, model) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        key(dark, model) {
             PanelHost(model, dark, nameStyle) {
                 UIKitView(
                     factory = {
@@ -232,17 +232,17 @@ private fun ColumnScope.Viewer(
                     },
                 )
             }
-            ScreenshotActionBar(model, dark)
-            EditorAiOverlay(model, dark, Modifier.align(Alignment.TopEnd))
-            ReadingIslandsOverlay(
-                filename = path.name.substringBeforeLast('.'),
-                editor = model,
-                dark = dark,
-                titleStyle = nameStyle,
-                backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
-                back = { if (!window.busy) model.save(back = true) },
-            )
         }
+        ScreenshotActionBar(model, dark)
+        EditorAiOverlay(model, dark, Modifier.align(Alignment.TopEnd))
+        ReadingIslandsOverlay(
+            filename = path.name.substringBeforeLast('.'),
+            editor = model,
+            dark = dark,
+            titleStyle = nameStyle,
+            backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
+            back = { if (!window.busy) model.save(back = true) },
+        )
     }
 }
 

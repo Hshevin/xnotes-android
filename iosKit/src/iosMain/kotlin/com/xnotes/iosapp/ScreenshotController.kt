@@ -236,11 +236,10 @@ internal class ScreenshotController(
 
     fun sendToAi() {
         val b64 = capturedBase64 ?: return
-        val controller = sharedAiController
+        val controller = editor.aiChat
         val id = editor.screenshotSession ?: controller.activeSessionId
         controller.attach(id, com.xnotes.ai.AiAttachment(base64Data = b64, label = text("ai_screenshot_tag")))
-        editor.aiOpen = true
-        editor.aiCollapsed = false
+        editor.showAi(true)
         editor.screenshotSession = null
         clear()
         editor.returnToPreviousTool()

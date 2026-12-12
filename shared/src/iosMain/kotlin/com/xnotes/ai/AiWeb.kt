@@ -91,23 +91,25 @@ internal class AiWeb(
             it.trim().also { term -> require(term.isNotEmpty() && term.prefixCodePoints(128) == term) }
         }.distinct()
         val original = question.replace(Regex("\\s+"), " ").trim().prefixCodePoints(128)
-        val results = linkedMapOf<String, String>()
-        for (query in terms) {
+        val ranked = terms.map { query ->
             val body = AiJsonBuilder().beginObject().name("query").value(query).name("count").value(10)
                 .name("need_content").value(false)
             if (original.isNotEmpty()) body.name("ori_question").value(original)
             val json = request(SearchService.SEARCH, body.endObject().toString())
-            for (row in requireNotNull(json.arrayOrNull("results")).elements) {
+            requireNotNull(json.arrayOrNull("results")).elements.take(10).mapNotNull { row ->
                 require(row is AiJsonObject)
                 val url = row.string("url")
-                if (!usableWebUrl(url) || url in results) continue
+                if (!usableWebUrl(url)) return@mapNotNull null
                 val title = row.string("title").take(300)
                 val date = row.string("date").take(40)
                 val summary = row.string("summary").ifBlank { row.string("snippet") }.take(800)
-                results[url] = "$title $date\n$url\n$summary"
-                if (results.size == 10) break
+                url to "$title $date\n$url\n$summary"
             }
-            if (results.size == 10) break
+        }
+        val results = linkedMapOf<String, String>()
+        for (rank in 0 until 10) for (group in ranked) {
+            val (url, snippet) = group.getOrNull(rank) ?: continue
+            if (url !in results && results.size < 10) results[url] = snippet
         }
         sources.addAll(results.keys)
         return results.values.joinToString("\n\n").ifBlank { "No usable results." }

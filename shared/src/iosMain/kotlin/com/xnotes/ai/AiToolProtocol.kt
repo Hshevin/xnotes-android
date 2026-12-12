@@ -15,8 +15,9 @@ enum class AiTool(val method: String, val description: String, vararg val parame
     val pdf get() = this == READ || this == SEARCH || this == VIEW
 }
 
-internal fun AiJsonBuilder.functions(methods: Set<AiTool>, responses: Boolean) {
+internal fun AiJsonBuilder.functions(methods: Set<AiTool>, finishWithoutTools: Boolean, responses: Boolean) {
     if (methods.isEmpty()) return
+    if (finishWithoutTools) name("tool_choice").value("none")
     if (responses) name("include").beginArray().value("reasoning.encrypted_content").endArray()
     name("tools").beginArray()
     for (method in methods) {

@@ -226,11 +226,18 @@ class AiToolsTest {
         assertEquals(128 * 2, "😀".repeat(129).prefixCodePoints(128).length)
     }
 
-    @Test fun toolBudgetsAreEnforcedAndFinalRequestHasNoTools() = runBlocking {
+    @Test fun toolBudgetsKeepDeclarationsButForbidFurtherCalls() = runBlocking {
         var posts = 0
         val web = SearchTransport { _, _, _ -> posts++; """{"results":[]}""" }
         val chat = stream { req, emit ->
-            if (req.tools.isEmpty()) {
+            if (req.finishWithoutTools) {
+                assertEquals(setOf(AiTool.WEB, AiTool.FETCH), req.tools)
+                for (protocol in listOf(AiApiProtocol.OPENAI_CHAT, AiApiProtocol.OPENAI_RESPONSES)) {
+                    val body = parseAiJsonObject(buildRequest(provider.copy(protocol = protocol), "key", "test",
+                        "", req.messages, tools = req.tools, finishWithoutTools = true).body)!!
+                    assertEquals("none", body.string("tool_choice"))
+                    assertEquals(2, body.arrayOrNull("tools")!!.size)
+                }
                 assertContains(req.messages.last().text, "limit reached")
                 answer(emit, "done")
             } else emit(AiStreamEvent.Done(null, List(6) { AiToolCall("$it", "web_search", """{"queries":["test"]}""") }))
@@ -253,6 +260,64 @@ class AiToolsTest {
         assertEquals(listOf("high", "", ""), requests.map { it.thinkingEffort })
         assertFailsWith<AiRequestError> { agent.answer(request.copy(thinkingEffort = "medium"), emptyList(), null) }
         assertEquals(4, requests.size)
+    }
+
+    @Test fun jsonPlannerUsesContextAndKeepsOneUserMessageEvenAfterImageRejection() = runBlocking {
+        val pdf = document()
+        val screenshot = AiAttachment(base64Data = "screenshot")
+        val history = listOf(AiRequestMessage("user", "the table"), AiRequestMessage("assistant", "on page 1"))
+        val followUp = question.copy(provider = provider.copy(protocol = AiApiProtocol.GEMINI),
+            messages = history + AiRequestMessage("user", "Explain it", listOf(screenshot)))
+        val chat = stream { req, emit ->
+            assertEquals(history, req.messages.dropLast(1))
+            val last = req.messages.last()
+            assertEquals("user", last.role)
+            assertContains(last.text, "Explain it")
+            when (requests.size) {
+                1 -> answer(emit, """{"tool":"pdf_view_page","attachment_id":"${pdf.id}","page":1}""")
+                2 -> answer(emit, """{"tool":"pdf_read","attachment_id":"${pdf.id}","start_page":1}""")
+                3 -> answer(emit, """{"tool":"done"}""")
+                4 -> {
+                    assertEquals(2, last.attachments.size)
+                    assertContains(last.text, "secret table 42")
+                    emit(AiStreamEvent.Failed("no images", 400))
+                }
+                else -> {
+                    assertEquals(listOf(screenshot), last.attachments)
+                    assertContains(last.text, "secret table 42")
+                    assertContains(last.text, "rejected")
+                    answer(emit, "answer")
+                }
+            }
+        }
+        val result = AiAnswerer(chat, files, noWeb).answer(followUp, listOf(pdf), null)
+        assertContains(result.notices, AiNotice.TEXT_ONLY)
+        assertEquals(5, requests.size)
+    }
+
+    @Test fun multiSearchInterleavesAllQueriesBeforeCappingResults() = runBlocking {
+        val asked = mutableListOf<String>()
+        val web = AiWeb(SearchTransport { _, _, body ->
+            val term = parseAiJsonObject(body)!!.string("query")
+            asked += term
+            (0..9).joinToString(",", """{"results":[""", "]}") { """{"url":"https://example.org/$term/$it"}""" }
+        }, "key", "compare")
+        val result = web.run(AiTool.WEB, parseAiJsonObject("""{"queries":["one","two","one"]}""")!!)
+        assertEquals(listOf("one", "two"), asked)
+        assertEquals(10, web.sources.size)
+        assertEquals("https://example.org/two/0", web.sources.elementAt(1))
+        assertContains(result.text, "https://example.org/two/4")
+    }
+
+    @Test fun oversizedSynchronousReplyStopsTheUnderlyingTransport() = runBlocking {
+        var cancelled = 0
+        val stream = AiStream { _, emit ->
+            emit(AiStreamEvent.TextDelta("a".repeat(2_000_001)))
+            emit(AiStreamEvent.Done(null))
+            object : AiCallHandle { override fun cancel() { cancelled++ } }
+        }
+        assertFailsWith<AiRequestError> { stream.collectReply(question) }
+        assertEquals(1, cancelled)
     }
 
     @Test fun interruptedReplyCancelsOnlyItsActiveTask() = runBlocking {

@@ -188,9 +188,10 @@ class Wave7FeaturesTest {
         val aiStore = IosAiStore(fs, aiDir, memKeys, searchKeys = TestAiSecrets())
         val ctrl = AiController(aiStore, IosAiClient(), dispatchMain = { it() })
 
+        val pane = ctrl.Chat()
         assertNull(ctrl.settings.activeProvider())
-        assertFalse(ctrl.send("Hello"))
-        assertNotNull(ctrl.liveError)
+        assertFalse(pane.send("Hello"))
+        assertNotNull(pane.liveError)
 
         val preset = AiProviderPresets.presets().first()
         ctrl.saveProvider(preset, "sk-test-secret-12345")
@@ -200,10 +201,10 @@ class Wave7FeaturesTest {
         val configText = fs.read(aiDir / "config.json") { readUtf8() }
         assertFalse("sk-test-secret-12345" in configText, "API key must never be stored in plaintext config.json")
 
-        val s1 = ctrl.newSession()
-        val s2 = ctrl.newSession()
+        val s1 = pane.newSession()
+        val s2 = pane.newSession()
         assertNotEquals(s1.id, s2.id)
-        assertEquals(s2.id, ctrl.activeSessionId)
+        assertEquals(s2.id, pane.activeSessionId)
         assertTrue(ctrl.sessions.isEmpty())
         assertTrue(aiStore.loadSessions().isEmpty())
 

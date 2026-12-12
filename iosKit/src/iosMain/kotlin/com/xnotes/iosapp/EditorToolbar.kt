@@ -198,8 +198,7 @@ internal fun EditorToolbar(
                     }
                 }
                 ToolbarIcon(ToolbarButton.AI, palette, chosen = editor.aiOpen, enabled = !editor.active) {
-                    editor.aiOpen = !editor.aiOpen
-                    if (editor.aiOpen) editor.aiCollapsed = false
+                    editor.showAi(!editor.aiOpen)
                 }
                 if (!isCanvas) {
                     ToolbarIcon(ToolbarButton.READING_MODE, palette, chosen = false, enabled = !editor.active) {
