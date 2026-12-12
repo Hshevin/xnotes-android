@@ -30,6 +30,11 @@ internal object Space {
 
 internal val MinTouchTarget = 48.dp
 
+internal object TabSize {
+    val regular = 200.dp
+    val compact = 60.dp
+}
+
 internal object ToolbarSize {
     val button = 52.dp
     /** Across the bar: one button with Android's 4 dp air on each side (`BarMetrics.thickness`). */

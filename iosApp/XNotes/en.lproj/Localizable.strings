@@ -785,6 +785,7 @@
 "pref_tabs" = "Open files in tabs";
 "reopen_tab" = "Reopen closed tab";
 "open_another" = "Open another file";
+"open_new_tab" = "Open file in new tab";
 "tab_unavailable" = "Couldn’t reopen this file. Check its location and any pending recovery.";
 "import_files" = "Import PDF or Word";
 "import_word" = "Import Word document";
@@ -810,7 +811,12 @@
 "tab_close_others" = "Close other tabs";
 "tab_close_right" = "Close tabs to the right";
 "tab_show_folder" = "Show in folder";
-"open_in_tab" = "Open in a tab";
+"tab_close_named" = "Close %1$s";
+"tab_show_here" = "Show here";
+"tab_current" = "%1$s, current tab";
+"tab_other_pane" = "%1$s, in the other pane";
+"tab_paired" = "%1$s, in a split with %2$s";
+"open_in_tab" = "Already open in a tab";
 "tray_add" = "Add to the bar";
 "tray_timer" = "Timer";
 "tray_pomodoro" = "Pomodoro";

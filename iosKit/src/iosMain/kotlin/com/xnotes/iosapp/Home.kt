@@ -1,7 +1,6 @@
 package com.xnotes.iosapp
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -106,14 +105,13 @@ private fun DocumentsHome(sceneId: String) {
         LocalWorkspace provides window,
     ) {
         TrayPreferences(window)
-        BoxWithConstraints(Modifier.fillMaxSize().background(palette.fill).windowInsetsPadding(WindowInsets.safeDrawing)) {
-            val extent = constraints
-            var drop by remember { mutableStateOf<Boolean?>(null) }
+        BoxWithConstraints(Modifier.fillMaxSize().tabShortcuts(window).background(palette.fill).windowInsetsPadding(WindowInsets.safeDrawing)) {
+            val tabDrag = remember(window) { TabDragState() }
             Column(Modifier.fillMaxSize()) {
                 window.importing?.let {
                     BasicText(text("import_title") + " · " + it, Modifier.padding(Space.s8), style = nameStyle, maxLines = 1)
                 }
-                if (window.showTabs) DocumentTabBar(window, palette, extent) { drop = it }
+                if (window.showTabs) DocumentTabBar(window, palette, tabDrag, this@BoxWithConstraints.maxWidth)
                 else if (window.showTray) {
                     Row(Modifier.fillMaxWidth().height(MinTouchTarget), horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically) {
@@ -122,7 +120,7 @@ private fun DocumentsHome(sceneId: String) {
                 }
                 val perPane = window.split && !window.singleBar
                 if (!perPane) WorkspaceToolbar(window, window.focused, nameStyle, dark)
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { tabDrag.panes = it.boundsInWindow() }) {
                     PaneLayout(window, palette) { pane ->
                         val editor = pane.editor
                         Column(Modifier.fillMaxSize()) {
@@ -140,16 +138,7 @@ private fun DocumentsHome(sceneId: String) {
                             }
                         }
                     }
-                    drop?.let { end ->
-                        val alignment = when {
-                            window.stacked -> if (end) Alignment.BottomCenter else Alignment.TopCenter
-                            end -> Alignment.CenterEnd
-                            else -> Alignment.CenterStart
-                        }
-                        val size = if (window.stacked) Modifier.fillMaxWidth().fillMaxHeight(0.5f)
-                            else Modifier.fillMaxHeight().fillMaxWidth(0.5f)
-                        Box(size.align(alignment).background(palette.text.copy(alpha = 0.15f)).border(Space.s2, palette.text))
-                    }
+                    TabDragOverlay(window, palette, tabDrag)
                 }
             }
             ColorTransferOverlay(window.colors)

@@ -34,11 +34,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xnotes.explorer.*
+import com.xnotes.iosapp.LocalWorkspace
+import com.xnotes.iosapp.PanelIconAction
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
+import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.storage.ios.IosDocumentEntry
 import kotlinx.datetime.TimeZone
 import kotlin.math.roundToInt
@@ -569,6 +573,10 @@ internal fun HomeHeader(state: HomeState) {
                 else -> Crumbs(state)
             }
         }
+        val window = LocalWorkspace.current
+        if (inExplorer && state.query == null && window != null && !window.hasDocument && window.canReopenTab) {
+            PanelIconAction(text("reopen_tab"), XnotesIcons.undo, window.canResize, ToolbarPalette.forTheme(p.sheet == Color.Black), window::reopen)
+        }
         if (state.pane == HomePane.FILES && state.query == null) {
             HomeIconButton(XnotesIcons.search, text("search_notes")) { state.query = ""; state.selected = emptySet() }
             Spacer(Modifier.width(Space.s4))
@@ -578,7 +586,6 @@ internal fun HomeHeader(state: HomeState) {
         }
         if (inExplorer) {
             LayoutSwitcher(state)
-            Spacer(Modifier.width(Space.s6))
             ViewOptionsButton(state)
         }
     }
@@ -639,15 +646,18 @@ private fun RowScope.SearchField(state: HomeState) {
 }
 
 @Composable
-private fun LayoutSwitcher(state: HomeState) {
+private fun LayoutSwitcher(state: HomeState) = BoxWithConstraints {
     val p = LocalHome.current
     val current = state.view.layout
     val shown = remember(state.prefs.switcherLayouts, current) {
         val base = state.prefs.switcherLayouts
         if (current in base) base else ExplorerLayout.entries.filter { it in base || it == current }
     }
+    // View options already includes every layout. Keep room for it and the folder title.
+    val reserved = HomeSize.headerButton + MinTouchTarget + Space.s6
+    if (maxWidth < reserved + HomeSize.switcherCell * shown.size) return@BoxWithConstraints
     val shape = RoundedCornerShape(HomeSize.tileCorner)
-    Row(Modifier.clip(shape).border(HomeSize.hairline, p.border, shape).background(p.sheet)) {
+    Row(Modifier.padding(end = Space.s6).clip(shape).border(HomeSize.hairline, p.border, shape).background(p.sheet)) {
         shown.forEach { layout ->
             val on = current == layout
             Box(
@@ -670,7 +680,7 @@ internal fun EntryTitle(
     modifier: Modifier = Modifier, weight: FontWeight? = null,
 ) {
     val name = shownName(entry, LocalHomeState.current.prefs.showExtensions)
-    val tabs = if (LocalHomeState.current.prefs.tabsEnabled) com.xnotes.iosapp.LocalWorkspace.current?.tabs else null
+    val tabs = if (LocalHomeState.current.prefs.tabsEnabled) LocalWorkspace.current?.tabs else null
     if (tabs?.keyOf(entry.path) == null) Label(name, fg, size, modifier, weight)
     else Row(modifier.semantics { contentDescription = name + ", " + text("open_in_tab") },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {

@@ -1,6 +1,7 @@
 package com.xnotes.iosapp
 
 import com.xnotes.core.geometry.Pt
+import com.xnotes.core.tabs.StripLayout
 import com.xnotes.core.tabs.TabStrip
 import com.xnotes.kio.Uuids
 import platform.Foundation.NSUserDefaults
@@ -66,14 +67,16 @@ class ReadingBehaviorTest {
 
     @Test fun draggingEitherTabOfAPairCountsThePairAsOneUnit() {
         val strip = TabStrip(listOf(1L, 2L, 3L, 4L), mapOf(1L to 2L), 1L, 2L)
+        val layout = StripLayout(0f, 0f, 0f, 100f, 100f)
+        val track = TabTrack(strip, layout, 400f)
         for (id in 1L..2L) {
-            val shifted = strip.dragged(id, 100f, 100f)
+            val shifted = track.reordered(id, 100f)
             assertEquals(listOf(3L, 1L, 2L, 4L), shifted.order)
-            assertEquals(strip, shifted.dragged(id, -100f, 100f))
-            assertEquals(strip, strip.dragged(id, 40f, 100f))
+            assertEquals(strip, TabTrack(shifted, layout, 400f).reordered(id, -100f))
+            assertEquals(strip, track.reordered(id, 40f))
         }
-        assertEquals(strip, strip.dragged(3L, -80f, 100f))
-        assertEquals(listOf(3L, 1L, 2L, 4L), strip.dragged(3L, -110f, 100f).order)
+        assertEquals(strip, track.reordered(3L, -80f))
+        assertEquals(listOf(3L, 1L, 2L, 4L), track.reordered(3L, -110f).order)
     }
     @Test fun simultaneousFingerCountCannotDropWhenTheFirstFingerStartsDrawing() {
         val sequence = TapContacts()

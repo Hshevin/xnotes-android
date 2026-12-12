@@ -167,7 +167,10 @@ internal fun AddToTray(window: WindowWorkspace, palette: ToolbarPalette) {
     Box {
         PanelIconAction(text("tray_add"), XnotesIcons.plus, window.canResize, palette) { tray.adding = true }
         if (tray.adding) HomeMenu({ tray.adding = false }) {
-            MenuRow(text("open_another"), XnotesIcons.folder) { tray.adding = false; window.homeAll() }
+            MenuRow(text(if (window.showTabs) "open_new_tab" else "open_another"), XnotesIcons.folder) {
+                tray.adding = false
+                window.homeAll(if (window.showTabs) window.focused.home.current else null)
+            }
             for (item in TrayItem.entries) MenuRow(item.title, item.icon, tray.has(item)) {
                 if (window.canResize) tray.toggle(item)
             }

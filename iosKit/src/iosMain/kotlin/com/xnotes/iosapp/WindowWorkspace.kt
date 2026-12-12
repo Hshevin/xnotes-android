@@ -96,6 +96,7 @@ internal class WindowWorkspace(
     val singleBar get() = !stacked && split && panes.all { it.editor != null }
     val hasDocument get() = panes.any { it.editor != null }
     val showTabs get() = prefs.tabsEnabled && !tabs.hidden && hasDocument
+    val canReopenTab get() = prefs.tabsEnabled && tabs.closed.isNotEmpty()
     val showTray get() = hasDocument && tray.items.isNotEmpty()
     val trayHost get() = if (showTabs || showTray) null else focused.editor ?: panes.firstNotNullOfOrNull { it.editor }
     val hideTools get() = showTray && tray.has(com.xnotes.core.tray.TrayItem.HIDE_TOOLBAR) && tray.toolbarHidden
@@ -138,18 +139,25 @@ internal class WindowWorkspace(
         if (!prefs.tabsEnabled) tabs.keepVisible()
     }
 
+    private fun rememberPages(views: List<WindowPane>) {
+        if (!prefs.tabsEnabled) return
+        for (pane in views) {
+            // Two views of one document share a tab. Resume the view the user was reading.
+            if (pane !== focused && pane.path == focused.path) continue
+            pane.file?.let { tabs.rememberPage(it.path, it.page) }
+        }
+    }
+
     fun rememberPosition() {
         val showing = panes.mapNotNull { it.file }
         fun remember(key: String, tab: FileTab?) {
             if (tab == null) last.clear(key)
-            else {
-                last.save(key, tab.path, tab.page, tab.id)
-                if (prefs.tabsEnabled) tabs.rememberPage(tab.path, tab.page)
-            }
+            else last.save(key, tab.path, tab.page, tab.id)
         }
         remember(scene, showing.firstOrNull())
         // Retain even a canvas path for recovery checks. Only a pair of paged notes reopens together.
         remember(secondary, showing.getOrNull(1))
+        rememberPages(panes)
     }
 
     private fun commit(next: List<WindowPane>, focus: WindowPane, strip: TabStrip? = null) {
@@ -157,7 +165,7 @@ internal class WindowWorkspace(
         colors.cancelPreview()
         tabs.toolbar.capture()
         val removed = panes.filterNot { it in next }
-        removed.forEach { pane -> pane.file?.let { tabs.rememberPage(it.path, it.page) } }
+        rememberPages(removed)
         strip?.let(tabs::apply)
         panes = next
         if (!hasDocument) { tray.preferencesOpen = false; tray.adding = false }
@@ -248,15 +256,18 @@ internal class WindowWorkspace(
 
     fun open(pane: WindowPane, path: Path, recovery: LiteRecovery? = null) {
         if (pane !in panes) return
+        runChange { openFile(pane, path, recovery) }
+    }
+
+    /** Activating a file in Home or Files brings back its tab group, unless targeting a specific pane. */
+    private suspend fun openFile(pane: WindowPane, path: Path, recovery: LiteRecovery? = null, supplied: LiteOpen.Opened? = null) {
         val existing = tabs.keyOf(path)
-        runChange {
-            val old = existing?.let(tabs::get)
-            if (existing != null && !split && recovery == null && prefs.tabsEnabled) {
-                // An explicit Home selection is still valid when a saved partner has disappeared.
-                if (realize(tabs.strip.select(existing)) != Outcome.UNAVAILABLE) return@runChange
-            }
-            replace(pane, path, old?.page ?: 0, recovery = recovery, pageOwner = old?.id)
+        val old = existing?.let(tabs::get)
+        if (existing != null && !split && recovery == null && supplied == null && prefs.tabsEnabled) {
+            // Explicitly choosing this file is still valid when its saved partner has disappeared.
+            if (realize(tabs.strip.select(existing)) != Outcome.UNAVAILABLE) return
         }
+        replace(pane, path, old?.page ?: 0, recovery = recovery, supplied = supplied, pageOwner = old?.id)
     }
 
     fun duplicateView(pane: WindowPane) {
@@ -327,8 +338,8 @@ internal class WindowWorkspace(
             val current = pane.editor
             val sameFile = !append && recovery == null && current != null && pane.path == path &&
                 current.session.documentId == opened.session.documentId
-            if (sameFile && current != null && (!awaitWorkspaceEditors(listOf(current)) || disposed)) return false
-            if (sameFile && current != null && restoreMap == null && current.session.sourceIsCurrent()) {
+            if (sameFile && (!awaitWorkspaceEditors(listOf(current)) || disposed)) return false
+            if (sameFile && restoreMap == null && current.session.sourceIsCurrent()) {
                 pane.returnTo = returnTo
                 current.session.note?.pages?.getOrNull(page)?.let {
                     current.panels.page = it
@@ -425,8 +436,7 @@ internal class WindowWorkspace(
                 else -> {
                     val supplied = owned
                     owned = null
-                    val tab = tabs.keyOf(path)?.let(tabs::get)
-                    replace(pane, path, tab?.page ?: 0, supplied = supplied, pageOwner = tab?.id)
+                    openFile(pane, path, supplied = supplied)
                 }
             }
         } finally {
@@ -512,7 +522,16 @@ internal class WindowWorkspace(
         }
     }
 
-    fun changeTabs(next: TabStrip) {
+    fun dropTab(landing: TabLanding) {
+        if (!showTabs || !canResize || tabs.strip != landing.source) return
+        when (landing.action) {
+            TabDrop.SWAP -> swap()
+            TabDrop.REPLACE -> changeTabs(landing.next)
+            TabDrop.OPEN -> changeTabs(landing.next, evenSplit = true)
+        }
+    }
+
+    fun changeTabs(next: TabStrip, evenSplit: Boolean = false) {
         if (!prefs.tabsEnabled || busy || next == tabs.strip) return
         if (next.order.any { tabs[it] == null }) return
         if (next.shown == tabs.strip.shown) {
@@ -522,12 +541,16 @@ internal class WindowWorkspace(
             return
         }
         runChange {
-            if (realize(next) == Outcome.UNAVAILABLE) focused.say(text("tab_unavailable"))
+            when (realize(next)) {
+                Outcome.UNAVAILABLE -> focused.say(text("tab_unavailable"))
+                Outcome.APPLIED -> if (evenSplit) { ratio = 0.5f; saveRatio() }
+                Outcome.BLOCKED -> Unit
+            }
         }
     }
 
     fun reopen() {
-        if (!prefs.tabsEnabled || tabs.closed.isEmpty()) return
+        if (!canReopenTab) return
         runChange {
             for (ref in tabs.closed) {
                 when (realize(null, ref)) {

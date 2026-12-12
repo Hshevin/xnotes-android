@@ -785,6 +785,7 @@
 "pref_tabs" = "在标签页中打开文件";
 "reopen_tab" = "重新打开已关闭的标签页";
 "open_another" = "打开其他文件";
+"open_new_tab" = "在新标签页中打开文件";
 "tab_unavailable" = "无法重新打开此文件，请检查文件位置和待恢复的笔记。";
 "import_files" = "导入 PDF 或 Word";
 "import_word" = "导入 Word 文档";
@@ -810,6 +811,11 @@
 "tab_close_others" = "关闭其他标签页";
 "tab_close_right" = "关闭右侧标签页";
 "tab_show_folder" = "在文件夹中显示";
+"tab_close_named" = "关闭 %1$s";
+"tab_show_here" = "在这边显示";
+"tab_current" = "%1$s，当前标签页";
+"tab_other_pane" = "%1$s，在另一侧分屏";
+"tab_paired" = "%1$s，与 %2$s 分屏";
 "open_in_tab" = "已在标签页中打开";
 "tray_add" = "添加到顶栏";
 "tray_timer" = "计时器";

@@ -66,6 +66,16 @@ class SceneCoordinationTest {
         assertTrue(DocumentTabs("one", defaults, root).open.isEmpty())
     }
 
+    @Test fun reopeningABatchStartsWithTheVisibleTabThenUnwindsHiddenTabs() {
+        val tabs = DocumentTabs("batch", defaults, root)
+        val files = (1..14).map { FileTab(root / "File $it.xnote", "id$it") }
+        files.forEach(tabs::shown)
+        tabs.shown(files[1])
+        tabs.apply(tabs.strip.close(tabs.strip.rightOf(tabs.keyOf(files[0].path)!!)))
+        assertEquals(listOf(files.first()), tabs.open)
+        assertEquals(listOf(files[1]) + files.takeLast(9).asReversed(), tabs.closed)
+    }
+
     @Test fun twoPanesEditDifferentFilesWhileSameFileFallsBackToReadOnly() {
         val ids = mapOf(
             "/docs/A.xnote".toPath() to FileIdentity(1L, 101L),

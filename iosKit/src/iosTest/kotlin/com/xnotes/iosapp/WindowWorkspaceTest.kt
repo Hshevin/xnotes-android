@@ -143,6 +143,112 @@ class WindowWorkspaceTest {
         assertEquals(setOf(a, b), fs.list(docs).filter { it.name.endsWith(".xcanvas") }.toSet())
     }
 
+    @Test fun tabDropUsesTheRealDividerAndPreservesEditorsWhenSwappingOrReplacingOneSide() = exercise {
+        val a = file("A")
+        val b = file("B", LiteKind.CANVAS)
+        val c = file("C")
+        open(a)
+        open(b)
+        open(c)
+        val bounds = androidx.compose.ui.geometry.Rect(120f, 150f, 1120f, 750f)
+        val prior = window.focused.editor!!
+        fun target(file: Path, point: Offset, half: Boolean = false) = window.tabs.strip.landing(
+            window.tabs.keyOf(file)!!, half, point, bounds, window.stacked, window.ratio,
+        )
+        window.ratio = 0.72f
+        assertNull(target(a, Offset(110f, 200f)))
+        assertNull(target(a, Offset(800f, 149f)))
+        val opening = assertNotNull(target(a, Offset(680f, 400f)))
+        assertEquals(TabDrop.OPEN, opening.action)
+        assertEquals(0.5f, opening.fraction)
+        val backup = root / "missing"
+        fs.atomicMove(a, backup)
+        window.dropTab(opening)
+        finish()
+        assertSame(prior, window.panes.single().editor)
+        assertEquals(0.72f, window.ratio)
+        fs.atomicMove(backup, a)
+        window.dropTab(opening)
+        finish()
+        assertEquals(listOf(c, a), window.panes.map { it.path })
+        assertEquals(0.5f, window.ratio)
+        window.ratio = 0.72f
+        val other = window.panes.last().editor!!
+        val firstSide = Offset(780f, 400f)
+        assertNull(target(a, firstSide)) // Dragging a whole group never splits it.
+        assertNull(target(c, firstSide, half = true))
+        val swap = assertNotNull(target(a, firstSide, half = true))
+        assertEquals(TabDrop.SWAP, swap.action)
+        assertEquals(0.72f, swap.fraction)
+        prior.begin()
+        window.dropTab(swap)
+        assertSame(prior, window.panes.first().editor)
+        prior.end(null, true)
+        window.dropTab(swap)
+        assertSame(prior, window.panes.last().editor)
+        assertSame(other, window.panes.first().editor)
+        assertSame(other, window.focused.editor)
+        window.rotate()
+        val replacement = assertNotNull(target(b, Offset(220f, 650f)))
+        assertEquals(TabDrop.REPLACE, replacement.action)
+        assertTrue(replacement.sideB)
+        window.dropTab(replacement)
+        finish()
+        assertEquals(listOf(a, b), window.panes.map { it.path })
+        assertSame(other, window.panes.first().editor)
+        assertEquals(0.72f, window.ratio)
+        assertTrue(c in window.tabs.open.map { it.path })
+        window.dropTab(swap)
+        assertEquals(listOf(a, b), window.panes.map { it.path })
+    }
+
+    @Test fun openingAnExistingTabFromFilesRestoresItsPairAndUsesTheChosenSide() = exercise {
+        val note = file("Note")
+        val canvas = file("Sketch", LiteKind.CANVAS)
+        val third = file("Another")
+        open(note)
+        window.openSide()
+        open(canvas)
+        window.homeAll()
+        finish()
+        open(third)
+        window.incoming(NSURL.fileURLWithPath(canvas.toString()))
+        finish()
+        assertEquals(listOf(note, canvas), window.panes.map { it.path })
+        assertEquals(canvas, window.focused.path)
+        assertEquals(3, window.tabs.open.size)
+        window.homeAll()
+        finish()
+        fs.delete(note)
+        window.incoming(NSURL.fileURLWithPath(canvas.toString()))
+        finish()
+        assertEquals(canvas, window.panes.single().path)
+    }
+
+    @Test fun renamingToAStaleTabsNameRetainsTheCurrentFileAndItsPair() = exercise {
+        val stale = file("Old")
+        val kept = file("Kept")
+        val current = file("Current")
+        open(stale)
+        open(kept)
+        window.openSide()
+        open(current)
+        val editor = window.focused.editor
+        val tab = window.focused.file!!
+        val key = window.tabs.keyOf(current)!!
+        fs.delete(stale)
+        var error: String? = "pending"
+        window.renameTab(tab, stale.name) { error = it }
+        finish()
+        assertNull(error)
+        assertEquals(listOf(kept, stale), window.tabs.open.map { it.path })
+        assertSame(editor, window.focused.editor)
+        assertEquals(key, window.tabs.strip.current)
+        assertEquals(key, window.tabs.strip.mateOf(window.tabs.keyOf(kept)!!))
+        assertEquals(tab.id, window.tabs[key]?.id)
+        assertEquals(stale, window.tabs[key]?.path)
+    }
+
     @Test fun splitKeepsViewsAcrossSwapRotateAndFocusAndExitKeepsBothTabs() = exercise {
         val a = file("A")
         val b = file("B", LiteKind.CANVAS)
@@ -261,6 +367,28 @@ class WindowWorkspaceTest {
         window.restore()
         finish()
         assertEquals(a, window.panes.single().path)
+    }
+
+    @Test fun switchingAwayFromTwoViewsOfTheSameFileRemembersTheFocusedPage() = exercise {
+        val b = file("B")
+        val a = file("A")
+        open(b)
+        open(a)
+        window.focused.editor!!.panels.add(copy = false)
+        window.duplicateView(window.focused)
+        finish()
+        val writer = window.panes.first()
+        val reader = window.panes.last().editor!!
+        reader.panels.page = reader.session.note!!.pages.first()
+        window.focus(writer)
+        assertEquals(1, writer.editor!!.pageIndex())
+        assertEquals(0, reader.pageIndex())
+        window.changeTabs(window.tabs.strip.select(window.tabs.keyOf(b)!!))
+        finish()
+        assertEquals(b, window.focused.path)
+        window.changeTabs(window.tabs.strip.select(window.tabs.keyOf(a)!!))
+        finish()
+        assertEquals(1, window.panes.single().editor!!.pageIndex())
     }
 
     @Test fun duplicateReferenceNeverWritesConcurrentlyAndCanTakeOverAfterOriginalCloses() = exercise {
