@@ -21,6 +21,7 @@ import kotlin.math.abs
 
 object CgTextMeasurer : TextMeasurer, BoxTextHost {
     override val math get() = CgMath.engine
+    override fun autoColor() = Rgba(0, 0, 0)
 
     private fun face(spec: FontSpec): UIFont {
         val size = spec.pointSize * 150.0 / 72.0

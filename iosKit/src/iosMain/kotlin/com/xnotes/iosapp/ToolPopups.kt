@@ -177,7 +177,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
                         editor.tools.setSelectAutoReturn(!editor.tools.selectAutoReturn)
                     }
                 }
-                ToolPopup.TEXT_BOX -> TextBoxPopupSection(editor, palette, style)
+                ToolPopup.TEXT_BOX -> TextBoxPopupSection(editor, palette)
                 ToolPopup.SHAPE -> ShapePopupSection(editor, palette)
                 ToolPopup.TAPE -> TapePopupSection(editor, palette, style)
                 ToolPopup.IMAGE -> ImagePopupSection(editor, palette, style)
@@ -337,25 +337,6 @@ private fun TapeBulkButton(
             Image(icon, contentDescription = null, modifier = Modifier.size(18.dp), colorFilter = ColorFilter.tint(palette.text))
             BasicText(label, maxLines = 1, style = style.copy(fontSize = TextSize.body))
         }
-    }
-}
-
-@Composable
-private fun TextBoxPopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    PercentSlider(
-        label = text("textbox_font_size"),
-        percent = editor.tools.textBoxFontSize,
-        min = 10,
-        max = 48,
-        palette = palette,
-        style = style,
-        unit = " pt",
-    ) { editor.tools.setTextBoxFontSize(it.toDouble()) }
-    SwitchRow("textbox_border", editor.tools.textBoxBordered, !editor.active, palette, style) {
-        editor.tools.setTextBoxBordered(!editor.tools.textBoxBordered)
-    }
-    SwitchRow("textbox_fill", editor.tools.textBoxFilled, !editor.active, palette, style) {
-        editor.tools.setTextBoxFilled(!editor.tools.textBoxFilled)
     }
 }
 

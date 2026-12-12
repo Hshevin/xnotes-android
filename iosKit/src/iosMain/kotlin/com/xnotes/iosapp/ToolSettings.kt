@@ -1,7 +1,13 @@
 package com.xnotes.iosapp
 
 import androidx.compose.runtime.*
+import com.xnotes.core.model.BoxDefaults
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.pal.FontFace
+import com.xnotes.core.text.TableBorders
+import com.xnotes.core.text.TableDefaults
+import com.xnotes.core.text.TableStyle
 import com.xnotes.core.model.TapeMode
 import com.xnotes.core.model.TapePattern
 import com.xnotes.core.shapes.ConnectorPresets
@@ -66,11 +72,10 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     var scribbleErase by mutableStateOf(
         store.objectForKey(SCRIBBLE_ERASE_KEY)?.let { store.boolForKey(SCRIBBLE_ERASE_KEY) } ?: true,
     ); private set
-    var textBoxFontSize by mutableDoubleStateOf(
-        (store.objectForKey(TEXT_BOX_FONT_SIZE_KEY)?.let { store.doubleForKey(TEXT_BOX_FONT_SIZE_KEY) } ?: 16.0).coerceIn(10.0, 48.0),
-    ); private set
-    var textBoxBordered by mutableStateOf(store.boolForKey(TEXT_BOX_BORDERED_KEY)); private set
-    var textBoxFilled by mutableStateOf(store.boolForKey(TEXT_BOX_FILLED_KEY)); private set
+    var boxDefaults by mutableStateOf(readBox(store)); private set
+    var tableDefaults by mutableStateOf(readTable(store.dictionaryForKey(TABLE_KEY).orEmpty())); private set
+    val codeLanguages: List<String> get() = com.xnotes.iosapp.codeLanguages
+    var codeLanguage by mutableStateOf(store.stringForKey(CODE_KEY)?.takeIf { it in codeLanguages } ?: "plain"); private set
     var eraseMarkups by mutableStateOf(
         store.objectForKey(ERASE_MARKUPS_KEY)?.let { store.boolForKey(ERASE_MARKUPS_KEY) } ?: true,
     ); private set
@@ -83,8 +88,6 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         store.stringForKey(INSERT_SPACE_COLOR_KEY)?.toIntOrNull()?.let(Rgba::fromArgb),
     ); private set
     var shapeConfig by mutableStateOf(readShape(store.dictionaryForKey(SHAPE_KEY).orEmpty())); private set
-    var tableDefaults by mutableStateOf(com.xnotes.core.text.TableDefaults()); private set
-    fun setTableDefaults(next: com.xnotes.core.text.TableDefaults) { tableDefaults = next }
     var tapeMode by mutableStateOf(TapeMode.fromId(store.stringForKey(TAPE_MODE_KEY))); private set
     var tapePattern by mutableStateOf(
         store.stringForKey(TAPE_PATTERN_KEY)?.let(TapePattern::fromId) ?: ToolDefaults.configFor(Tool.TAPE).tapePattern,
@@ -122,9 +125,20 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     fun setEraserAutoReturn(on: Boolean) { eraserAutoReturn = on; store.setBool(on, ERASER_AUTO_RETURN_KEY) }
     fun setSelectAutoReturn(on: Boolean) { selectAutoReturn = on; store.setBool(on, SELECT_AUTO_RETURN_KEY) }
     fun setScribbleErase(on: Boolean) { scribbleErase = on; store.setBool(on, SCRIBBLE_ERASE_KEY) }
-    fun setTextBoxFontSize(size: Double) { val clamped = size.coerceIn(10.0, 48.0); textBoxFontSize = clamped; store.setDouble(clamped, TEXT_BOX_FONT_SIZE_KEY) }
-    fun setTextBoxBordered(on: Boolean) { textBoxBordered = on; store.setBool(on, TEXT_BOX_BORDERED_KEY) }
-    fun setTextBoxFilled(on: Boolean) { textBoxFilled = on; store.setBool(on, TEXT_BOX_FILLED_KEY) }
+    fun setBoxDefaults(next: BoxDefaults) {
+        val saved = writeBox(next)
+        store.setObject(saved, BOX_KEY)
+        boxDefaults = readBox(store)
+    }
+    fun setTableDefaults(next: TableDefaults) {
+        val saved = writeTable(next)
+        store.setObject(saved, TABLE_KEY)
+        tableDefaults = readTable(saved)
+    }
+    fun setCodeLanguage(token: String) {
+        codeLanguage = token.takeIf { it in codeLanguages } ?: "plain"
+        store.setObject(codeLanguage, CODE_KEY)
+    }
     fun setEraseMarkups(on: Boolean) { eraseMarkups = on; store.setBool(on, ERASE_MARKUPS_KEY) }
     fun setMarkupMode(mode: MarkupMode) { markupMode = mode; store.setObject(mode.id, MARKUP_MODE_KEY) }
     fun setMarkupIntensity(value: Double) {
@@ -182,9 +196,9 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         private const val ERASER_AUTO_RETURN_KEY = "eraserAutoReturn"
         private const val SELECT_AUTO_RETURN_KEY = "selectAutoReturn"
         private const val SCRIBBLE_ERASE_KEY = "scribbleErase"
-        private const val TEXT_BOX_FONT_SIZE_KEY = "textBoxFontSize"
-        private const val TEXT_BOX_BORDERED_KEY = "textBoxBordered"
-        private const val TEXT_BOX_FILLED_KEY = "textBoxFilled"
+        private const val BOX_KEY = "textBoxDefaults"
+        private const val TABLE_KEY = "tableDefaults"
+        private const val CODE_KEY = "lastCodeLanguage"
         private const val ERASE_MARKUPS_KEY = "eraseMarkups"
         private const val MARKUP_MODE_KEY = "markupMode"
         private const val MARKUP_INTENSITY_KEY = "markupIntensity"
@@ -196,6 +210,44 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
 
         // Property lists hand Booleans back as numbers, so they are kept as numbers.
         private fun Boolean.toInt() = if (this) 1 else 0
+
+        private fun Map<Any?, *>.number(key: String, default: Double) =
+            (get(key) as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: default
+        private fun Map<Any?, *>.color(key: String) = (get(key) as? String)?.toIntOrNull()?.let(Rgba::fromArgb)
+
+        private fun writeBox(d: BoxDefaults): Map<Any?, *> = buildMap {
+            put("face", d.face.id); put("size", d.sizePt)
+            d.color?.let { put("color", it.toArgb().toString()) }
+            d.box.fill?.let { put("fill", it.toArgb().toString()) }
+            d.box.border?.let { put("border", it.toArgb().toString()) }
+            put("width", d.box.borderWidth); put("corner", d.box.corner)
+        }
+
+        private fun readBox(store: NSUserDefaults): BoxDefaults {
+            val d = BoxDefaults()
+            val saved = store.dictionaryForKey(BOX_KEY).orEmpty()
+            return BoxDefaults(FontFace.fromId(saved["face"] as? String ?: d.face.id),
+                saved.number("size", d.sizePt).coerceIn(6.0, 96.0), saved.color("color"),
+                BoxStyle(saved.color("fill"), saved.color("border"), saved.number("width", 0.0).coerceIn(0.0, BoxStyle.MAX_BORDER),
+                    saved.number("corner", 0.0).coerceIn(0.0, BoxStyle.MAX_CORNER)))
+        }
+
+        private fun writeTable(d: TableDefaults): Map<Any?, *> = buildMap {
+            put("rows", d.rows); put("cols", d.cols)
+            val s = d.style
+            put("padding", s.paddingPt); put("width", s.lineWidthPt); put("borders", s.borders.id)
+            put("header", s.headerRow.toInt()); put("banded", s.banded.toInt())
+            s.lineColor?.let { put("line", it.toArgb().toString()) }
+            s.tint?.let { put("tint", it.toArgb().toString()) }
+        }
+
+        private fun readTable(saved: Map<Any?, *>) = TableDefaults(
+            saved.number("rows", TableDefaults.DEFAULT_ROWS.toDouble()).toInt().coerceIn(1, TableDefaults.MAX_ROWS),
+            saved.number("cols", TableDefaults.DEFAULT_COLS.toDouble()).toInt().coerceIn(1, TableDefaults.MAX_COLS),
+            TableStyle(saved.number("padding", TableStyle.DEFAULT_PADDING_PT), saved.color("line"),
+                saved.number("width", TableStyle.DEFAULT_LINE_PT), TableBorders.fromId(saved["borders"] as? String),
+                saved.number("header", 0.0) != 0.0, saved.number("banded", 0.0) != 0.0, saved.color("tint")).clamped(),
+        )
 
         private fun writeShape(c: ShapeConfig): Map<Any?, *> = buildMap {
             put("preset", c.preset); put("width", c.strokeWidth); put("perfect", c.perfect.toInt()); put("fromCentre", c.fromCentre.toInt())

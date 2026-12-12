@@ -75,6 +75,8 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     PASTE("selection_paste", XnotesIcons.paste),
     DUPLICATE("selection_duplicate", XnotesIcons.duplicate),
     CROP("crop_image", XnotesIcons.crop),
+    EDIT_TEXT("edit_text", XnotesIcons.edit),
+    BOX_STYLE("box_style", XnotesIcons.palette),
     ARRANGE("arrange", XnotesIcons.front),
     MORE("more", XnotesIcons.more),
     UNLOCK("unlock", XnotesIcons.unlock),
@@ -103,7 +105,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
         MARKUP -> !canvas && hasPdf
         MAP -> canvas
         BACK, PAGES, LAYERS, UNDO, REDO, SEARCH, AI,
-        DELETE, CUT, COPY, PASTE, DUPLICATE, CROP, ARRANGE, MORE, UNLOCK,
+        DELETE, CUT, COPY, PASTE, DUPLICATE, CROP, EDIT_TEXT, BOX_STYLE, ARRANGE, MORE, UNLOCK,
         HEADING, BOLD, ITALIC, UNDERLINE, STRIKE, LIST, LIST_ORDERED, LIST_CHECK, CODE, EQUATION, TABLE, ALIGN, INDENT, OUTDENT, SETTINGS -> false
     }
 }

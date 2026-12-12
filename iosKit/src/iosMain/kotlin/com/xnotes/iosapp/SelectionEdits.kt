@@ -197,6 +197,14 @@ internal class SelectionEdits(private val selection: ItemSelection, private val 
         editor.end(command, false)
     }
 
+    /** The one text box selected, with a frame of its own to style. */
+    val textBox: TextItem? get() = lone as? TextItem
+
+    fun restyleBox(style: BoxStyle) {
+        val box = textBox?.takeIf { it.box != style } ?: return
+        apply(onOwner(RestyleBox(box, box.box, style), listOf(box)))
+    }
+
     fun refill(color: Rgba?) {
         if (!editable) return
         val changes = RefillShapes.of(items.filterIsInstance<ShapeItem>(), color)

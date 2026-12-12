@@ -5,7 +5,7 @@ package com.xnotes.iosapp
 import com.xnotes.ai.*
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
-import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.Tool
@@ -138,14 +138,14 @@ class Wave7FeaturesTest {
             editor.select(Tool.TEXT_BOX)
             surface.configure()
             assertTrue(surface.start(Pt(240.0, 320.0), tap = true))
-            val target = assertIs<BoxText>(surface.target)
+            val target = assertIs<ItemText>(surface.target)
             assertEquals(0, target.pageIndex)
             surface.view.insertText("Margin note")
             surface.finishEditing()
 
-            val shape = assertIs<ShapeItem>(doc.pages[0].items.single())
-            assertTrue(BoxText.matches(shape))
-            assertEquals("Margin note", shape.label?.text)
+            val box = assertIs<TextItem>(doc.pages[0].items.single())
+            assertSame(target.item, box); assertTrue(box.autoWidth)
+            assertEquals("Margin note", box.text)
 
             editor.replay(undo = true)
             assertTrue(doc.pages[0].items.isEmpty())

@@ -22,11 +22,14 @@ import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.xnotes.canvas.Selected
 import com.xnotes.core.model.Arrange
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.model.Labelled
 import com.xnotes.core.model.TapePattern
+import com.xnotes.core.model.TextItem
 import com.xnotes.core.tools.ToolConversions
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.iosapp.home.HomeMenu
@@ -48,9 +51,10 @@ internal class SelectionClipboard {
 }
 
 /** The floating bar's buttons, in Android's order: a selection's own, or what a tapped spot offers. */
-internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean, singleImage: Boolean = false, lockedHere: Boolean = false): List<ToolbarButton> = buildList {
+internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean, singleImage: Boolean = false, lockedHere: Boolean = false, textBox: Boolean = false): List<ToolbarButton> = buildList {
     if (members) {
         if (singleImage) add(ToolbarButton.CROP)
+        if (textBox) addAll(listOf(ToolbarButton.EDIT_TEXT, ToolbarButton.BOX_STYLE))
         addAll(listOf(ToolbarButton.DELETE, ToolbarButton.CUT, ToolbarButton.COPY, ToolbarButton.ARRANGE, ToolbarButton.DUPLICATE, ToolbarButton.MORE))
     } else {
         if (lockedHere) add(ToolbarButton.UNLOCK)
@@ -58,7 +62,7 @@ internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean, singleIma
     }
 }
 
-private enum class SelectionSheet { ARRANGE, MORE, STYLE }
+private enum class SelectionSheet { ARRANGE, MORE, STYLE, BOX }
 
 /** Floats above the settled selection (below it when there is no room), clear of the rotate grip; hidden while dragging. */
 @Composable
@@ -69,7 +73,7 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
     editor.revision // Unlocking changes what the spot offers without moving it.
     val singleImage = selection.members.singleOrNull()?.item as? ImageItem
     val locked = if (selection.members.isEmpty()) selection.spot?.let(selection.edits::lockedAt) else null
-    val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste, singleImage != null, locked != null)
+    val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste, singleImage != null, locked != null, selection.edits.textBox != null)
     if (buttons.isEmpty()) return
     var sheet by remember(selection.members) { mutableStateOf<SelectionSheet?>(null) }
     val shape = RoundedCornerShape(MenuSize.corner)
@@ -86,12 +90,17 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
                         ToolbarButton.MORE -> sheet = SelectionSheet.MORE
                         ToolbarButton.PASTE -> selection.insert(false)
                         ToolbarButton.UNLOCK -> locked?.let(selection.edits::unlock)
+                        ToolbarButton.EDIT_TEXT -> editor.typeInto(selection.single)
+                        ToolbarButton.BOX_STYLE -> sheet = SelectionSheet.BOX
                         ToolbarButton.CROP -> if (singleImage != null) editor.croppingImage = singleImage
                         else -> error("not a selection action: $button")
                     }
                 }
                 if (button == ToolbarButton.ARRANGE && sheet == SelectionSheet.ARRANGE) HomeMenu({ sheet = null }) {
                     for ((how, label) in ARRANGE_ROWS) MenuRow(text(label)) { sheet = null; selection.edits.arrange(how) }
+                }
+                if (button == ToolbarButton.BOX_STYLE && sheet == SelectionSheet.BOX) selection.edits.textBox?.let { box ->
+                    StyleSheet(text("box_style"), palette, { sheet = null }) { BoxStyleControls(editor, box.box, selection.edits::restyleBox) }
                 }
                 if (button == ToolbarButton.MORE) when (sheet) {
                     SelectionSheet.MORE -> MoreMenu(editor, selection.edits, { sheet = null }) { sheet = SelectionSheet.STYLE }
@@ -123,6 +132,7 @@ private fun MoreMenu(editor: InkEditor, edits: SelectionEdits, dismiss: () -> Un
     val look = edits.look
     HomeMenu(dismiss) {
         if (look.canRestyle || look.canFill) MenuRow(text("change_style"), XnotesIcons.palette, onClick = style)
+        if (edits.canLabel) MenuRow(text("shape_label"), XnotesIcons.text) { dismiss(); editor.typeInto(editor.selection?.single) }
         if (edits.canReroute) MenuRow(text("connector_reroute"), XnotesIcons.magicWand) { dismiss(); edits.reroute() }
         if (look.canMirror) {
             MenuRow(text("mirror_left_right"), XnotesIcons.flipHorizontal) { dismiss(); edits.mirror(upsideDown = false) }
@@ -157,34 +167,54 @@ private fun selectionImageFile(editor: InkEditor, png: ByteArray): Path {
 @Composable
 private fun StylePopup(editor: InkEditor, edits: SelectionEdits, palette: ToolbarPalette, dismiss: () -> Unit) {
     val look = edits.look
+    StyleSheet(text("change_style"), palette, dismiss) {
+        if (look.canRestyle) {
+            PanelCaption(text("caption_colour"))
+            ColorFlow { SwatchDots(editor, look.color, palette) { edits.restyle(it, null) } }
+        }
+        edits.tapePattern?.let { pattern ->
+            PanelCaption(text("caption_pattern"))
+            PanelSegmented(TapePattern.entries.map { text("tape_" + it.id) }, pattern.ordinal) { edits.setTapePattern(TapePattern.entries[it]) }
+        }
+        if (look.canFill) {
+            PanelCaption(text("caption_fill_colour"))
+            FillChoices(editor, look.color, look.fill?.withAlpha(255)?.takeIf { it != look.color?.withAlpha(255) }, palette) { edits.refill(it) }
+        }
+        edits.count?.let { CountRow(it.kind, it.n, it.range, palette, edits::setCount) }
+        if (look.canRestyle) {
+            val step = ToolConversions.WIDTH_STEP
+            PanelSlider(text("caption_thickness"), ((look.width ?: DrawStyle.MIN_WIDTH) / step).roundToInt(),
+                (DrawStyle.MIN_WIDTH / step).roundToInt()..(DrawStyle.MAX_WIDTH / step).roundToInt(),
+                { (it * step).let { w -> if (w % 1.0 == 0.0) "${w.toInt()}" else "$w" } }, held = true) { edits.restyle(null, it * step) }
+        }
+    }
+}
+
+/** A small sheet of style controls under the bar's button. */
+@Composable
+private fun StyleSheet(title: String, palette: ToolbarPalette, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val edge = with(LocalDensity.current) { MenuSize.edge.roundToPx() }
     val shape = RoundedCornerShape(MenuSize.corner)
     Popup(remember(edge) { BelowAnchor(edge) }, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
         CompositionLocalProvider(LocalPanelPalette provides palette) {
             Column(Modifier.width(MenuSize.popupWidth).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).padding(Space.s16),
                 verticalArrangement = Arrangement.spacedBy(Space.s8)) {
-                PanelText(text("change_style"), Modifier.semantics { heading() }, weight = FontWeight.Medium)
-                if (look.canRestyle) {
-                    PanelCaption(text("caption_colour"))
-                    ColorFlow { SwatchDots(editor, look.color, palette) { edits.restyle(it, null) } }
-                }
-                edits.tapePattern?.let { pattern ->
-                    PanelCaption(text("caption_pattern"))
-                    PanelSegmented(TapePattern.entries.map { text("tape_" + it.id) }, pattern.ordinal) { edits.setTapePattern(TapePattern.entries[it]) }
-                }
-                if (look.canFill) {
-                    PanelCaption(text("caption_fill_colour"))
-                    FillChoices(editor, look.color, look.fill?.withAlpha(255)?.takeIf { it != look.color?.withAlpha(255) }, palette) { edits.refill(it) }
-                }
-                edits.count?.let { CountRow(it.kind, it.n, it.range, palette, edits::setCount) }
-                if (look.canRestyle) {
-                    val step = ToolConversions.WIDTH_STEP
-                    PanelSlider(text("caption_thickness"), ((look.width ?: DrawStyle.MIN_WIDTH) / step).roundToInt(),
-                        (DrawStyle.MIN_WIDTH / step).roundToInt()..(DrawStyle.MAX_WIDTH / step).roundToInt(),
-                        { (it * step).let { w -> if (w % 1.0 == 0.0) "${w.toInt()}" else "$w" } }, held = true) { edits.restyle(null, it * step) }
-                }
+                PanelText(title, Modifier.semantics { heading() }, weight = FontWeight.Medium)
+                content()
             }
         }
+    }
+}
+
+/** Opens the keyboard on a text box's words, or on a shape or line's label. */
+private fun InkEditor.typeInto(row: Selected?) {
+    val (page, item) = row ?: return
+    val surface = textSurface ?: return
+    val sheet = page.takeIf { session.note != null }
+    when (item) {
+        is TextItem -> surface.editBox(item, sheet)
+        is Labelled -> surface.editLabel(item, sheet)
+        else -> Unit
     }
 }
 

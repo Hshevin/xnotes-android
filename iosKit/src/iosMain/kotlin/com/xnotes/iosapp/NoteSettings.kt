@@ -151,7 +151,7 @@ private fun ColumnScope.NoteHome(editor: InkEditor, go: (NotePage) -> Unit, clos
 private fun speed(tenths: Int) = fmt("speed_mm_s", "${tenths / 10}.${tenths % 10}")
 private fun Rgba.compose() = Color(r, g, b)
 
-private fun templateName(key: String?, entry: TemplateCatalog.Entry?): String = when (key) {
+internal fun templateName(key: String?, entry: TemplateCatalog.Entry?): String = when (key) {
     null, PageTemplates.NONE -> text("pattern_none")
     PagePattern.LINES.id -> text("pattern_lines")
     PagePattern.DOTS.id -> text("pattern_dots")

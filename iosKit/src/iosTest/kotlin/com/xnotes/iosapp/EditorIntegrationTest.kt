@@ -83,7 +83,7 @@ class EditorIntegrationTest {
         } finally { paged.close() }
     }
 
-    @Test fun deletingLayerDuringMoveRestoresOriginalLabelGeometryAndIndexBeforeRemoval() = withEditor(LiteKind.CANVAS) { editor ->
+    @Test fun deletingLayerDuringMoveRestoresOriginalTextGeometryAndIndexBeforeRemoval() = withEditor(LiteKind.CANVAS) { editor ->
         val model = editor.session.canvas!!
         val panels = editor.panels
         panels.edit { panels.layers.create("Text") }
@@ -92,7 +92,7 @@ class EditorIntegrationTest {
         val surface = TextSurface(editor, canvasSpace) { false }.apply { configure() }
         assertTrue(surface.start(origin, true)); surface.view.setMarkedText("笔", NSMakeRange(1u, 0u))
         editor.select(Tool.SELECT); surface.view.insertText("late")
-        val shape = assertIs<ShapeItem>(model.items.single()); assertEquals("笔", shape.label!!.text)
+        val shape = assertIs<ShapeItem>(model.items.single()); assertEquals("笔", shape.label?.text)
         val bounds = shape.bounds(); val center = bounds.center
         selection.begin(bounds.topLeft - Pt(20.0, 20.0)); selection.finish(Pt(bounds.right + 20, bounds.bottom + 20))
         assertSame(shape, selection.members.single().item); selection.copy(); assertTrue(selection.canPaste)
@@ -120,8 +120,8 @@ class EditorIntegrationTest {
             assertTrue(surface.start(origin, true)); surface.view.setMarkedText("字", NSMakeRange(1u, 0u))
             panels.edit { assertNull(surface.target); change(panels, id) }
             surface.view.insertText("late")
-            val shape = assertIs<ShapeItem>(editor.session.canvas!!.items.single()); assertEquals("字", shape.label!!.text)
-            editor.replay(true); assertTrue(surface.start(origin, false)); assertSame(shape, assertIs<BoxText>(surface.target).shape)
+            val shape = assertIs<ShapeItem>(editor.session.canvas!!.items.single()); assertEquals("字", shape.label?.text)
+            editor.replay(true); assertTrue(surface.start(origin, false)); assertSame(shape, assertIs<LabelText>(surface.target).item)
             editor.replay(true); assertTrue(editor.session.canvas!!.items.isEmpty())
         }
     }

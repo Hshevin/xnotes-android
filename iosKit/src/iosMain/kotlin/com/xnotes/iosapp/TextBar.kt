@@ -39,7 +39,8 @@ private enum class BarSheet { COLOR, HIGHLIGHT, FONT, HEADING, TABLE, SLASH }
 /** Android's strip of text controls along the foot of the page, in its order. */
 @Composable
 internal fun FormatBar(surface: TextSurface, palette: ToolbarPalette) {
-    if (!surface.paged) return
+    // A label has one style of its own and no bar.
+    if (!surface.paged || surface.target?.rich == false) return
     var dialog by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().background(palette.menu)) {
         Spacer(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
@@ -57,6 +58,8 @@ private fun FormatButtons(surface: TextSurface, palette: ToolbarPalette, insertT
     val look = surface.look
     val on = look != null
     val prose = on && look.table == null
+    // A text box holds neither code blocks nor tables.
+    val page = surface.target?.page != false
     val style = look?.style ?: CharStyle.DEFAULT
     var sheet by remember { mutableStateOf<BarSheet?>(null) }
     // A menu takes the keyboard away while it is up.
@@ -114,9 +117,9 @@ private fun FormatButtons(surface: TextSurface, palette: ToolbarPalette, insertT
     }
     ToolbarIcon(ToolbarButton.LIST_ORDERED, palette, look?.list == ListKind.ORDERED, prose) { surface.format("ordered") }
     ToolbarIcon(ToolbarButton.LIST, palette, look?.list == ListKind.BULLET, prose) { surface.format("list") }
-    ToolbarIcon(ToolbarButton.CODE, palette, look?.code == true, prose) { surface.toggleCodeBlock() }
+    if (page) ToolbarIcon(ToolbarButton.CODE, palette, look?.code == true, prose) { surface.toggleCodeBlock() }
     ToolbarIcon(ToolbarButton.EQUATION, palette, style.math, on) { if (surface.selected) surface.edit { toggleMath() } else surface.editor.notice = text("select_latex_first") }
-    Box {
+    if (page) Box {
         val table = look?.table
         // In a cell the button holds what can be done to that table.
         ToolbarIcon(ToolbarButton.TABLE, palette, table != null, on) { if (table == null) insertTable() else sheet = BarSheet.TABLE }
@@ -140,9 +143,9 @@ private fun FormatButtons(surface: TextSurface, palette: ToolbarPalette, insertT
 }
 
 private val HIGHLIGHT = Rgba(255, 235, 59)
-private val FACES = listOf(FontFace.SANS, FontFace.SERIF, FontFace.MONO, FontFace.HAND)
+internal val FACES = listOf(FontFace.SANS, FontFace.SERIF, FontFace.MONO, FontFace.HAND)
 
-private fun fontName(face: FontFace) = if (face in FACES) text("font_" + face.id) else face.id
+internal fun fontName(face: FontFace) = if (face in FACES) text("font_" + face.id) else face.id
 
 @Composable
 private fun BarText(value: String, color: Color, size: androidx.compose.ui.unit.TextUnit, weight: FontWeight = FontWeight.SemiBold, modifier: Modifier = Modifier) =

@@ -1,5 +1,6 @@
 package com.xnotes.iosapp
 
+import com.xnotes.core.tools.Tool
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -245,7 +246,7 @@ private fun ColumnScope.Viewer(
             back = { if (!window.busy) model.save(back = true) },
         )
     }
-    if (model.tool == com.xnotes.core.tools.Tool.TEXT && !model.effectiveReadOnly) model.textSurface?.let { FormatBar(it, palette) }
+    if (!model.effectiveReadOnly && (model.tool == Tool.TEXT || model.tool == Tool.TEXT_BOX && model.textSurface?.look != null)) model.textSurface?.let { FormatBar(it, palette) }
 }
 
 @Composable

@@ -45,8 +45,9 @@ import kotlin.math.sin
 
 internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
                            private val images: PageImages? = null, private val darkPaper: (Int) -> Boolean) {
+    val commands = TextCommands(this)
     val view = TextKeyboard(this)
-    var target: TextTarget? = null; private set
+    var target by mutableStateOf<TextTarget?>(null); private set
     private var anchor: FlowPos? = null
     /** The text at the caret as it is set; null while nothing is being typed in. */
     var look by mutableStateOf<TextLook?>(null); private set
@@ -56,12 +57,15 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     var editingTable by mutableStateOf<FlowTable?>(null)
     /** Where [editingTable]'s slices are on screen, kept up by each redraw. */
     var placedTable by mutableStateOf(emptyList<PlacedTable>()); private set
+    /** The caret on screen, kept up by each redraw, for the menus that hang from it. */
+    var caretBox by mutableStateOf<Rect?>(null); private set
     private var keyboardCover: Rect? = null
 
     fun configure() {
         val enabled = !editor.effectiveReadOnly && (editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX)
         view.hidden = !enabled
-        if (!enabled) close() else editor.textSurface = this
+        if (!enabled) finishEditing()
+        editor.textSurface = this
     }
     fun close() {
         finishEditing(); view.hidden = true
@@ -70,7 +74,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     fun finishEditing() {
         view.cancelTracking(); anchor = null; editingTable = null; stylingTable = null
         if (target != null) {
-            settle(); target = null; look = null; space.scrollForCaret(Pt.ZERO, 0.0)
+            settle(); target?.finish(); target = null; commands.refresh(); look = null; space.scrollForCaret(Pt.ZERO, 0.0)
             view.resignFirstResponder(); view.setNeedsDisplay()
         }
     }
@@ -85,10 +89,11 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     fun replayed() {
         val current = target ?: return
         view.externalChange(true) {
-            if (current is BoxText) {
-                if (!current.writable()) { close(); configure(); return@externalChange }
+            current.breakTyping()
+            if (!current.writable()) { finishEditing(); return@externalChange }
+            if (current is LabelText) {
                 val pos = current.input.selection.start
-                target = BoxText(editor, current.shape, current.pageIndex).also { it.input.selection = FlowRange.caret(pos) }
+                target = LabelText(editor, current.item, current.pageIndex).also { it.input.selection = FlowRange.caret(pos) }
             }
             target?.input?.typingStyle = null
             selectionChanged()
@@ -105,6 +110,8 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         selectionChanged()
     }
     fun selectionChanged() {
+        target?.selectionChanged()
+        commands.refresh()
         val input = target?.input ?: return
         val format = FlowFormat(input.flow, input.selection, input.typingStyle)
         val style = input.typingStyle ?: FlowEditor(input.flow).styleAtRangeStart(input.selection)
@@ -157,63 +164,79 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         val (page, point) = location(screen) ?: return null
         return target?.hit(page, point)
     }
-    fun start(screen: Pt, tap: Boolean): Boolean {
-        if (editingTable != null) { editingTable = null; return false }
-        val (page, point) = location(screen) ?: return false
-        if (editor.textSurface !== this || (editor.tool != Tool.TEXT && editor.tool != Tool.TEXT_BOX) || editor.active) return false
+    fun editBox(item: TextItem, page: Int?) = editObject(item, page)
+    fun editLabel(item: Labelled, page: Int?) = editObject(item, page)
+
+    private fun editObject(item: CanvasItem, page: Int?): Boolean {
+        if (editor.active || editor.effectiveReadOnly || item is Labelled && !item.takesLabel) return false
+        val index = if (editor.session.canvas == null) page ?: return false else null
+        val sheet = index?.let { editor.session.note?.pages?.getOrNull(it) }
         val canvas = editor.session.canvas
-        val next = when {
-            editor.tool == Tool.TEXT_BOX && images != null -> {
-                val noteDoc = editor.session.note ?: return false
-                val pageModel = noteDoc.pages.getOrNull(page) ?: return false
-                val existing = pageModel.layers.ordered(pageModel.items).asReversed().firstOrNull {
-                    if (it is ShapeItem && BoxText.matches(it)) it.box.contains(it.toLocal(point)) || it.labelContains(point)
-                    else it.contains(point)
-                }
-                val shape = if (existing != null) {
-                    if (existing !is ShapeItem || !BoxText.matches(existing) || !pageModel.layers.editable(existing)) return false
-                    existing
-                } else {
-                    if (!tap || !pageModel.layers.writable) return false
-                    settle()
-                    val color = if (!space.night(page) && darkPaper(page)) white else black
-                    BoxText.newShape(
-                        center = point,
-                        color = color,
-                        pointSize = editor.tools.textBoxFontSize,
-                        bordered = editor.tools.textBoxBordered,
-                        filled = editor.tools.textBoxFilled,
-                    ).also(pageModel.layers::adopt)
-                }
-                (target as? BoxText)?.takeIf { it.shape === shape } ?: BoxText(editor, shape, pageIndex = page)
-            }
-            images != null -> target as? PageText ?: PageText(editor, images)
-            canvas != null -> {
-                val existing = canvas.layers.ordered(canvas.items).asReversed().firstOrNull {
-                    if (it is ShapeItem && BoxText.matches(it)) it.box.contains(it.toLocal(point)) || it.labelContains(point)
-                    else it.contains(point)
-                }
-                val shape = if (existing != null) {
-                    if (existing !is ShapeItem || !BoxText.matches(existing) || !canvas.layers.editable(existing)) return false
-                    existing
-                } else {
-                    if (!tap || !canvas.layers.writable) return false
-                    settle()
-                    val color = if (!space.night(0) && darkPaper(0)) white else black
-                    BoxText.newShape(point, color).also(canvas.layers::adopt)
-                }
-                (target as? BoxText)?.takeIf { it.shape === shape } ?: BoxText(editor, shape)
-            }
+        if ((canvas?.layers ?: sheet?.layers)?.editable(item) != true ||
+            (canvas?.holds(item) ?: sheet?.items?.contains(item)) != true) return false
+        editor.select(if (canvas == null) Tool.TEXT_BOX else Tool.TEXT)
+        configure()
+        val next = (target as? ObjectText)?.takeIf { it.item === item } ?: when (item) {
+            is TextItem -> ItemText(editor, item, index)
+            is Labelled -> LabelText(editor, item, index)
             else -> return false
         }
-        view.externalChange(target !== next || (tap && next is PageText && next.beyondEnd(page, point))) {
-            settle(); target = next
-            val pos = if (tap) next.tap(page, point) else next.hit(page, point)
+        return focus(next) { next.flow.endPos() }
+    }
+
+    private fun focus(next: TextTarget, textChanged: Boolean = false, position: () -> FlowPos): Boolean {
+        view.externalChange(target !== next || textChanged) {
+            settle()
+            if (target !== next) target?.finish()
+            target = next
+            next.breakTyping()
+            val pos = position()
             next.input.selection = FlowRange.caret(pos); next.input.typingStyle = null
             anchor = pos; selectionChanged()
         }
         view.becomeFirstResponder()
         return true
+    }
+
+    fun start(screen: Pt, tap: Boolean, end: Pt = screen): Boolean {
+        if (editingTable != null) { editingTable = null; return false }
+        val (page, point) = location(screen) ?: return false
+        if (editor.textSurface !== this || (editor.tool != Tool.TEXT && editor.tool != Tool.TEXT_BOX) ||
+            editor.active || editor.effectiveReadOnly) return false
+        val canvas = editor.session.canvas
+        val next = if (images != null && editor.tool == Tool.TEXT) {
+            target as? PageText ?: PageText(editor, images)
+        } else {
+            val sheet = editor.session.note?.pages?.getOrNull(page)
+            val layers = canvas?.layers ?: sheet?.layers ?: return false
+            val index = page.takeIf { canvas == null }
+            if (!layers.writable) return false
+            val existing = layers.ordered(canvas?.items ?: sheet!!.items).lastOrNull {
+                when (it) {
+                    is TextItem -> it.contains(point)
+                    is Labelled -> it.takesLabel && it.label != null &&
+                        (it.labelContains(point) || it is ShapeItem && !it.shape.isOpen && it.box.contains(it.toLocal(point)))
+                    else -> false
+                }
+            }
+            if (existing != null && !layers.editable(existing)) return false
+            val current = target as? ObjectText
+            when {
+                existing != null && existing === current?.item -> current
+                existing is TextItem -> ItemText(editor, existing, index)
+                existing is Labelled -> LabelText(editor, existing, index)
+                !tap -> return false
+                else -> {
+                    val to = space.toPage(page, space.origin + end / space.zoom)
+                    val defaults = editor.tools.boxDefaults
+                    if (canvas == null) ItemText(editor, ItemText.create(point, to, space.zoom, defaults).also(layers::adopt), index)
+                    else LabelText(editor, LabelText.canvasBox(point, to, space.zoom, defaults, editor.tools.ink(editor.dark)).also(layers::adopt), index)
+                }
+            }
+        }
+        return focus(next, tap && next is PageText && next.beyondEnd(page, point)) {
+            if (tap) next.tap(page, point) else next.hit(page, point)
+        }
     }
     fun drag(screen: Pt) {
         val start = anchor ?: return
@@ -241,8 +264,9 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
 
     /** One formatting step on the selection, or what is typed next. */
     fun edit(change: FlowFormat.() -> Command?) {
-        val current = target ?: return
+        val current = target?.takeIf { it.rich && it.writable() } ?: return
         settle()
+        current.breakTyping()
         val input = current.input
         val format = FlowFormat(current.flow, input.selection, input.typingStyle)
         view.externalChange(true) {
@@ -284,6 +308,8 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
 
     fun draw(context: CGContextRef) {
         placeTable()
+        val caret = target?.takeIf { commands.slash != null || commands.emoji != null }?.let { it.caret(it.input.selection.end) }?.let(::screen)
+        if (caret != caretBox) caretBox = caret
         val current = target?.takeIf { it.writable() } ?: return
         val scale = view.window?.screen?.scale ?: 1.0
         val pixel = 1.0 / scale
@@ -299,9 +325,9 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
                 else -> area.cg()
             }
             val light = darkPaper(mark.page)
-            val main = if (light) 1.0 else if (current is BoxText) 1.0 / 255 else 0.0
+            val main = if (light) 1.0 else if (current is ObjectText) 1.0 / 255 else 0.0
             val alpha = if (kind == 0) 0.26 else 1.0
-            if (current is BoxText) {
+            if (current is ObjectText) {
                 CGContextSetGrayStrokeColor(context, if (light) 0.0 else 1.0, 1.0)
                 CGContextStrokeRectWithWidth(context, rect, if (kind == 3) pixel * 3 else pixel * 2)
             }
@@ -319,8 +345,10 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     }
 
     internal fun format(kind: String) {
-        val current = target as? PageText ?: return
+        val current = target?.takeIf { it.rich && it.writable() } ?: return
+        if (!current.page && (kind == "table" || kind == "quote" || kind == "page_break")) return
         settle()
+        current.breakTyping()
         val input = current.input; val flow = current.flow; val flowEd = FlowEditor(flow)
         val range = input.selection
         val now = look ?: return

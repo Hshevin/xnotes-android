@@ -127,7 +127,7 @@ import com.xnotes.core.util.FileStamp
 import com.xnotes.core.util.NameTemplate
 import com.xnotes.format.DocumentCodec
 import com.xnotes.format.peek
-import com.xnotes.format.SvgColors
+import com.xnotes.edit.SlashEdit
 import com.xnotes.format.XNoteFormatException
 import com.xnotes.platform.AndroidImageCodec
 import com.xnotes.platform.AndroidSurfaceFactory
@@ -10490,11 +10490,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * the top ready row is armed, but only once a keyword is under way, so a bare
      * "/" still breaks the line rather than running whatever happens to be first.
      */
-    fun slashArmed(query: SlashCommands.Query, entries: List<SlashCommands.Entry>): SlashCommands.Entry? {
-        entries.getOrNull(slashSelected)?.let { return it }
-        if (query.text.isEmpty()) return null
-        return entries.firstOrNull { SlashCommands.ready(query, it) }
-    }
+    fun slashArmed(query: SlashCommands.Query, entries: List<SlashCommands.Entry>): SlashCommands.Entry? =
+        SlashEdit.armed(query, entries, slashSelected)
 
     /** Arrow the menu's highlight by [delta], wrapping; false when no menu is open. */
     private fun moveSlashSelection(delta: Int): Boolean {
@@ -10517,57 +10514,20 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         return runSlash(q, entry)
     }
 
-    /**
-     * Run [entry] against [q]: the query text is deleted first, as its own undo step,
-     * then the command applies to the clean paragraph. Arguments are validated before
-     * anything is deleted, so a bad one leaves the typed text where the user can fix it.
-     */
     fun runSlash(q: SlashCommands.Query, entry: SlashCommands.Entry): Boolean {
-        if (!flowText.active || !SlashCommands.ready(q, entry)) return false
-        val arg = q.arg
-        val size = if (entry.kind == SlashCommands.Kind.SIZE) arg.toDoubleOrNull() ?: return false else 0.0
-        val color = if (entry.kind == SlashCommands.Kind.COLOR) SvgColors.parse(arg) ?: return false else null
-        val stamp = when (entry.kind) {
-            SlashCommands.Kind.DATE -> dateStamp(java.time.format.FormatStyle.MEDIUM, time = false)
-            SlashCommands.Kind.TIME -> dateStamp(java.time.format.FormatStyle.SHORT, time = true)
-            else -> null
-        }
+        if (!flowText.active || flowText.selection != FlowRange.caret(q.range.end)) return false
         flowText.flushBurst()
-        // The IME still holds the query text the strip is about to remove.
+        val result = SlashEdit.run(liveFlow, q, entry, flowText.box == null, newTableDefaults,
+            lastCodeLanguage(), ::codeLanguageChoices) { time ->
+            dateStamp(if (time) java.time.format.FormatStyle.SHORT else java.time.format.FormatStyle.MEDIUM, time)
+        } ?: return false
         flowText.mirrorStale = true
-        val flow = liveFlow
-        val (cmd, caret) = if (stamp != null) {
-            SlashCommands.replace(flow, q, stamp)
-        } else {
-            SlashCommands.strip(flow, q)
-        }
-        // The strip rides along with whatever the command does next, so the pair is a
-        // single undo: one step puts the whole query back as the text that was typed.
-        flowText.placeCaret(caret)
-        flowText.pendingPrefix = cmd
         slashDismissed = null
-        when (entry.kind) {
-            SlashCommands.Kind.HEADING -> flowSetHeading(entry.level)
-            SlashCommands.Kind.BODY -> flowSetHeading(0)
-            SlashCommands.Kind.BULLET -> flowSetList(ListKind.BULLET)
-            SlashCommands.Kind.ORDERED -> flowSetList(ListKind.ORDERED)
-            SlashCommands.Kind.TODO -> flowSetList(ListKind.CHECK)
-            SlashCommands.Kind.QUOTE -> flowStartQuote(null)
-            SlashCommands.Kind.CALLOUT -> flowStartQuote(com.xnotes.core.text.CalloutKind.entries[entry.level])
-            SlashCommands.Kind.CODE -> flowSetCodeLanguage(slashCodeLanguage(arg))
-            SlashCommands.Kind.TABLE -> slashInsertTable(arg)
-            SlashCommands.Kind.PAGE_BREAK -> flowInsertPageBreak()
-            SlashCommands.Kind.SIZE -> flowSetChar { it.copy(sizePt = size.coerceIn(6.0, 96.0)) }
-            SlashCommands.Kind.COLOR -> flowSetCharColor(color)
-            SlashCommands.Kind.MATH -> flowInsertMath(arg)
-            SlashCommands.Kind.DATE, SlashCommands.Kind.TIME -> Unit
-        }
-        // A command that changed nothing (already a bullet, say) leaves the strip
-        // unpushed, so push it alone rather than lose the undo for it.
-        flowText.pendingPrefix?.let { leftover ->
-            flowText.pendingPrefix = null
-            flowText.commitEdit(leftover, null)
-        }
+        flowText.commitEdit(result.command, result.caret)
+        flowText.pendingStyle = result.typingStyle
+        flowText.imeSync()
+        result.language?.let(::rememberCodeLanguage)
+        if (entry.kind == SlashCommands.Kind.TABLE) flowText.requestIme()
         flowSelTick++
         return true
     }
@@ -10581,10 +10541,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
         return java.time.LocalDateTime.now().format(fmt)
     }
-
-    /** The language "/code xyz" means: a known token, else whatever the bar last used. */
-    private fun slashCodeLanguage(arg: String): String =
-        codeLanguageChoices().firstOrNull { it.equals(arg, ignoreCase = true) } ?: lastCodeLanguage()
 
     /**
      * Put the selected paragraph(s) in one new quote, or callout of [kind]. A paragraph already
@@ -10613,14 +10569,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val (split, caret) = ed.replaceRange(sel, "\n")
         val mark = ed.setParaStyle(FlowRange.caret(caret)) { it.breakBefore = true }
         flowText.commitEdit(ed.combined(listOfNotNull(split, mark)), caret)
-    }
-
-    /** "/table 3x4" sizes the grid; anything unparsed falls back to the saved default. */
-    private fun slashInsertTable(arg: String) {
-        val m = Regex("^(\\d{1,2})\\s*[x×*]\\s*(\\d{1,2})$").find(arg.trim())
-        val rows = m?.groupValues?.get(1)?.toIntOrNull() ?: newTableDefaults.rows
-        val cols = m?.groupValues?.get(2)?.toIntOrNull() ?: newTableDefaults.cols
-        flowInsertTable(rows, cols, newTableDefaults.style)
     }
 
     /** Toggle the paragraph(s) into code lines in the last-used language, or back to plain. */
@@ -10664,6 +10612,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         } else {
             flowStartCode(token)
         }
+        rememberCodeLanguage(token)
+    }
+
+    private fun rememberCodeLanguage(token: String) {
         settings = settings.copy(prefs = settings.prefs.copy(lastCodeLanguage = token))
         settingsRepo.save(settings)
     }
