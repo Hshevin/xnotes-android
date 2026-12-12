@@ -86,7 +86,7 @@ internal fun HomeChip(label: String, on: Boolean, icon: ImageVector? = null, tra
         Modifier.height(HomeSize.chip).clip(shape)
             .background(if (on) p.selectionBackground else p.surface)
             .border(HomeSize.hairline, if (on) p.text else p.border, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick).semantics { if (on) selected = true }
             .padding(start = if (icon != null) Space.s8 else Space.s12, end = if (trailing != null) Space.s8 else Space.s12),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s6, Alignment.CenterHorizontally),
