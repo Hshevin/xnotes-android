@@ -43,7 +43,7 @@ internal class HomeState(
     var rail by mutableStateOf(defaults.boolForKey(RAIL))
         private set
     // Folder and ordering changes must survive later edits from the other pane.
-    val defaultView by derivedStateOf { prefs.viewRevision; loadDefaultView() }
+    val defaultView by derivedStateOf { prefs.viewRevision; loadDefaultView(defaults) }
     private val folderViews by derivedStateOf { prefs.viewRevision; loadFolderViews() }
 
     val view: ExplorerView
@@ -203,11 +203,7 @@ internal class HomeState(
     }
 
     private fun saveDefaultView(v: ExplorerView) {
-        defaults.setObject(v.layout.id, LAYOUT)
-        defaults.setObject(v.sortKey.id, SORT)
-        defaults.setBool(v.descending, DESCENDING)
-        defaults.setObject(v.groupBy.id, GROUP)
-        defaults.setObject(encodeView(v), VIEW_BLOB)
+        saveDefaultView(defaults, v)
         prefs.viewsChanged()
     }
 
@@ -217,18 +213,6 @@ internal class HomeState(
     fun show(next: HomePane) { pane = next; query = null; colorFilter = null; selected = emptySet(); kindFilter = null }
 
     private fun folderKey(path: Path): String = if (path == root) "" else path.relativeTo(root).toString()
-
-    private fun loadDefaultView(): ExplorerView {
-        defaults.stringForKey(VIEW_BLOB)?.let(::decodeView)?.let { return it }
-        val layout = ExplorerLayout.fromId(defaults.stringForKey(LAYOUT))?.takeIf { it in HomeLayouts } ?: ExplorerLayout.GRID
-        val descending = if (defaults.objectForKey(DESCENDING) == null) true else defaults.boolForKey(DESCENDING)
-        return ExplorerView(
-            layout = layout,
-            sortKey = ExplorerSortKey.fromId(defaults.stringForKey(SORT) ?: "modified"),
-            descending = descending,
-            groupBy = GroupBy.fromId(defaults.stringForKey(GROUP)),
-        )
-    }
 
     private fun loadFolderViews(): Map<String, ExplorerView> {
         val lines = defaults.stringArrayForKey(FOLDER_VIEWS) ?: return emptyMap()
@@ -245,26 +229,46 @@ internal class HomeState(
         prefs.viewsChanged()
     }
 
-    private companion object {
-        const val RAIL = "home.rail"
-        const val LAYOUT = "home.layout"
-        const val SORT = "home.sortKey"
-        const val DESCENDING = "home.descending"
-        const val GROUP = "home.groupBy"
-        const val VIEW_BLOB = "home.viewBlob"
-        const val FOLDER_VIEWS = "home.folderViews"
-        const val RECENTS = "home.recents"
-        const val PINNED = "home.pinnedFolders"
-        const val RECENT_MAX = 40
+    companion object {
+        private const val RAIL = "home.rail"
+        private const val LAYOUT = "home.layout"
+        private const val SORT = "home.sortKey"
+        private const val DESCENDING = "home.descending"
+        private const val GROUP = "home.groupBy"
+        private const val VIEW_BLOB = "home.viewBlob"
+        private const val FOLDER_VIEWS = "home.folderViews"
+        private const val RECENTS = "home.recents"
+        private const val PINNED = "home.pinnedFolders"
+        private const val RECENT_MAX = 40
 
-        fun encodeView(v: ExplorerView): String = listOf(
+        fun saveDefaultView(defaults: NSUserDefaults, v: ExplorerView) {
+            defaults.setObject(v.layout.id, LAYOUT)
+            defaults.setObject(v.sortKey.id, SORT)
+            defaults.setBool(v.descending, DESCENDING)
+            defaults.setObject(v.groupBy.id, GROUP)
+            defaults.setObject(encodeView(v), VIEW_BLOB)
+        }
+
+        fun loadDefaultView(defaults: NSUserDefaults): ExplorerView {
+            defaults.stringForKey(VIEW_BLOB)?.let(::decodeView)?.let { return it }
+            val layout = ExplorerLayout.fromId(defaults.stringForKey(LAYOUT))?.takeIf { it in HomeLayouts } ?: ExplorerLayout.GRID
+            val descending = if (defaults.objectForKey(DESCENDING) == null) true else defaults.boolForKey(DESCENDING)
+            return ExplorerView(
+                layout = layout,
+                sortKey = ExplorerSortKey.fromId(defaults.stringForKey(SORT) ?: "modified"),
+                descending = descending,
+                groupBy = GroupBy.fromId(defaults.stringForKey(GROUP)),
+            )
+        }
+
+        private fun encodeView(v: ExplorerView): String = listOf(
             v.layout.id, v.tileSize.id, v.thumb.id,
             v.showKind, v.showPages, v.showTime, v.showSize, v.showColour,
             v.groupBy.id, v.sortKey.id, v.descending, v.folders.id,
             v.compactRows, v.timelineByCreated,
         ).joinToString("\t")
 
-        fun decodeView(raw: String): ExplorerView? {
+        private fun decodeView(raw: String): ExplorerView? {
             val p = raw.split('\t')
             if (p.size < 14) return null
             val layout = ExplorerLayout.fromId(p[0])?.takeIf { it in HomeLayouts } ?: ExplorerLayout.GRID

@@ -23,8 +23,9 @@ object CgTextMeasurer : TextMeasurer, BoxTextHost {
     override val math get() = CgMath.engine
     override fun autoColor() = Rgba(0, 0, 0)
 
-    private fun face(spec: FontSpec): UIFont {
+    private fun face(spec: FontSpec): CgUserFont.Resolved {
         val size = spec.pointSize * 150.0 / 72.0
+        CgUserFont.resolve(spec, size)?.let { return it }
         val family = when (spec.face) {
             FontFace.MONO -> "Menlo"
             FontFace.SERIF -> "Georgia"
@@ -35,13 +36,16 @@ object CgTextMeasurer : TextMeasurer, BoxTextHost {
         val base = UIFont.fontWithName(family, size) ?: UIFont.systemFontOfSize(size)
         val traits = (if (spec.bold) UIFontDescriptorTraitBold else 0u) or
             (if (spec.italic) UIFontDescriptorTraitItalic else 0u)
-        return if (traits == 0u) base else base.fontDescriptor.fontDescriptorWithSymbolicTraits(traits)?.let {
+        val styled = if (traits == 0u) base else base.fontDescriptor.fontDescriptorWithSymbolicTraits(traits)?.let {
             UIFont.fontWithDescriptor(it, size)
         } ?: base
+        return CgUserFont.Resolved(styled, false)
     }
 
     private inline fun <T> withSetter(text: String, spec: FontSpec, color: Rgba?, block: (CTTypesetterRef) -> T): T {
-        val attrs = mutableMapOf<Any?, Any?>(NSFontAttributeName to face(spec))
+        val resolved = face(spec)
+        val attrs = mutableMapOf<Any?, Any?>(NSFontAttributeName to resolved.face)
+        if (resolved.fakeBold) attrs[NSStrokeWidthAttributeName] = -BOLD_PERCENT
         if (color != null) attrs[NSForegroundColorAttributeName] = UIColor.colorWithRed(color.r / 255.0,
             color.g / 255.0, color.b / 255.0, color.a / 255.0)
         val attributed = checkNotNull(CFBridgingRetain(NSAttributedString.create(text, attrs)))
@@ -90,7 +94,7 @@ object CgTextMeasurer : TextMeasurer, BoxTextHost {
         Rect(0.0, 0.0, wrapWidth, lines(text, font, wrapWidth, flags.wordWrap) * lineHeight(font))
 
     override fun lineHeight(font: FontSpec) = metrics(font).height
-    override fun metrics(font: FontSpec) = face(font).let { LineMetrics(it.ascender, -it.descender) }
+    override fun metrics(font: FontSpec) = face(font).face.let { LineMetrics(it.ascender, -it.descender) }
 
     override fun advances(text: String, font: FontSpec): DoubleArray {
         if (text.isEmpty()) return DoubleArray(0)
@@ -117,8 +121,23 @@ object CgTextMeasurer : TextMeasurer, BoxTextHost {
     override fun outline(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags): List<VectorContour> =
         contours(text, font, wrapWidth, flags, metrics(font).ascent)
 
+    private const val BOLD_PERCENT = 3.0
+
+    /** Vector outlines need the same synthetic stroke as CTLineDraw gives a single-file face. */
+    private fun glyphPath(face: CTFontRef, glyph: CGGlyph, fakeBold: Boolean): CGPathRef? {
+        val path = CTFontCreatePathForGlyph(face, glyph, null) ?: return null
+        if (!fakeBold) return path
+        val stroke = CGPathCreateCopyByStrokingPath(path, null, CTFontGetSize(face) * BOLD_PERCENT / 100,
+            CGLineCap.kCGLineCapRound, CGLineJoin.kCGLineJoinRound, 0.0) ?: return path
+        val union = try { CGPathCreateCopyByUnioningPath(path, stroke, false) } finally { CGPathRelease(stroke) }
+        if (union == null) return path
+        CGPathRelease(path)
+        return union
+    }
+
     internal fun contours(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags, firstBaseline: Double): List<VectorContour> = buildList {
         val metrics = metrics(font)
+        val fakeBold = face(font).fakeBold
         lines(text, font, wrapWidth, flags.wordWrap) { line, index ->
             val left = if (flags.alignLeft) 0.0 else (wrapWidth - CTLineGetTypographicBounds(line, null, null, null)) / 2
             val baseline = firstBaseline + index * metrics.height
@@ -130,7 +149,7 @@ object CgTextMeasurer : TextMeasurer, BoxTextHost {
                 val glyphs = allocArray<UShortVar>(count); val positions = allocArray<CGPoint>(count)
                 CTRunGetGlyphs(run, CFRangeMake(0, count), glyphs); CTRunGetPositions(run, CFRangeMake(0, count), positions)
                 for (at in 0 until count) {
-                    val path = CTFontCreatePathForGlyph(face, glyphs[at], null) ?: continue
+                    val path = glyphPath(face, glyphs[at], fakeBold) ?: continue
                     try {
                         var start = Pt(0.0, 0.0); var current = start
                         var segments = mutableListOf<VectorSeg>()
