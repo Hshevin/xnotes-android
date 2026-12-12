@@ -6,9 +6,8 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import com.xnotes.R
 import com.xnotes.core.pal.FontFace
+import com.xnotes.core.pal.FontFamilyName
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -153,7 +152,7 @@ object FontCatalog {
     fun importFont(context: Context, bytes: ByteArray, sourceName: String?): Result<FontFace> {
         val dir = customDir ?: return Result.failure(IllegalStateException(context.getString(R.string.font_err_unavailable)))
         val fallback = sourceName?.substringBeforeLast('.')?.trim().orEmpty()
-        val name = sanitizeFamily(parseFamilyName(bytes) ?: fallback)
+        val name = FontFamilyName.sanitize(FontFamilyName.parse(bytes) ?: fallback)
             ?: return Result.failure(IllegalArgumentException(context.getString(R.string.font_err_unnamed)))
         if (name.lowercase() in listOf("sans", "serif", "mono", "hand", "default") || byId.containsKey(name)) {
             return Result.failure(IllegalArgumentException(context.getString(R.string.font_err_built_in, name)))
@@ -186,66 +185,11 @@ object FontCatalog {
         return true
     }
 
-    /** Path-hostile characters stripped; null when nothing usable remains. */
-    private fun sanitizeFamily(raw: String?): String? {
-        val cleaned = raw.orEmpty()
-            .replace(Regex("[/\\\\\\x00-\\x1f]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        return cleaned.take(64).trim().ifEmpty { null }
-    }
-
     private fun looksMonospace(tf: Typeface): Boolean {
         val paint = Paint().apply { typeface = tf; textSize = 100f }
         val widths = "ilWM. ".map { paint.measureText(it.toString()) }
         return widths.all { kotlin.math.abs(it - widths[0]) < 0.5f }
     }
-
-    /**
-     * The typographic (id 16) or plain (id 1) family name from an sfnt name
-     * table; TTF, OTF and the first face of a TTC all work. Null on anything
-     * unparsable, then the file name is used instead.
-     */
-    private fun parseFamilyName(bytes: ByteArray): String? = runCatching {
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        var base = 0
-        if (buf.getInt(0) == 0x74746366) base = buf.getInt(12) // 'ttcf': first face
-        val numTables = buf.getShort(base + 4).toInt() and 0xFFFF
-        var nameTable = -1
-        for (i in 0 until numTables) {
-            val rec = base + 12 + i * 16
-            if (buf.getInt(rec) == 0x6E616D65) { // 'name'
-                nameTable = buf.getInt(rec + 8)
-                break
-            }
-        }
-        if (nameTable < 0) return@runCatching null
-        val count = buf.getShort(nameTable + 2).toInt() and 0xFFFF
-        val strings = nameTable + (buf.getShort(nameTable + 4).toInt() and 0xFFFF)
-        var best: String? = null
-        var bestScore = -1
-        for (i in 0 until count) {
-            val rec = nameTable + 6 + i * 12
-            val platform = buf.getShort(rec).toInt() and 0xFFFF
-            val nameId = buf.getShort(rec + 6).toInt() and 0xFFFF
-            if (nameId != 16 && nameId != 1) continue
-            val len = buf.getShort(rec + 8).toInt() and 0xFFFF
-            val off = strings + (buf.getShort(rec + 10).toInt() and 0xFFFF)
-            if (off + len > bytes.size || len == 0) continue
-            val value = when (platform) {
-                0, 3 -> String(bytes, off, len, Charsets.UTF_16BE)
-                1 -> String(bytes, off, len, Charsets.ISO_8859_1)
-                else -> continue
-            }
-            // Prefer the typographic name, and Windows/Unicode entries within each id.
-            val score = (if (nameId == 16) 2 else 0) + (if (platform == 3) 1 else 0)
-            if (score > bestScore && value.isNotBlank()) {
-                best = value
-                bestScore = score
-            }
-        }
-        best
-    }.getOrNull()
 
     private fun generic(face: FontFace): Typeface? = when (face) {
         FontFace.SANS -> Typeface.SANS_SERIF

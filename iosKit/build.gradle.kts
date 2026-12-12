@@ -26,6 +26,9 @@ kotlin {
 
 val simulatorImportFiles by tasks.registering(Sync::class) {
     from(rootProject.file("app/src/androidTest/assets/mixed.docx"))
+    from(rootProject.file("app/src/main/assets/fonts/ibm-plex-mono")) { include("regular.ttf", "bold.ttf") }
+    from(rootProject.file("app/src/main/cpp/docx/fonts/LiberationSerif-Regular.ttf"))
+    from(rootProject.file("app/src/test/resources/ipad-settings.json"))
     into(layout.buildDirectory.dir("bin/iosSimulatorArm64/debugTest/imports"))
 }
 

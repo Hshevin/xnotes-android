@@ -1,6 +1,14 @@
 package com.xnotes.settings
 
+import com.xnotes.core.model.Orientation
+import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.TapePattern
+import com.xnotes.core.tools.EraseMode
+import com.xnotes.core.tools.Tool
+import com.xnotes.core.tools.ToolbarItem
+import com.xnotes.core.tools.ToolbarLayout
+import com.xnotes.explorer.ExplorerLayout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,5 +62,53 @@ class SettingsBackupTest {
         assertEquals(4, next.toolbarColorCount)
         assertTrue(next.prefs.fingerDraws)
         assertNull(next.newNoteFlow)
+    }
+
+    /** This fixture is the actual export asserted by SettingsTransferTest on the simulator. */
+    @Test fun ipadBackupKeepsItsMeaningAndAndroidFillsInMissingToolbarItems() {
+        val source = checkNotNull(javaClass.getResourceAsStream("/ipad-settings.json")).bufferedReader().use { it.readText() }
+        val root = JSONObject(source)
+        assertEquals(SettingsBackup.FORMAT, root.getString("format"))
+        assertEquals(SettingsBackup.VERSION, root.getInt("version"))
+        val incoming = root.getJSONObject("settings")
+        val next = Settings.fromJson(SettingsBackup.merged(mine.toJson(), incoming))
+        assertEquals(mine.browseRoot, next.browseRoot)
+        assertEquals(mine.recentDocs, next.recentDocs)
+        assertEquals(mine.prefs.codeThemePath, next.prefs.codeThemePath)
+        with(next.prefs) {
+            assertEquals("dark", uiAppearance)
+            assertEquals("toggle_previous", twoFingerTap)
+            assertEquals("hide_tabs", incoming.getJSONObject("prefs").getString("three_finger_tap"))
+            assertEquals("📖 YYYY", newNoteNameTemplate)
+            assertEquals(PageSize.CUSTOM, defaultPageSize)
+            assertEquals(Orientation.LANDSCAPE, defaultPageOrientation)
+            assertEquals(150.25, customPageWidthMm, 0.0)
+            assertTrue(minZoomEnabled && maxZoomEnabled)
+            assertEquals(350, maxZoomPercent)
+            assertEquals(ToolbarLook(ToolbarPosition.LEFT, ToolbarSize.COMPACT, true), toolbarLook)
+            assertTrue(fingerDraws && perFolderViews && showExtensions)
+            assertFalse(sidebarTrash || detectShapes || pdfHeadingBookmarks)
+            assertEquals(48, autoScrollSpeed)
+        }
+        assertEquals(ExplorerLayout.LIST, next.explorerView.layout)
+        assertEquals(9, next.toolbarColorCount)
+        val entries = next.toolbarLayout.sections.flatMap { it.entries }
+        assertEquals(ToolbarLayout.NOTE_ITEMS, entries.map { it.item }.toSet())
+        assertFalse(entries.single { it.item == ToolbarItem.SIDEBAR }.visible)
+        assertEquals(ToolbarLayout.CANVAS_ITEMS, next.canvasToolbarLayout.sections.flatMap { it.entries }.map { it.item }.toSet())
+        assertEquals(Rgba(1, 2, 3), next.viewDefaultsDark.multiply)
+        assertEquals(next.viewDefaultsDark.mode, next.viewDefaultsLight.mode)
+        assertEquals(Tool.TAPER, next.lastTool)
+        assertEquals(11.0, next.configFor(Tool.TAPER).baseWidth, 0.0)
+        assertTrue(next.configFor(Tool.PEN).stabilize)
+        assertEquals(0.44, next.configFor(Tool.HIGHLIGHTER).highlighterAlpha, 0.0)
+        assertEquals(EraseMode.AREA, next.configFor(Tool.ERASER).eraseMode)
+        assertEquals(TapePattern.DOTS, next.configFor(Tool.TAPE).tapePattern)
+        assertEquals(Rgba(1, 2, 3, 4), next.configFor(Tool.INSERT_SPACE).colorOverride)
+        assertEquals(Rgba(42, 55, 93), next.shapeConfig.fillColor)
+        assertEquals("IBM Plex Mono", next.textBox?.face?.id)
+        assertEquals(Rgba(4, 5, 6, 7), next.textBox?.box?.fill)
+        assertEquals(Rgba(4, 5, 6, 7), next.newTable.style.tint)
+        assertFalse(next.toJson().has("ipad"))
     }
 }

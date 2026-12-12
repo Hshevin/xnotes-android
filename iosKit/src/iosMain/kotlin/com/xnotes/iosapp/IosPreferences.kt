@@ -25,69 +25,87 @@ internal enum class FingerAction(val label: String) {
     PREVIOUS("previous_tool"), TABS("toggle_tabs"),
 }
 
+/** A defaults key and its observed value share one reader for launch, reload and reset. */
+internal abstract class KeptSettings(protected val defaults: NSUserDefaults) {
+    private val kept = ArrayList<Kept<*>>()
+    internal val keys get() = kept.map { it.key }.toSet()
+
+    protected inner class Kept<T>(
+        val key: String,
+        private val default: T,
+        private val read: NSUserDefaults.(String) -> T?,
+        private val write: NSUserDefaults.(String, T) -> Unit,
+    ) : ReadWriteProperty<Any?, T> {
+        private val state = mutableStateOf(defaults.read(key) ?: default)
+        init { kept += this }
+        var value: T
+            get() = state.value
+            set(next) { state.value = next; defaults.write(key, next) }
+        override fun getValue(thisRef: Any?, property: KProperty<*>) = value
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) { this.value = value }
+        fun reload() { state.value = defaults.read(key) ?: default }
+        fun reset() { state.value = default; defaults.removeObjectForKey(key) }
+    }
+
+    protected fun <T> keep(key: String, default: T, read: NSUserDefaults.(String) -> T?, write: NSUserDefaults.(String, T) -> Unit) = Kept(key, default, read, write)
+    protected fun flag(key: String, default: Boolean = false) = keep(key, default, { k -> objectForKey(k)?.let { boolForKey(k) } }) { k, v -> setBool(v, k) }
+    protected fun choice(key: String, default: String, among: Collection<String>) = keep(key, default, { k -> stringForKey(k)?.takeIf { it in among } }) { k, v -> setObject(v, k) }
+    protected fun integer(key: String, default: Int, clean: (Int) -> Int = { it }) =
+        keep(key, default, { k -> objectForKey(k)?.let { clean(integerForKey(k).toInt()) } }) { k, v -> setInteger(v.toLong(), k) }
+    protected fun number(key: String, default: Double, clean: (Double) -> Double) =
+        keep(key, default, { k -> objectForKey(k)?.let { clean(doubleForKey(k)) } }) { k, v -> setDouble(v, k) }
+
+    open fun reload() = kept.forEach { it.reload() }
+    protected fun resetKept() = kept.forEach { it.reset() }
+}
+
 /**
  * App-wide user preferences on iPad, persisted in [NSUserDefaults]. Only settings this iPad
  * actually honours live here; editor and home both observe the same instance so toggles take
  * effect immediately in both panes.
  */
-internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults) {
+internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults) : KeptSettings(defaults) {
     var viewRevision by mutableStateOf(0)
         private set
     fun viewsChanged() { viewRevision++ }
 
-    var fingerDrawing by mutableStateOf(defaults.boolForKey(FINGER))
-        private set
-    var doubleTapAction by mutableStateOf(defaults.stringForKey(DOUBLE_TAP)?.takeIf { it in PENCIL_ACTIONS } ?: ACTION_SYSTEM)
-        private set
-    var squeezeAction by mutableStateOf(defaults.stringForKey(SQUEEZE)?.takeIf { it in PENCIL_ACTIONS } ?: ACTION_SYSTEM)
-        private set
-    var trashDays by mutableStateOf(loadInt(TRASH_DAYS_KEY, DEFAULT_TRASH_DAYS).takeIf { it in TRASH_CHOICES } ?: DEFAULT_TRASH_DAYS)
-        private set
-    var dateStyle by mutableStateOf(defaults.stringForKey(DATE_STYLE)?.takeIf { it in DATE_STYLES } ?: "day")
-        private set
-    var keepAwake by mutableStateOf(defaults.boolForKey(KEEP_AWAKE))
-        private set
-    var momentum by mutableStateOf(loadBool(MOMENTUM, true))
-        private set
-    var minimap by mutableStateOf(loadBool(MINIMAP, true))
-        private set
-    private var taps by mutableStateOf((2..4).associateWith { count ->
-        FingerAction.entries.firstOrNull { it.name == defaults.stringForKey("gesture.tap.$count") } ?: FingerAction.NONE
-    })
-    fun tap(count: Int) = taps[count] ?: FingerAction.NONE
+    var fingerDrawing by flag(FINGER); private set
+    var doubleTapAction by choice(DOUBLE_TAP, ACTION_SYSTEM, PENCIL_ACTIONS); private set
+    var squeezeAction by choice(SQUEEZE, ACTION_SYSTEM, PENCIL_ACTIONS); private set
+    var trashDays by integer(TRASH_DAYS_KEY, DEFAULT_TRASH_DAYS) { it.takeIf { it in TRASH_CHOICES } ?: DEFAULT_TRASH_DAYS }; private set
+    var dateStyle by choice(DATE_STYLE, "day", DATE_STYLES); private set
+    var keepAwake by flag(KEEP_AWAKE); private set
+    var momentum by flag(MOMENTUM, true); private set
+    var minimap by flag(MINIMAP, true); private set
+    private val taps = (2..4).associateWith { count ->
+        keep("gesture.tap.$count", FingerAction.NONE, { key ->
+            val action = stringForKey(key)
+            FingerAction.entries.firstOrNull { it.name == action }
+        }) { k, v -> setObject(v.name, k) }
+    }
+    fun tap(count: Int) = taps[count]?.value ?: FingerAction.NONE
     fun updateTap(count: Int, action: FingerAction) {
         require(count in 2..4)
-        taps = taps + (count to action)
-        defaults.setObject(action.name, "gesture.tap.$count")
+        taps.getValue(count).value = action
     }
-    var tabsEnabled by mutableStateOf(loadBool(TABS, DEFAULT_TABS))
+    var tabsEnabled by flag(TABS, DEFAULT_TABS); private set
+    var showExtensions by flag(SHOW_EXT); private set
+    var perFolderViews by flag(PER_FOLDER); private set
+    var switcherLayouts by keep(SWITCHER, ExplorerLayout.entries.toList(), { loadLayouts() }) { k, v -> setObject(v.map { it.id }, k) }
         private set
-    var showExtensions by mutableStateOf(defaults.boolForKey(SHOW_EXT))
-        private set
-    var perFolderViews by mutableStateOf(defaults.boolForKey(PER_FOLDER))
-        private set
-    var switcherLayouts by mutableStateOf(loadLayouts())
-        private set
-    var sidebarRecent by mutableStateOf(loadBool(SIDEBAR_RECENT, true))
-        private set
-    var sidebarPinned by mutableStateOf(loadBool(SIDEBAR_PINNED, true))
-        private set
-    var sidebarColours by mutableStateOf(loadBool(SIDEBAR_COLOURS, true))
-        private set
-    var sidebarTrash by mutableStateOf(loadBool(SIDEBAR_TRASH, true))
-        private set
-    var preferBodyPageNumbers by mutableStateOf(loadBool(PREFER_BODY_PAGES, true))
-        private set
+    var sidebarRecent by flag(SIDEBAR_RECENT, true); private set
+    var sidebarPinned by flag(SIDEBAR_PINNED, true); private set
+    var sidebarColours by flag(SIDEBAR_COLOURS, true); private set
+    var sidebarTrash by flag(SIDEBAR_TRASH, true); private set
+    var preferBodyPageNumbers by flag(PREFER_BODY_PAGES, true); private set
     /** Zoom limits in percent of the width fit, or null for none. */
-    var minZoom by mutableStateOf(loadLimit(MIN_ZOOM))
-        private set
-    var maxZoom by mutableStateOf(loadLimit(MAX_ZOOM))
-        private set
+    private fun limit(key: String) = keep<Int?>(key, null, { k -> integerForKey(k).toInt().takeIf { it in ZOOM_LIMITS } }) { k, v ->
+        setInteger((v ?: 0).toLong(), k)
+    }
+    var minZoom by limit(MIN_ZOOM); private set
+    var maxZoom by limit(MAX_ZOOM); private set
     /** Tenths of a paper millimetre a second. */
-    var autoScrollSpeed by mutableStateOf(loadInt(AUTOSCROLL, DEFAULT_AUTOSCROLL).coerceIn(AUTOSCROLL_RANGE))
-        private set
-
-    private val kept = ArrayList<Kept<*>>()
+    var autoScrollSpeed by integer(AUTOSCROLL, DEFAULT_AUTOSCROLL) { it.coerceIn(AUTOSCROLL_RANGE) }; private set
 
     /** "system", "dark" or "light". */
     var appearance by choice("app.appearance", "system", APPEARANCES)
@@ -106,93 +124,54 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     var toolbarLook by keep("toolbar.look", ToolbarLook(), { key -> dictionaryForKey(key)?.let(::readLook) }) { key, v ->
         setObject(mapOf("position" to v.position.id, "size" to v.size.id, "floating" to if (v.floating) 1 else 0), key)
     }
-    var toolbarColors by keep("toolbar.colors", ToolSettings.SWATCHES, { key -> objectForKey(key)?.let { integerForKey(key).toInt().coerceIn(1, InkPalette.MAX_SWATCHES) } }) { key, v -> setInteger(v.toLong(), key) }
+    var toolbarColors by integer("toolbar.colors", ToolSettings.SWATCHES) { it.coerceIn(1, InkPalette.MAX_SWATCHES) }
     /** The bars hold only [IPAD_ITEMS]; what is left out of them never shows here. */
     var noteToolbar by keep("toolbar.note", NOTE_BAR_DEFAULT, { key -> arrayForKey(key)?.let { readLayout(it, NOTE_BAR, NOTE_BAR_DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
     var canvasToolbar by keep("toolbar.canvas", CANVAS_BAR_DEFAULT, { key -> arrayForKey(key)?.let { readLayout(it, CANVAS_BAR, CANVAS_BAR_DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
 
-    /** One setting: read once, watched by the screens that show it, and written as it changes. */
-    private inner class Kept<T>(private val key: String, private val default: T, read: NSUserDefaults.(String) -> T?, private val write: NSUserDefaults.(String, T) -> Unit) : ReadWriteProperty<Any?, T> {
-        private val state = mutableStateOf(defaults.read(key) ?: default)
-        init { kept += this }
-        override fun getValue(thisRef: Any?, property: KProperty<*>): T = state.value
-        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) { state.value = value; defaults.write(key, value) }
-        fun reset() { state.value = default; defaults.removeObjectForKey(key) }
-    }
-    private fun <T> keep(key: String, default: T, read: NSUserDefaults.(String) -> T?, write: NSUserDefaults.(String, T) -> Unit) = Kept(key, default, read, write)
-    private fun flag(key: String, default: Boolean) = keep(key, default, { k -> objectForKey(k)?.let { boolForKey(k) } }) { k, v -> setBool(v, k) }
-    private fun choice(key: String, default: String, among: List<String>) = keep(key, default, { k -> stringForKey(k)?.takeIf { it in among } }) { k, v -> setObject(v, k) }
-
-    fun updateFingerDrawing(on: Boolean) { fingerDrawing = on; defaults.setBool(on, FINGER) }
-    fun updateDoubleTap(action: String) { if (action in PENCIL_ACTIONS) { doubleTapAction = action; defaults.setObject(action, DOUBLE_TAP) } }
-    fun updateSqueeze(action: String) { if (action in PENCIL_ACTIONS) { squeezeAction = action; defaults.setObject(action, SQUEEZE) } }
-    fun updateTrashDays(days: Int) { if (days in TRASH_CHOICES) { trashDays = days; defaults.setInteger(days.toLong(), TRASH_DAYS_KEY) } }
-    fun updateDateStyle(style: String) { if (style in DATE_STYLES) { dateStyle = style; defaults.setObject(style, DATE_STYLE) } }
-    fun updateKeepAwake(on: Boolean) { keepAwake = on; defaults.setBool(on, KEEP_AWAKE) }
-    fun updateMomentum(on: Boolean) { momentum = on; defaults.setBool(on, MOMENTUM) }
-    fun updateMinimap(on: Boolean) { minimap = on; defaults.setBool(on, MINIMAP) }
-    fun updateTabs(on: Boolean) { tabsEnabled = on; defaults.setBool(on, TABS) }
-    fun updateShowExtensions(on: Boolean) { showExtensions = on; defaults.setBool(on, SHOW_EXT) }
-    fun updatePerFolderViews(on: Boolean) { perFolderViews = on; defaults.setBool(on, PER_FOLDER) }
+    fun updateFingerDrawing(on: Boolean) { fingerDrawing = on }
+    fun updateDoubleTap(action: String) { if (action in PENCIL_ACTIONS) doubleTapAction = action }
+    fun updateSqueeze(action: String) { if (action in PENCIL_ACTIONS) squeezeAction = action }
+    fun updateTrashDays(days: Int) { if (days in TRASH_CHOICES) trashDays = days }
+    fun updateDateStyle(style: String) { if (style in DATE_STYLES) dateStyle = style }
+    fun updateKeepAwake(on: Boolean) { keepAwake = on }
+    fun updateMomentum(on: Boolean) { momentum = on }
+    fun updateMinimap(on: Boolean) { minimap = on }
+    fun updateTabs(on: Boolean) { tabsEnabled = on }
+    fun updateShowExtensions(on: Boolean) { showExtensions = on }
+    fun updatePerFolderViews(on: Boolean) { perFolderViews = on }
     fun updateSwitcherLayouts(layouts: List<ExplorerLayout>) {
         val clean = ExplorerLayout.entries.filter { it in layouts }
         if (clean.isEmpty()) return
         switcherLayouts = clean
-        defaults.setObject(clean.map { it.id }, SWITCHER)
     }
-    fun updateSidebarRecent(on: Boolean) { sidebarRecent = on; defaults.setBool(on, SIDEBAR_RECENT) }
-    fun updateSidebarPinned(on: Boolean) { sidebarPinned = on; defaults.setBool(on, SIDEBAR_PINNED) }
-    fun updateSidebarColours(on: Boolean) { sidebarColours = on; defaults.setBool(on, SIDEBAR_COLOURS) }
-    fun updateSidebarTrash(on: Boolean) { sidebarTrash = on; defaults.setBool(on, SIDEBAR_TRASH) }
-    fun updatePreferBodyPageNumbers(on: Boolean) { preferBodyPageNumbers = on; defaults.setBool(on, PREFER_BODY_PAGES) }
+    fun updateSidebarRecent(on: Boolean) { sidebarRecent = on }
+    fun updateSidebarPinned(on: Boolean) { sidebarPinned = on }
+    fun updateSidebarColours(on: Boolean) { sidebarColours = on }
+    fun updateSidebarTrash(on: Boolean) { sidebarTrash = on }
+    fun updatePreferBodyPageNumbers(on: Boolean) { preferBodyPageNumbers = on }
     /** A limit set past the other one moves the other along, so the range never turns inside out. */
     fun updateZoomLimits(min: Int?, max: Int?, minMoved: Boolean) {
         var low = min?.coerceIn(ZOOM_LIMITS); var high = max?.coerceIn(ZOOM_LIMITS)
         if (low != null && high != null && low > high) { if (minMoved) high = low else low = high }
         minZoom = low; maxZoom = high
-        saveLimit(MIN_ZOOM, low); saveLimit(MAX_ZOOM, high)
     }
     fun updateAutoScrollSpeed(tenths: Int) {
         autoScrollSpeed = tenths.coerceIn(AUTOSCROLL_RANGE)
-        defaults.setInteger(autoScrollSpeed.toLong(), AUTOSCROLL)
+    }
+
+    override fun reload() {
+        super.reload()
+        viewsChanged()
     }
 
     fun reset() {
-        updateFingerDrawing(false)
-        updateDoubleTap(ACTION_SYSTEM)
-        updateSqueeze(ACTION_SYSTEM)
-        updateTrashDays(DEFAULT_TRASH_DAYS)
-        updateDateStyle("day")
-        updateTabs(DEFAULT_TABS)
-        updateKeepAwake(false)
-        updateMomentum(true)
-        updateMinimap(true)
-        for (count in 2..4) updateTap(count, FingerAction.NONE)
-        updateShowExtensions(false)
-        updatePerFolderViews(false)
-        updateSwitcherLayouts(ExplorerLayout.entries)
-        updateSidebarRecent(true)
-        updateSidebarPinned(true)
-        updateSidebarColours(true)
-        updateSidebarTrash(true)
-        updatePreferBodyPageNumbers(true)
-        updateZoomLimits(null, null, minMoved = true)
-        updateAutoScrollSpeed(DEFAULT_AUTOSCROLL)
         NoteViews(defaults).defaults = NoteView()
-        kept.forEach { it.reset() }
+        resetKept()
     }
 
     val doubleTapBinding: PencilBinding get() = bindingOf(doubleTapAction)
     val squeezeBinding: PencilBinding get() = bindingOf(squeezeAction)
-
-    private fun loadBool(key: String, fallback: Boolean): Boolean =
-        if (defaults.objectForKey(key) == null) fallback else defaults.boolForKey(key)
-
-    private fun loadInt(key: String, fallback: Int): Int =
-        if (defaults.objectForKey(key) == null) fallback else defaults.integerForKey(key).toInt()
-
-    private fun loadLimit(key: String): Int? = loadInt(key, 0).takeIf { it in ZOOM_LIMITS }
-    private fun saveLimit(key: String, value: Int?) = defaults.setInteger((value ?: 0).toLong(), key)
 
     private fun loadLayouts(): List<ExplorerLayout> {
         val raw = (defaults.stringArrayForKey(SWITCHER) ?: return ExplorerLayout.entries)
