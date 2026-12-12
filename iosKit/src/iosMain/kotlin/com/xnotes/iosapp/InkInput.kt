@@ -111,6 +111,7 @@ internal class InkInput(
     }
 
     init {
+        editor.shapeDraw?.finishPolygonDraft()
         editor.dropSpace = space
         editor.selection = selection
         editor.shapeDraw = shapeDraw
@@ -146,7 +147,7 @@ internal class InkInput(
         val candidates = touches.filterIsInstance<UITouch>()
         val pencil = candidates.firstOrNull { it.type == UITouchTypePencil }
         val fingers = withEvent?.touchesForView(this)?.filterIsInstance<UITouch>().orEmpty().count { it.type == UITouchTypeDirect }
-        if (fingers >= 2 && (editor.tool.selectsItems || editor.tool == Tool.MARKUP || editor.tool == Tool.INSERT_SPACE ||
+        if (fingers >= 2 && (editor.selecting || editor.tool == Tool.MARKUP || editor.tool == Tool.INSERT_SPACE ||
                 editor.tool == Tool.SHAPE || editor.tool == Tool.TAPE || editor.tool == Tool.SCREENSHOT || mapOperating || mapBlankStartView != null)) {
             if (specialTracking) finish(emptyList(), true)
             return
@@ -161,6 +162,8 @@ internal class InkInput(
             if (probe != null) {
                 val firstPoint = actual(probe, withEvent).first().point
                 if (map.pressFromInput(firstPoint, finger = pencil == null)) {
+                    shapeDraw.finishPolygonDraft()
+                    selection.clear()
                     owner = probe; hover = null; mapOperating = true
                     editor.begin(::cancelPointer)
                     navigate(false)
@@ -177,6 +180,14 @@ internal class InkInput(
             navigate(false)
             val viewPt = probe.locationInView(this).useContents { Pt(x, y) }
             screenshotCtrl.begin(viewPt, ::cancelPointer)
+            setNeedsDisplay()
+            return
+        }
+        val probe = pencil ?: singleFinger
+        if (owner == null && probe != null && editor.selecting && (editor.tool == Tool.SHAPE || !editor.finger && pencil == null) &&
+            selection.beginGrab(sample(probe).point, pencil == null, ::cancelPointer)) {
+            owner = probe; hover = null; selecting = true
+            navigate(true)
             setNeedsDisplay()
             return
         }
@@ -235,7 +246,7 @@ internal class InkInput(
             return
         }
         owner = next; hover = null
-        if (editor.tool.selectsItems) {
+        if (editor.selecting) {
             selecting = true; selection.begin(batch.first().point, ::cancelPointer); navigate(true); setNeedsDisplay(); return
         }
         if (pencil != null) navigate(false)
@@ -384,7 +395,11 @@ internal class InkInput(
         }
         if (shaping) {
             shaping = false
-            shapeDraw.finish(cancelled)
+            val up = last.lastOrNull()
+            if (cancelled || up == null) shapeDraw.cancel() else {
+                shapeDraw.move(up.point)
+                shapeDraw.finish(false, (up.timeSec * 1000).toLong())
+            }
         }
         if (taping) {
             taping = false
@@ -398,7 +413,7 @@ internal class InkInput(
             selecting = false
             if (cancelled || last.isEmpty()) selection.cancel() else {
                 if (editor.tool == Tool.LASSO && selection.ring.isNotEmpty()) last.dropLast(1).forEach { selection.move(it.point) }
-                selection.finish(last.last().point)
+                selection.finish(last.last().point, (last.last().timeSec * 1000).toLong())
             }
         }
         layered?.update(null)
@@ -414,7 +429,10 @@ internal class InkInput(
         detached = true; finishRuler(true); finish(emptyList(), true)
         if (editor.dropSpace === space) editor.dropSpace = null
         if (editor.selection === selection) editor.selection = null
-        if (editor.shapeDraw === shapeDraw) editor.shapeDraw = null
+        if (editor.shapeDraw === shapeDraw) {
+            shapeDraw.finishPolygonDraft()
+            editor.shapeDraw = null
+        }
         if (editor.tapeDraw === tapeDraw) editor.tapeDraw = null
         if (editor.screenshot === screenshotCtrl) editor.screenshot = null
         if (editor.search.onHighlightChanged != null) editor.search.onHighlightChanged = null
@@ -467,13 +485,13 @@ internal class InkInput(
             CGContextSetLineWidth(context, 3.0); CGContextSetStrokeColorWithColor(context, UIColor.whiteColor.CGColor); CGContextStrokeEllipseInRect(context, ring)
             CGContextSetLineWidth(context, 1.0); CGContextSetStrokeColorWithColor(context, UIColor.blackColor.CGColor); CGContextStrokeEllipseInRect(context, ring)
         }
-        if (editor.tool.selectsItems) selection.place()
+        if (editor.selecting) selection.place()
         val hasPdfChrome = pdf?.hasVisibleChrome == true
         val hasInsertSpace = editor.tool == Tool.INSERT_SPACE && insertSpace != null
-        val hasShape = shapeDraw.tracking
+        val hasShape = shapeDraw.hasOverlay
         val hasTape = tapeDraw.tracking
         val hasScreenshot = screenshotCtrl.selectionRect != null
-        if (ink == null && !editor.tool.selectsItems && !hasPdfChrome && !hasInsertSpace && !hasShape && !hasTape && !hasScreenshot) {
+        if (ink == null && !editor.selecting && !hasPdfChrome && !hasInsertSpace && !hasShape && !hasTape && !hasScreenshot) {
             pdf?.place()
             return
         }
@@ -506,16 +524,18 @@ internal class InkInput(
                     }
                 } finally { surface.recycle() }
             }
-        } else if (ink != null || editor.tool.selectsItems) {
+        } else if (ink != null || editor.selecting) {
             CGContextSaveGState(context)
             CGContextScaleCTM(context, space.zoom, space.zoom); CGContextTranslateCTM(context, -space.origin.x, -space.origin.y)
-            if (editor.tool.selectsItems) {
+            if (editor.selecting) {
                 selection.paint(context, space, editor.tool, viewport, editor.session.note?.pages?.size ?: 0)
             }
             ink?.preview { page, stroke -> ribbon(context, page, stroke) }
             CGContextRestoreGState(context)
         }
         if (hasShape) shapeDraw.drawOverlay(context)
+        if (shapeDraw.marking) shapeDraw.paintMarks(context, space, viewport, hover?.let { space.origin + it / space.zoom },
+            editor.session.note?.pages?.size ?: 1)
         if (hasTape) tapeDraw.drawOverlay(context)
         if (hasScreenshot) screenshotCtrl.drawOverlay(context, bounds)
         if (hasInsertSpace) insertSpace?.paint(context, viewport)

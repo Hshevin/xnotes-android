@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import com.xnotes.canvas.HandleId
 import com.xnotes.canvas.InteractionController
 import com.xnotes.canvas.ResizeMath
+import com.xnotes.canvas.ShapeInteraction
 import com.xnotes.canvas.SelectionMath
 import com.xnotes.canvas.StylusButtonLatch
 import com.xnotes.core.geometry.Affine
@@ -28,6 +29,8 @@ import com.xnotes.core.model.GlueFollow
 import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.Labelled
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.ShapeDot
+import com.xnotes.core.model.ShapePointEdit
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TapeItem
@@ -180,10 +183,10 @@ class InfiniteInteraction(
         const val TAP_SLOP_PX = 12.0
 
         /** How far a drawn connector's route keeps clear of what it goes round, in dp. */
-        const val ROUTE_MARGIN_DP = 12.0
+        const val ROUTE_MARGIN_DP = ShapeInteraction.ROUTE_MARGIN_DP
 
         /** Past this many connection points on screen, none are marked. */
-        const val MAX_MARKS = 4000
+        const val MAX_MARKS = ShapeInteraction.MAX_MARKS
     }
 
     internal val rulerController = CanvasRuler()
@@ -363,15 +366,9 @@ class InfiniteInteraction(
     // A point drag on a lone shape: what it grabbed, the shape as it was before (for a tap that
     // changes nothing) and as the drag measures from (free, split if it began on an edge dot).
     private var vertexShape: ShapeItem? = null
-    private var vertexSpot: com.xnotes.core.shapes.PathSpot? = null
-    private var vertexBefore: com.xnotes.core.model.GeometrySnapshot? = null
-    private var vertexBase: com.xnotes.core.model.GeometrySnapshot? = null
+    private var vertexEdit: ShapePointEdit? = null
     private var vertexDownAt = Pt.ZERO
     private var vertexMoved = false
-    private var vertexWasEdge = false
-
-    // Set when the point drag is a knob's rather than a vertex's.
-    private var knobIndex = -1
 
     // The last tap on a vertex dot, for the double tap that deletes it.
     private var lastVertexTap: com.xnotes.core.shapes.PathSpot? = null
@@ -1570,39 +1567,12 @@ class InfiniteInteraction(
      */
     private fun tryGrabDot(sel: CanvasSelection, at: Pt): Boolean {
         val shape = sel.items.singleOrNull() as? ShapeItem ?: return false
-        val reach = OverlayTessellator.DOT_TOUCH_PX / viewport.zoom
-        // Knobs first: one can sit right on a vertex, and the knob is the finer control.
-        val knob = shape.knobDots().withIndex().minByOrNull { it.value.distanceTo(at) }?.takeIf { it.value.distanceTo(at) <= reach }
-        if (knob != null) {
-            sel.beginTransform()
-            vertexBefore = shape.snapshotGeometry()
-            vertexBase = vertexBefore
-            vertexShape = shape
-            vertexSpot = null
-            knobIndex = knob.index
-            vertexDownAt = at
-            vertexMoved = false
-            vertexWasEdge = false
-            mode = CanvasPointerMode.VERTEX
-            onSelectionChanged()
-            requestRender()
-            return true
-        }
-        val vertex = shape.vertexDots().minByOrNull { it.at.distanceTo(at) }?.takeIf { it.at.distanceTo(at) <= reach }
-        val edge = if (vertex != null) null else {
-            shape.edgeDots(OverlayTessellator.EDGE_DOT_MIN_PX / viewport.zoom)
-                .minByOrNull { it.at.distanceTo(at) }?.takeIf { it.at.distanceTo(at) <= reach }
-        }
-        val dot = vertex ?: edge ?: return false
+        val dot = ShapeDot.grab(shape, at, OverlayTessellator.DOT_TOUCH_PX / viewport.zoom, OverlayTessellator.EDGE_DOT_MIN_PX / viewport.zoom) ?: return false
         sel.beginTransform()
-        vertexBefore = shape.snapshotGeometry()
-        shape.toFree()
-        vertexSpot = if (edge != null) shape.splitEdge(dot.spot) ?: dot.spot else dot.spot
-        vertexBase = shape.snapshotGeometry()
+        vertexEdit = dot.begin(shape)
         vertexShape = shape
         vertexDownAt = at
         vertexMoved = false
-        vertexWasEdge = edge != null
         sel.itemChanged(shape)
         mode = CanvasPointerMode.VERTEX
         onSelectionChanged()
@@ -1612,13 +1582,12 @@ class InfiniteInteraction(
 
     private fun extendVertex(vx: Double, vy: Double) {
         val shape = vertexShape ?: return
-        val base = vertexBase ?: return
+        val edit = vertexEdit ?: return
         val at = viewport.viewportToContent(Pt(vx, vy))
         // A dot is small: a press that wobbles a pixel or two is still a tap, not an edit.
         if (!vertexMoved && (at.distanceTo(vertexDownAt) * viewport.zoom) < InteractionController.LONG_PRESS_SLOP) return
         vertexMoved = true
-        shape.restoreGeometry(base)
-        if (knobIndex >= 0) shape.dragKnob(knobIndex, at) else shape.moveVertex(vertexSpot ?: return, at)
+        edit.drag(at)
         selection()?.itemChanged(shape)
         selection()?.followEdit()
         onSelectionChanged()
@@ -1629,25 +1598,23 @@ class InfiniteInteraction(
     private fun endVertex(eventTime: Long) {
         val shape = vertexShape ?: return
         val sel = selection()
-        val spot = vertexSpot
+        val edit = vertexEdit ?: return
+        val spot = edit.vertex
         if (vertexMoved) {
             publishSelectionCommit(sel?.buildCommand(movedOnly = false))
             lastVertexTap = null
         } else {
-            vertexBefore?.let { shape.restoreGeometry(it) }
-            if (knobIndex < 0 && !vertexWasEdge && spot != null && spot == lastVertexTap &&
+            edit.restore()
+            if (spot != null && spot == lastVertexTap &&
                 eventTime - lastVertexTapAt <= InteractionController.DOUBLE_TAP_MS
             ) {
                 lastVertexTap = null
-                shape.toFree()
-                if (shape.deleteVertex(spot)) {
+                if (edit.delete()) {
                     sel?.followEdit()
                     publishSelectionCommit(sel?.buildCommand(movedOnly = false))
-                } else {
-                    vertexBefore?.let { shape.restoreGeometry(it) }
                 }
             } else {
-                lastVertexTap = if (vertexWasEdge) null else spot
+                lastVertexTap = spot
                 lastVertexTapAt = eventTime
             }
         }
@@ -1657,7 +1624,7 @@ class InfiniteInteraction(
 
     private fun abandonVertex() {
         val shape = vertexShape ?: return
-        vertexBefore?.let { shape.restoreGeometry(it) }
+        vertexEdit?.restore()
         selection()?.itemChanged(shape)
         selection()?.unfollow()
         clearVertex()
@@ -1666,11 +1633,8 @@ class InfiniteInteraction(
 
     private fun clearVertex() {
         vertexShape = null
-        vertexSpot = null
-        vertexBefore = null
-        vertexBase = null
+        vertexEdit = null
         vertexMoved = false
-        knobIndex = -1
     }
 
     // --- a lone connector's own handles ---
@@ -1931,7 +1895,7 @@ class InfiniteInteraction(
         val reach = InteractionController.OUTLINE_GRAB / viewport.zoom
         val near = itemsIn(Rect(at.x - reach, at.y - reach, 2 * reach, 2 * reach))
         val above = near.subList(near.indexOf(tape) + 1, near.size)
-        return above.none { !it.locked && ((it is ShapeItem && it.touches(at, reach)) || (it is ConnectorItem && it.touches(at, reach))) }
+        return ShapeInteraction.pick(above, at, reach) == null
     }
 
     /** Peel back the tape at [at], or cover it again; false when there is none. */
@@ -1945,9 +1909,7 @@ class InfiniteInteraction(
     private fun selectShapeAt(at: Pt) {
         val reach = InteractionController.OUTLINE_GRAB / viewport.zoom
         val near = Rect(at.x - reach, at.y - reach, 2 * reach, 2 * reach)
-        val hit = itemsIn(near).lastOrNull {
-            !it.locked && ((it is ShapeItem && it.touches(at, reach)) || (it is ConnectorItem && it.touches(at, reach)))
-        } ?: return
+        val hit = ShapeInteraction.pick(itemsIn(near), at, reach) ?: return
         selection()?.select(listOf(hit))
         onSelectionChanged()
     }

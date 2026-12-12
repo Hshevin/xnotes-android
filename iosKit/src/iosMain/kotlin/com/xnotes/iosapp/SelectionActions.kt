@@ -44,7 +44,7 @@ internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean, singleIma
 @Composable
 internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
     val selection = editor.selection ?: return
-    if (!editor.tool.selectsItems || editor.active) return
+    if (!editor.selecting || editor.active) return
     val anchor = selection.anchor ?: return
     val singleImage = selection.members.singleOrNull()?.item as? ImageItem
     val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste, singleImage != null)

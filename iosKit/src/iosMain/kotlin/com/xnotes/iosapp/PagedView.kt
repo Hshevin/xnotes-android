@@ -274,6 +274,7 @@ internal class PagedView(
     }
 
     private val jump: (Page) -> Unit = { page ->
+        editor.shapeDraw?.finishPolygonDraft()
         panelFocus = page
         layoutIfNeeded()
         places.getOrNull(doc.pages.indexOf(page))?.let { rect ->
@@ -428,7 +429,7 @@ internal class PagedView(
             }
         }
         if (input.tapeDraw.toggleTapeAt(contentPt)) return
-        pdfController.handlePassiveTap(contentPt)
+        if (!pdfController.handlePassiveTap(contentPt) && !editor.effectiveReadOnly) editor.selection?.dismissOutside(contentPt)
     }
 
     private fun refreshSharpTiles() {
@@ -514,7 +515,7 @@ internal class PagedView(
         val viewport = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
         input.setFrame(bounds)
         if (editor.ruler.visible) editor.ruler.zoom = spaceRef.zoom
-        if (doc.bookmarks.isNotEmpty() || editor.tool.selectsItems || editor.tool == Tool.INSERT_SPACE || editor.search.open || pdfController.hasVisibleChrome) input.setNeedsDisplay()
+        if (doc.bookmarks.isNotEmpty() || editor.selecting || input.shapeDraw.hasOverlay || editor.tool == Tool.INSERT_SPACE || editor.search.open || pdfController.hasVisibleChrome) input.setNeedsDisplay()
         textInput.view.setFrame(bounds); textInput.view.setNeedsDisplay()
         if (!editor.active) editor.panels.page = panelFocus ?: doc.pages[places.indexOfFirst { it.bottom >= viewport.centerY }.let { if (it in doc.pages.indices) it else doc.pages.lastIndex }]
         val indices = places.indices.filter { places[it].intersects(viewport) }.toSet()
@@ -590,6 +591,7 @@ internal class PagedView(
     }
 
     fun configure(finger: Boolean) {
+        input.shapeDraw.syncTool()
         showsVerticalScrollIndicator = editor.view.scrollbar
         showsHorizontalScrollIndicator = editor.view.scrollbar
         if (fittedWidth > 0.0 && !zooming) zoomRange().let { if (minimumZoomScale != it.start || maximumZoomScale != it.endInclusive) limitZoom() }
