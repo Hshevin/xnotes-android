@@ -300,7 +300,22 @@ class EditorWave6Test {
             surface.format("quote")
             assertNotNull(doc.flow.paragraphs.first().quote)
             surface.format("table")
-            assertTrue(doc.flow.paragraphs.any { it.table != null })
+            val table = assertNotNull(doc.flow.paragraphs.firstNotNullOfOrNull { it.table })
+            assertSame(table, surface.look?.table)
+
+            // A column drag shows live, but only letting go is an edit; a cancelled one leaves nothing behind.
+            val before = table.snapshot()
+            val wide = before.copy(widths = listOf(0.5, 0.25, 0.25))
+            assertNotNull(surface.dragTable(table)).run { show(wide); assertEquals(wide, table.snapshot()); assertTrue(editor.active); finish(false) }
+            assertEquals(before, table.snapshot()); assertFalse(editor.active)
+            assertNotNull(surface.dragTable(table)).run { show(wide); finish(true) }
+            assertEquals(wide, table.snapshot())
+            editor.replay(undo = true)
+            assertEquals(before, table.snapshot())
+
+            surface.editTable(table)
+            surface.edit { deleteTable(table) }
+            assertNull(surface.editingTable, "the handles go with the table")
         } finally {
             surface.close()
             images.close()

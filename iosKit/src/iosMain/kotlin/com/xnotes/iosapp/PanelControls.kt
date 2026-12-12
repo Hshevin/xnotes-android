@@ -66,6 +66,7 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
         ZoomControl(editor, palette, style, Modifier.align(Alignment.TopCenter).padding(top = if (editor.readingMode) ToolbarSize.bar + Space.s24 else Space.s12))
         CanvasMinimap(editor, palette, Modifier.align(Alignment.BottomEnd))
         SelectionMenu(editor, palette)
+        editor.textSurface?.let { TableChrome(it, palette) }
         PdfMarkupChrome(editor, palette)
         CanvasMapChrome(editor, palette)
         editor.croppingImage?.let { img ->

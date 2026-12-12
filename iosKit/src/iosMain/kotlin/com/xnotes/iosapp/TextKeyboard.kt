@@ -195,7 +195,6 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
                 "z" -> { surface.editor.replay(!shift); return }
             }
             if (key.charactersIgnoringModifiers == UIKeyInputEscape) {
-                if (surface.slashMenuOpen) { surface.slashMenuOpen = false; return }
                 surface.finishEditing(); return
             }
             if (key.modifierFlags and (UIKeyModifierAlternate or UIKeyModifierCommand or UIKeyModifierControl) == 0L) {

@@ -83,6 +83,8 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         store.stringForKey(INSERT_SPACE_COLOR_KEY)?.toIntOrNull()?.let(Rgba::fromArgb),
     ); private set
     var shapeConfig by mutableStateOf(readShape(store.dictionaryForKey(SHAPE_KEY).orEmpty())); private set
+    var tableDefaults by mutableStateOf(com.xnotes.core.text.TableDefaults()); private set
+    fun setTableDefaults(next: com.xnotes.core.text.TableDefaults) { tableDefaults = next }
     var tapeMode by mutableStateOf(TapeMode.fromId(store.stringForKey(TAPE_MODE_KEY))); private set
     var tapePattern by mutableStateOf(
         store.stringForKey(TAPE_PATTERN_KEY)?.let(TapePattern::fromId) ?: ToolDefaults.configFor(Tool.TAPE).tapePattern,

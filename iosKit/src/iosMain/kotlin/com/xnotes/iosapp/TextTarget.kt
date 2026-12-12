@@ -57,6 +57,7 @@ internal class PageText(private val editor: InkEditor, private val images: PageI
         val bounds = frame.pages.getOrNull(page)?.contentRect ?: return null
         return TextMark(page, Rect(bounds.x, bounds.y, 1.0, CgTextMeasurer.lineHeight(FontSpec(flow.defaultSizePt, flow.defaultFace))))
     }
+    fun slices(table: FlowTable) = frame.fragsOf(table)
     override fun rects(range: FlowRange) = frame.selectionRects(range).map { TextMark(it.first, it.second) }
 }
 

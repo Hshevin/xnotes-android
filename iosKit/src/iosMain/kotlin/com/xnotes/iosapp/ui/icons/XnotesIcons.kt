@@ -197,6 +197,8 @@ internal object XnotesIcons {
     val strikethrough = icon("M16 4H9a3 3 0 0 0-2.83 4", "M14 12a4 4 0 0 1 0 8H6", "M4 12h16")
     val squiggly = icon("M6 4v6a6 6 0 0 0 12 0V4", "M4 20q2-2.5 4 0t4 0t4 0t4 0")
     val note = icon("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
+    val equation = icon("M18 7V4H6l6 8-6 8h12v-3")
+
     val alignCenter = icon("M17 12H7", "M19 18H5", "M21 6H3")
 
     val alignJustify = icon("M3 12h18", "M3 18h18", "M3 6h18")

@@ -245,7 +245,7 @@ private fun ColumnScope.Viewer(
             back = { if (!window.busy) model.save(back = true) },
         )
     }
-    if (model.tool == com.xnotes.core.tools.Tool.TEXT && !model.effectiveReadOnly) model.textSurface?.FormatBar(palette)
+    if (model.tool == com.xnotes.core.tools.Tool.TEXT && !model.effectiveReadOnly) model.textSurface?.let { FormatBar(it, palette) }
 }
 
 @Composable

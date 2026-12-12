@@ -28,6 +28,9 @@ class CgPageDrawing(private val doc: Document, private val catalog: TemplateCata
     fun layoutFlow(pages: List<Page>, ink: Rgba): FlowFrame {
         val (width, height) = doc.blankPageSize(doc.pages.last())
         textLayout.autoColor = { ink }
+        textLayout.accentColor = { ink }
+        val rule = if (ink.luminance() > 0.5) Rgba(140, 140, 140) else Rgba(100, 100, 100)
+        textLayout.ruleColor = { rule }
         return textLayout.layout(doc.flow,
             pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi,
             firstPage = if (pages.size > 1 && pages[0].cover) 1 else 0, addedPage = PageBox(width, height))

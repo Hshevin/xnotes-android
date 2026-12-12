@@ -62,9 +62,12 @@ class ToolbarIconTest {
             "text_list" to XnotesIcons.listBullet,
             "text_ordered_list" to XnotesIcons.listOrdered,
             "text_checklist" to XnotesIcons.checkboxItem,
-            "text_code" to XnotesIcons.code,
+            "code_block" to XnotesIcons.code,
+            "equation" to XnotesIcons.equation,
             "text_table" to XnotesIcons.table,
-            "text_slash_menu" to XnotesIcons.slash,
+            "alignment" to XnotesIcons.alignLeft,
+            "indent" to XnotesIcons.indentIncrease,
+            "outdent" to XnotesIcons.indentDecrease,
             "settings" to XnotesIcons.settings,
         )
         assertEquals(expected.keys.toList(), ToolbarButton.entries.map { it.labelKey })

@@ -86,9 +86,12 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     LIST("text_list", XnotesIcons.listBullet),
     LIST_ORDERED("text_ordered_list", XnotesIcons.listOrdered),
     LIST_CHECK("text_checklist", XnotesIcons.checkboxItem),
-    CODE("text_code", XnotesIcons.code),
+    CODE("code_block", XnotesIcons.code),
+    EQUATION("equation", XnotesIcons.equation),
     TABLE("text_table", XnotesIcons.table),
-    SLASH("text_slash_menu", XnotesIcons.slash),
+    ALIGN("alignment", XnotesIcons.alignLeft),
+    INDENT("indent", XnotesIcons.indentIncrease),
+    OUTDENT("outdent", XnotesIcons.indentDecrease),
     SETTINGS("settings", XnotesIcons.settings);
 
     constructor(tool: Tool, icon: ImageVector) : this(tool.id, icon, tool)
@@ -101,7 +104,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
         MAP -> canvas
         BACK, PAGES, LAYERS, UNDO, REDO, SEARCH, AI,
         DELETE, CUT, COPY, PASTE, DUPLICATE, CROP, ARRANGE, MORE, UNLOCK,
-        HEADING, BOLD, ITALIC, UNDERLINE, STRIKE, LIST, LIST_ORDERED, LIST_CHECK, CODE, TABLE, SLASH, SETTINGS -> false
+        HEADING, BOLD, ITALIC, UNDERLINE, STRIKE, LIST, LIST_ORDERED, LIST_CHECK, CODE, EQUATION, TABLE, ALIGN, INDENT, OUTDENT, SETTINGS -> false
     }
 }
 

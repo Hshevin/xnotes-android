@@ -140,7 +140,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
         properties = PopupProperties(focusable = true),
     ) {
         Column(
-            Modifier.width(width).heightIn(max = 540.dp)
+            Modifier.width(width).heightIn(max = 680.dp)
                 .clip(RoundedCornerShape(MenuSize.corner)).background(palette.menu)
                 .border(MenuSize.hairline, palette.border, RoundedCornerShape(MenuSize.corner))
                 .verticalScroll(rememberScrollState())
@@ -385,8 +385,17 @@ private fun ImagePopupSection(editor: InkEditor, palette: ToolbarPalette, style:
 
 @Composable
 private fun ColorPickerPopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    val current = editor.tools.ink(editor.dark)
-    val swatches = ToolSettings.extendedSwatches(editor.dark)
+    ColorPicker(editor.tools.ink(editor.dark), editor.dark, palette, style) { color, _ ->
+        editor.tools.setCustomColor(color)
+        editor.pdfInteraction?.recolorSelected(color)
+    }
+}
+
+/** The swatches and a slider each for red, green and blue. [onPick] hears every step of a drag, and whether it has settled. */
+@Composable
+internal fun ColorPicker(shown: Rgba, dark: Boolean, palette: ToolbarPalette, style: TextStyle, onPick: (Rgba, settled: Boolean) -> Unit) {
+    var dragged by remember(shown) { mutableStateOf<Rgba?>(null) }
+    val current = dragged ?: shown
     Row(Modifier.fillMaxWidth().padding(vertical = Space.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s12)) {
         Box(
             Modifier.size(36.dp).clip(CircleShape)
@@ -396,15 +405,14 @@ private fun ColorPickerPopupSection(editor: InkEditor, palette: ToolbarPalette, 
         val hex = "#" + listOf(current.r, current.g, current.b).joinToString("") { it.toString(16).padStart(2, '0').uppercase() }
         BasicText(hex, style = style.copy(fontWeight = FontWeight.Medium))
     }
-    for (row in swatches.chunked(6)) {
+    for (row in ToolSettings.extendedSwatches(dark).chunked(6)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
             for (ink in row) {
                 val chosen = current.r == ink.r && current.g == ink.g && current.b == ink.b
                 val color = Color(ink.r, ink.g, ink.b)
                 Box(
                     Modifier.size(MinTouchTarget).clickable(role = Role.Button) {
-                        editor.tools.setCustomColor(ink)
-                        editor.pdfInteraction?.recolorSelected(ink)
+                        onPick(ink, true)
                     },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -418,22 +426,14 @@ private fun ColorPickerPopupSection(editor: InkEditor, palette: ToolbarPalette, 
             }
         }
     }
-    ChannelSlider("R", current.r, palette, style) { r ->
-        val next = Rgba(r, current.g, current.b)
-        editor.tools.setCustomColor(next); editor.pdfInteraction?.recolorSelected(next)
-    }
-    ChannelSlider("G", current.g, palette, style) { g ->
-        val next = Rgba(current.r, g, current.b)
-        editor.tools.setCustomColor(next); editor.pdfInteraction?.recolorSelected(next)
-    }
-    ChannelSlider("B", current.b, palette, style) { b ->
-        val next = Rgba(current.r, current.g, b)
-        editor.tools.setCustomColor(next); editor.pdfInteraction?.recolorSelected(next)
-    }
+    fun change(color: Rgba, settled: Boolean) { dragged = if (settled) null else color; onPick(color, settled) }
+    ChannelSlider("R", current.r, palette, style) { r, settled -> change(Rgba(r, current.g, current.b), settled) }
+    ChannelSlider("G", current.g, palette, style) { g, settled -> change(Rgba(current.r, g, current.b), settled) }
+    ChannelSlider("B", current.b, palette, style) { b, settled -> change(Rgba(current.r, current.g, b), settled) }
 }
 
 @Composable
-private fun ChannelSlider(label: String, value: Int, palette: ToolbarPalette, style: TextStyle, onChange: (Int) -> Unit) {
+private fun ChannelSlider(label: String, value: Int, palette: ToolbarPalette, style: TextStyle, onChange: (Int, settled: Boolean) -> Unit) {
     val shown = value.coerceIn(0, 255)
     val fraction = shown / 255f
     BasicText("$label  $shown", Modifier.padding(top = Space.s4).clearAndSetSemantics {}, style = style.copy(fontSize = TextSize.body))
@@ -445,8 +445,9 @@ private fun ChannelSlider(label: String, value: Int, palette: ToolbarPalette, st
         contentDesc = label,
         stateDesc = shown.toString(),
         rangeInfo = ProgressBarRangeInfo(shown.toFloat(), 0f..255f, 254),
-        onSetProgress = { onChange(it.roundToInt().coerceIn(0, 255)); true },
-        onDragFraction = { f -> onChange((f * 255f).roundToInt().coerceIn(0, 255)) },
+        onSetProgress = { onChange(it.roundToInt().coerceIn(0, 255), true); true },
+        onDragFraction = { f -> onChange((f * 255f).roundToInt().coerceIn(0, 255), false) },
+        onCommitFraction = { f -> onChange((f * 255f).roundToInt().coerceIn(0, 255), true) },
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -581,10 +582,11 @@ internal fun PercentSlider(
     )
 }
 
-/** Opens under its anchor, kept [edge] inside the window. */
-internal class BelowAnchor(private val edge: Int) : PopupPositionProvider {
+/** Opens under (or over) its anchor, kept [edge] inside the window. */
+internal class BelowAnchor(private val edge: Int, private val above: Boolean = false) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
-        IntOffset(anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width - edge).coerceAtLeast(edge), anchorBounds.bottom)
+        IntOffset(anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width - edge).coerceAtLeast(edge),
+            if (above) (anchorBounds.top - popupContentSize.height - edge / 2).coerceAtLeast(edge) else anchorBounds.bottom)
 }
 
 @Composable

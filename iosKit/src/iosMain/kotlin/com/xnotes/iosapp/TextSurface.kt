@@ -21,17 +21,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.xnotes.core.geometry.*
+import com.xnotes.core.history.Command
 import com.xnotes.core.model.*
 import com.xnotes.core.text.*
+import com.xnotes.edit.FlowFormat
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
+import com.xnotes.platform.ios.CgTextMeasurer
 import kotlinx.cinterop.*
 import platform.CoreGraphics.*
 import platform.UIKit.*
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.dispatch_after
+import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_time
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -41,15 +48,14 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     val view = TextKeyboard(this)
     var target: TextTarget? = null; private set
     private var anchor: FlowPos? = null
-    private var bold by mutableStateOf(false)
-    private var italic by mutableStateOf(false)
-    private var underline by mutableStateOf(false)
-    private var strike by mutableStateOf(false)
-    private var inlineCode by mutableStateOf(false)
-    private var headingLevel by mutableIntStateOf(0)
-    private var listKind by mutableStateOf(ListKind.NONE)
-    private var editing by mutableStateOf(false)
-    var slashMenuOpen by mutableStateOf(false)
+    /** The text at the caret as it is set; null while nothing is being typed in. */
+    var look by mutableStateOf<TextLook?>(null); private set
+    val paged get() = images != null
+    val selected get() = target?.input?.selection?.collapsed == false
+    var stylingTable by mutableStateOf<FlowTable?>(null)
+    var editingTable by mutableStateOf<FlowTable?>(null)
+    /** Where [editingTable]'s slices are on screen, kept up by each redraw. */
+    var placedTable by mutableStateOf(emptyList<PlacedTable>()); private set
     private var keyboardCover: Rect? = null
 
     fun configure() {
@@ -62,9 +68,9 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         if (editor.textSurface === this) editor.textSurface = null
     }
     fun finishEditing() {
-        view.cancelTracking(); anchor = null; slashMenuOpen = false
+        view.cancelTracking(); anchor = null; editingTable = null; stylingTable = null
         if (target != null) {
-            settle(); target = null; editing = false; space.scrollForCaret(Pt.ZERO, 0.0)
+            settle(); target = null; look = null; space.scrollForCaret(Pt.ZERO, 0.0)
             view.resignFirstResponder(); view.setNeedsDisplay()
         }
     }
@@ -100,12 +106,13 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     }
     fun selectionChanged() {
         val input = target?.input ?: return
+        val format = FlowFormat(input.flow, input.selection, input.typingStyle)
         val style = input.typingStyle ?: FlowEditor(input.flow).styleAtRangeStart(input.selection)
-        bold = style.bold; italic = style.italic; underline = style.underline; strike = style.strike; inlineCode = style.code
         val para = input.flow.paragraphs.getOrNull(input.selection.normalized().start.para)
-        listKind = para?.list ?: ListKind.NONE
-        headingLevel = para?.headingLevel ?: 0
-        editing = true; view.setNeedsDisplay()
+        look = TextLook(style, format.shownSize(), input.flow.defaultFace, input.flow.defaultColor, para?.headingLevel ?: 0, para?.list ?: ListKind.NONE,
+            para?.codeLang != null, para?.align ?: ParaAlign.LEFT, para?.indent ?: 0, para?.table)
+        editingTable?.let { if (CellIndex(input.flow.paragraphs).blockOf(it) == null) editingTable = null }
+        view.setNeedsDisplay()
         ensureCaretVisible()
     }
 
@@ -151,6 +158,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         return target?.hit(page, point)
     }
     fun start(screen: Pt, tap: Boolean): Boolean {
+        if (editingTable != null) { editingTable = null; return false }
         val (page, point) = location(screen) ?: return false
         if (editor.textSurface !== this || (editor.tool != Tool.TEXT && editor.tool != Tool.TEXT_BOX) || editor.active) return false
         val canvas = editor.session.canvas
@@ -223,7 +231,59 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         val height = abs(sin(mark.turn)) * rect.w + abs(cos(mark.turn)) * rect.h
         return Rect(rect.centerX - width/2, rect.centerY - height/2, width, height)
     }
+    private fun placeTable() {
+        val page = target as? PageText
+        val table = editingTable
+        val next = if (page == null || table == null) emptyList() else page.slices(table).filter { space.hasPage(it.first) }
+            .map { (index, frag) -> PlacedTable(frag, screenFrame(TextMark(index, frag.rect))) }
+        if (next.isNotEmpty() || placedTable.isNotEmpty()) placedTable = next
+    }
+
+    /** One formatting step on the selection, or what is typed next. */
+    fun edit(change: FlowFormat.() -> Command?) {
+        val current = target ?: return
+        settle()
+        val input = current.input
+        val format = FlowFormat(current.flow, input.selection, input.typingStyle)
+        view.externalChange(true) {
+            format.change()?.let(current::committed)
+            input.typingStyle = format.typingStyle
+            format.caret?.let { input.selection = FlowRange.caret(it) }
+            changed()
+        }
+    }
+
+    fun toggleCodeBlock() {
+        val current = target ?: return
+        if (look?.code != true) edit { setCodeLanguage("plain") }
+        else edit { FlowEditor(current.flow).setParaStyle(current.input.selection) { it.codeLang = null } }
+    }
+
+    fun fitColumns(table: FlowTable) {
+        val frag = (target as? PageText)?.slices(table)?.firstOrNull()?.second ?: return
+        edit { fitColumns(table, FlowLayout(CgTextMeasurer, CgTextMeasurer.math), frag.right - frag.left) }
+    }
+
+    /** The keyboard gives way to the handles; a tap off the table brings typing back. */
+    fun editTable(table: FlowTable) { settle(); view.resignFirstResponder(); editingTable = table; view.setNeedsDisplay() }
+
+    fun reorderTable(table: FlowTable, column: Boolean, from: Int, to: Int) {
+        val tables = TableEditor((target ?: return).flow)
+        edit { if (column) tables.moveCol(table, from, to) else tables.moveRow(table, from, to) }
+    }
+
+    fun dragTable(table: FlowTable): TableDrag? {
+        val current = target ?: return null
+        return if (editor.active) null else TableDrag(this, current, table)
+    }
+
+    /** Brings the keyboard back once the menu or sheet that took it has left the screen. */
+    fun refocus() = dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300_000_000), dispatch_get_main_queue()) {
+        if (target != null && editingTable == null && editor.textSurface === this) view.becomeFirstResponder()
+    }
+
     fun draw(context: CGContextRef) {
+        placeTable()
         val current = target?.takeIf { it.writable() } ?: return
         val scale = view.window?.screen?.scale ?: 1.0
         val pixel = 1.0 / scale
@@ -258,52 +318,18 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         current.input.marked?.let { current.rects(it).forEach { mark -> paint(mark, 2) } }
     }
 
-    /** Android's strip of text controls along the foot of the page, in its order. */
-    @Composable fun FormatBar(palette: ToolbarPalette) {
-        if (images == null) return
-        Column(Modifier.fillMaxWidth().background(palette.menu)) {
-            Spacer(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { FormatButtons(palette) }
-            }
-        }
-    }
-
-    @Composable private fun FormatButtons(palette: ToolbarPalette) {
-        ToolbarIcon(ToolbarButton.LIST_CHECK, palette, chosen = listKind == ListKind.CHECK, enabled = editing) { format("check") }
-        ToolbarSeparator(palette)
-        ToolbarIcon(ToolbarButton.BOLD, palette, chosen = bold, enabled = editing) { format("bold") }
-        ToolbarIcon(ToolbarButton.ITALIC, palette, chosen = italic, enabled = editing) { format("italic") }
-        ToolbarIcon(ToolbarButton.UNDERLINE, palette, chosen = underline, enabled = editing) { format("underline") }
-        ToolbarIcon(ToolbarButton.STRIKE, palette, chosen = strike, enabled = editing) { format("strike") }
-        ToolbarSeparator(palette)
-        ToolbarIcon(ToolbarButton.HEADING, palette, chosen = headingLevel > 0, enabled = editing) { format("heading") }
-        ToolbarIcon(ToolbarButton.LIST_ORDERED, palette, chosen = listKind == ListKind.ORDERED, enabled = editing) { format("ordered") }
-        ToolbarIcon(ToolbarButton.LIST, palette, chosen = listKind == ListKind.BULLET, enabled = editing) { format("list") }
-        ToolbarIcon(ToolbarButton.CODE, palette, chosen = inlineCode, enabled = editing) { format("code") }
-        ToolbarIcon(ToolbarButton.TABLE, palette, chosen = false, enabled = editing) { format("table") }
-        ToolbarSeparator(palette)
-        Box {
-            ToolbarIcon(ToolbarButton.SLASH, palette, chosen = slashMenuOpen, enabled = editing) { slashMenuOpen = !slashMenuOpen }
-            if (slashMenuOpen && editing) {
-                SlashInsertPopup(palette, onDismiss = { slashMenuOpen = false }) { action ->
-                    slashMenuOpen = false
-                    format(action)
-                }
-            }
-        }
-    }
     internal fun format(kind: String) {
         val current = target as? PageText ?: return
         settle()
         val input = current.input; val flow = current.flow; val flowEd = FlowEditor(flow)
         val range = input.selection
+        val now = look ?: return
         when (kind) {
             "heading", "h1", "h2", "h3", "body" -> {
                 val create = if (flow.paragraphs.isEmpty()) flowEd.appendEmptyLines(1).first else null
                 val nextLevel = when (kind) {
                     "h1" -> 1; "h2" -> 2; "h3" -> 3; "body" -> 0
-                    else -> if (headingLevel in 1..2) headingLevel + 1 else if (headingLevel >= 3) 0 else 1
+                    else -> if (now.heading in 1..2) now.heading + 1 else if (now.heading >= 3) 0 else 1
                 }
                 val style = flowEd.setParaStyle(range) { it.headingLevel = nextLevel }
                 flowEd.combined(listOfNotNull(create, style))?.let(current::committed)
@@ -315,7 +341,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
                     "check" -> ListKind.CHECK
                     else -> ListKind.BULLET
                 }
-                val next = if (listKind == targetKind) ListKind.NONE else targetKind
+                val next = if (now.list == targetKind) ListKind.NONE else targetKind
                 val style = flowEd.setParaStyle(range) { it.list = next }
                 flowEd.combined(listOfNotNull(create, style))?.let(current::committed)
             }
@@ -341,11 +367,11 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
             }
             else -> {
                 val transform: (CharStyle) -> CharStyle = when (kind) {
-                    "bold" -> { s -> s.copy(bold = !bold) }
-                    "italic" -> { s -> s.copy(italic = !italic) }
-                    "underline" -> { s -> s.copy(underline = !underline) }
-                    "strike" -> { s -> s.copy(strike = !strike) }
-                    "code" -> { s -> s.copy(code = !inlineCode) }
+                    "bold" -> { s -> s.copy(bold = !now.style.bold) }
+                    "italic" -> { s -> s.copy(italic = !now.style.italic) }
+                    "underline" -> { s -> s.copy(underline = !now.style.underline) }
+                    "strike" -> { s -> s.copy(strike = !now.style.strike) }
+                    "code" -> { s -> s.copy(code = !now.style.code) }
                     else -> return
                 }
                 if (range.collapsed) input.typingStyle = transform(input.typingStyle ?: flowEd.styleAtRangeStart(range))
@@ -356,38 +382,25 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
     }
 }
 
-@Composable
-private fun SlashInsertPopup(palette: ToolbarPalette, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val items = listOf(
-        "h1" to "slash_h1",
-        "h2" to "slash_h2",
-        "h3" to "slash_h3",
-        "body" to "slash_body",
-        "list" to "text_list",
-        "ordered" to "text_ordered_list",
-        "check" to "text_checklist",
-        "quote" to "slash_quote",
-        "code" to "text_code",
-        "table" to "text_table",
-    )
-    val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
-    val shape = RoundedCornerShape(MenuSize.corner)
-    Popup(onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        Column(
-            Modifier.width(210.dp).clip(shape).background(palette.menu)
-                .border(MenuSize.hairline, palette.border, shape).padding(vertical = Space.s4),
-        ) {
-            for ((action, key) in items) {
-                Box(
-                    Modifier.fillMaxWidth().heightIn(min = MinTouchTarget)
-                        .clickable(role = Role.Button) { onPick(action) }
-                        .padding(horizontal = Space.s16),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    BasicText(text(key), style = style.copy(fontWeight = FontWeight.Normal))
-                }
-            }
-        }
+/** A table's size being dragged: shown live, then landed as one undo step or put back. Nothing saves in between. */
+internal class TableDrag(private val surface: TextSurface, private val target: TextTarget, private val table: FlowTable) {
+    val before = table.snapshot()
+    private var open = true
+    init { surface.editor.begin { finish(false) } }
+
+    fun show(next: TableSnapshot) {
+        if (!open) return
+        next.applyTo(table); target.flow.touch()
+        surface.editor.invalidate?.invoke(); surface.view.setNeedsDisplay()
+    }
+
+    fun finish(keep: Boolean) {
+        if (!open) return
+        val after = table.snapshot()
+        show(before)
+        open = false
+        surface.editor.end(null, !keep)
+        if (keep && after != before) surface.edit { TableEditor(target.flow).setSnapshot(table, after) }
     }
 }
 
