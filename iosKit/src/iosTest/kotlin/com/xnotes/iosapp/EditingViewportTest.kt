@@ -35,6 +35,24 @@ class EditingViewportTest {
 
     private fun TextSurface.caret() = target!!.let { assertNotNull(it.caret(it.input.selection.end)) }
 
+    @Test fun sidebarsExposeTheRightMarginWithoutResizingTheNativeSurface() = withEditor(LiteKind.NOTE) { editor ->
+        val host = PagedView(editor, false) { fail("page rendering failed") }
+        try {
+            host.setFrame(CGRectMake(0.0, 0.0, 900.0, 900.0))
+            host.layoutIfNeeded()
+            val fit = host.zoomScale
+            for (panel in listOf(Panel.PAGES, Panel.CONTENTS, Panel.LAYERS, null)) {
+                editor.panels.shown = panel
+                host.configure(false)
+                host.layoutIfNeeded()
+                val cover = if (panel == null) 0.0 else 288.0
+                assertEquals(900.0, host.bounds.useContents { size.width })
+                assertEquals(cover, host.contentInset.useContents { right - left }, 0.001)
+                assertEquals(fit * (900.0 - cover) / 900.0, host.zoomScale, 0.001)
+            }
+        } finally { host.close() }
+    }
+
     @Test fun pageAttachmentRendersOnlyTheFocusedSheetRegardlessOfZoom() = withEditor(LiteKind.NOTE) { editor ->
         val note = editor.session.note!!
         note.pages.add(Page(800.0, 400.0))

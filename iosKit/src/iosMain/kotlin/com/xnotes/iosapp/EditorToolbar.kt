@@ -58,6 +58,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     // Shapes, tape, mind map & text group
     TAPE(Tool.TAPE, XnotesIcons.tape),
     SHAPE(Tool.SHAPE, XnotesIcons.shape),
+    RULER("ruler", XnotesIcons.ruler),
     MAP(Tool.MAP, XnotesIcons.mindMap),
     TEXT(Tool.TEXT, XnotesIcons.text),
     TEXT_BOX(Tool.TEXT_BOX, XnotesIcons.textBox),
@@ -93,7 +94,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
 
     /** Exhaustive per-document tool placement matching shared ToolbarLayout scopes. */
     fun visibleFor(canvas: Boolean, hasPdf: Boolean): Boolean = when (this) {
-        PEN, HIGHLIGHTER, ERASER, PAN, SELECT, LASSO, SCREENSHOT, TAPE, SHAPE, TEXT, IMAGE -> true
+        PEN, HIGHLIGHTER, ERASER, PAN, SELECT, LASSO, SCREENSHOT, TAPE, SHAPE, RULER, TEXT, IMAGE -> true
         TEXT_BOX, INSERT_SPACE -> !canvas
         MARKUP -> !canvas && hasPdf
         MAP -> canvas
@@ -177,6 +178,12 @@ internal fun EditorToolbar(
                         isCanvas, hasPdf, palette,
                     )
                     ToolbarSeparator(palette)
+                    val focused = LocalWorkspace.current?.let { it.focused.editor === editor } ?: true
+                    ToolbarIcon(ToolbarButton.RULER, palette, chosen = focused && editor.ruler.visible,
+                        enabled = !editor.active) {
+                        editor.popup = null
+                        editor.ruler.toggle()
+                    }
                     // Insert (paperclip)
                     ToolButton(editor, ToolbarButton.IMAGE, palette)
                     ToolbarSeparator(palette)

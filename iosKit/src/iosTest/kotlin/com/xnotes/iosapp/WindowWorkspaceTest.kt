@@ -293,8 +293,11 @@ class WindowWorkspaceTest {
         fs.atomicMove(a, b)
         movedTo = b
         open(b)
+        val owner = window.focused.editor
         window.changeTabs(window.tabs.strip.select(original))
         finish()
+        assertSame(owner, window.focused.editor)
+        assertFalse(window.focused.editor!!.readOnly)
         assertEquals(b, window.focused.path)
         assertEquals(listOf(b), window.tabs.open.map { it.path })
         window.homeAll()
@@ -418,6 +421,11 @@ class WindowWorkspaceTest {
         open(file("Old"))
         val a = file("Current")
         open(a)
+        prefs.updateTabs(false)
+        assertSame(window.focused.editor, window.trayHost)
+        window.focused.editor!!.toggleReadingMode()
+        assertSame(window.focused.editor, window.trayHost)
+        window.focused.editor!!.toggleReadingMode()
         window.tray.toggle(com.xnotes.core.tray.TrayItem.TIMER)
         window.tray.startTimer()
         prefs.updateTabs(false)
@@ -532,5 +540,34 @@ class WindowWorkspaceTest {
             assertTrue(fill.isFill)
             assertEquals(blue, fill.fillRgba)
         }
+    }
+    @Test fun retainedStrokeBlocksChangingHeightAndCanvasRecoveryRemainsVisibleAfterColdStart() = exercise {
+        open(file("Pages"))
+        val first = window.focused
+        window.openSide()
+        val b = file("Drawing", LiteKind.CANVAS)
+        open(b)
+        val writer = first.editor!!
+        writer.begin()
+        window.focused.editor!!.onToggleTabs!!.invoke()
+        assertFalse(window.tabs.hidden)
+        window.keep(first)
+        assertTrue(window.split)
+        writer.end(null, false)
+        Snapshot.sendApplyNotifications()
+        finish()
+        assertFalse(window.split)
+        window.openSide()
+        open(b)
+        val canvas = window.focused.editor!!
+        canvas.dark = true
+        assertEquals(black, canvas.canvasPaper())
+        canvas.session.markEdited()
+        window.close()
+        window = workspace()
+        window.restore()
+        finish()
+        assertFalse(window.hasDocument)
+        assertEquals(b, library.pendingRecoveries().single().original)
     }
 }

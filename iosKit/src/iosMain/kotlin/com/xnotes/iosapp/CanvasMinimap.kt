@@ -21,6 +21,7 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.Minimap
 import com.xnotes.core.model.*
+import com.xnotes.core.pal.NightInk
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.platform.ios.CgSurfaceFactory
@@ -28,16 +29,19 @@ import com.xnotes.platform.ios.CgTextMeasurer
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
+internal fun InkEditor.canvasPaper() = session.canvas?.background?.paperColor ?: if (dark) black else white
+
 private class MapImage(val bounds: Rect, val bitmap: ImageBitmap)
 
 /** Render a snapshot of the visible drawing layers, independent of pans and zooms. */
 @Composable
-private fun minimapImage(editor: InkEditor): MapImage? {
+private fun minimapImage(editor: InkEditor, paper: Rgba): MapImage? {
     val doc = editor.session.canvas ?: return null
-    val image by produceState<MapImage?>(null, editor, editor.revision, editor.mapSession?.mapVersion, editor.active) {
+    val night = NightInk.enabled(editor.dark, paper)
+    val image by produceState<MapImage?>(null, editor, editor.revision, editor.mapSession?.mapVersion, editor.active, paper, night) {
         if (editor.active) return@produceState
         delay(120)
-        editor.attachSurface()
+        if (!editor.tryAttachSurface()) return@produceState
         try {
             val layers = doc.layers.copy()
             val objects = doc.items.filter(layers::visible).deepCopyAll(CgTextMeasurer)
@@ -45,7 +49,7 @@ private fun minimapImage(editor: InkEditor): MapImage? {
             val folded = doc.map.collapsed.toSet()
             value = withContext(Dispatchers.Default) {
                 val parts = if (map.nodes.isEmpty()) emptyList()
-                    else PanelMapScene(false).update(map, folded, layers.entries.map { it.id }, false)
+                    else PanelMapScene(wantsMeshes = false).update(map, folded, layers.entries.map { it.id }, night)
                 val items = layers.ordered(objects + parts)
                 val frame = items.map { it.paintBounds() }.reduceOrNull(Rect::union)?.outset(1.0)
                     ?: return@withContext null
@@ -54,8 +58,8 @@ private fun minimapImage(editor: InkEditor): MapImage? {
                 val surface = CgSurfaceFactory.create((frame.w * scale).roundToInt().coerceAtLeast(1),
                     (frame.h * scale).roundToInt().coerceAtLeast(1))
                 try {
-                    surface.fill(white)
-                    val renderer = surface.renderer()
+                    surface.fill(paper)
+                    val renderer = surface.renderer(nightInk = night)
                     renderer.scale(scale, scale)
                     renderer.translate(-frame.x, -frame.y)
                     for (item in items) { ensureActive(); item.paint(renderer) }
@@ -73,12 +77,14 @@ private fun minimapImage(editor: InkEditor): MapImage? {
 internal fun CanvasMinimap(editor: InkEditor, palette: ToolbarPalette, modifier: Modifier) {
     if (!AppPreferences.minimap || editor.session.canvas == null || editor.panels.shown != null) return
     val visible = editor.visibleCanvas ?: return
-    val image = minimapImage(editor)
+    editor.revision
+    val paper = editor.canvasPaper()
+    val image = key(editor, paper, editor.dark) { minimapImage(editor, paper) }
     val extent = Minimap.mappedExtent(image?.bounds, visible)
     val current by rememberUpdatedState(extent)
     Canvas(
         modifier.padding(Space.s12).size(Minimap.WIDTH_PX.dp, Minimap.HEIGHT_PX.dp)
-            .background(Color.White).border(Dp.Hairline, palette.secondary)
+            .background(Color(paper.toArgb())).border(Dp.Hairline, palette.secondary)
             .semantics { contentDescription = text("minimap_go") }
             .pointerInput(editor) {
                 awaitEachGesture {
@@ -107,8 +113,10 @@ internal fun CanvasMinimap(editor: InkEditor, palette: ToolbarPalette, modifier:
         val mark = Minimap.toPanel(visible, extent, panel)
         val origin = Offset(mark.left.toFloat(), mark.top.toFloat())
         val region = Size(mark.w.toFloat().coerceAtLeast(2f), mark.h.toFloat().coerceAtLeast(2f))
-        drawRect(Color.Black.copy(alpha = 0.08f), origin, region)
-        drawRect(Color.White, origin, region, style = Stroke(4f))
-        drawRect(Color.Black, origin, region, style = Stroke(2f))
+        val dark = paper.luminance() < 0.5
+        val ink = if (dark) Color.White else Color.Black
+        drawRect(ink.copy(alpha = 0.08f), origin, region)
+        drawRect(if (dark) Color.Black else Color.White, origin, region, style = Stroke(4f))
+        drawRect(ink, origin, region, style = Stroke(2f))
     }
 }

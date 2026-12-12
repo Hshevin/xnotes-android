@@ -858,3 +858,7 @@
 "tray_paused" = "Paused";
 "colour_drop_not_closed" = "This area isn’t closed.";
 "color_drop_failed" = "Couldn’t apply this color.";
+"ruler" = "Ruler";
+"ruler_position" = "Lock ruler position";
+"ruler_angle" = "Lock ruler angle";
+"ruler_centimeters" = "%1$s cm";

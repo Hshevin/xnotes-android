@@ -71,12 +71,16 @@ internal class HomeState(
     /** Everything in this colour, across the top folder, in place of a folder. */
     var colorFilter by mutableStateOf<Rgba?>(null)
     /** Folders pinned to the sidebar on this iPad. */
-    var pinnedFolders by mutableStateOf(loadPinned())
-        private set
+    val pinnedFolders by derivedStateOf { prefs.viewRevision; loadPinned() }
 
     fun togglePinned(folder: Path) {
-        pinnedFolders = if (folder in pinnedFolders) pinnedFolders - folder else pinnedFolders + folder
-        defaults.setObject(pinnedFolders.map { it.relativeTo(root).toString() }, PINNED)
+        val current = loadPinned()
+        savePinned(if (folder in current) current - folder else current + folder)
+    }
+
+    private fun savePinned(folders: List<Path>) {
+        defaults.setObject(folders.map { it.relativeTo(root).toString() }, PINNED)
+        prefs.viewsChanged()
     }
 
     private fun loadPinned(): List<Path> =
@@ -88,7 +92,7 @@ internal class HomeState(
     var recents by mutableStateOf(loadRecents())
         private set
 
-    fun refresh() { recents = loadRecents(); pinnedFolders = loadPinned(); revision++ }
+    fun refresh() { recents = loadRecents(); revision++ }
 
     fun opened(path: Path, now: Long) = setRecents((listOf(RecentDoc(path, now)) + loadRecents().filter { it.path != path }).take(RECENT_MAX))
 
@@ -105,10 +109,7 @@ internal class HomeState(
                 else -> f
             }
         }
-        if (nextPinned != pinnedFolders) {
-            pinnedFolders = nextPinned
-            defaults.setObject(nextPinned.map { it.relativeTo(root).toString() }, PINNED)
-        }
+        if (nextPinned != pinnedFolders) savePinned(nextPinned)
         val fromKey = folderKey(from)
         val fromPrefix = if (fromKey.isEmpty()) "" else "$fromKey/"
         val updatedViews = LinkedHashMap<String, ExplorerView>()

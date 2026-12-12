@@ -102,6 +102,10 @@ internal object XnotesIcons {
     val pomodoro = icon(circle(12.0, 13.5, 8.0), "M12 5.5V2.5", "M12 5.5c-1.4-1.8-3.6-2.3-5.5-1.7", "M12 5.5c1.4-1.8 3.6-2.3 5.5-1.7")
     val toolbarHide = icon(roundRect(3.0, 3.0, 18.0, 18.0, 2.0), "M3 9h18", "M9 16l3-3 3 3")
     val pause = icon(rect(6.0, 4.0, 4.0, 16.0), rect(14.0, 4.0, 4.0, 16.0))
+    val ruler = icon(
+        "M20.6 14.2a2.6 2.6 0 0 1 0 3.7l-2.7 2.7a2.6 2.6 0 0 1-3.7 0L3.4 9.8a2.6 2.6 0 0 1 0-3.7l2.7-2.7a2.6 2.6 0 0 1 3.7 0Z",
+        "M12 5.6 9.6 8", "M15.2 8.8 12.8 11.2", "M18.4 12 16 14.4",
+    )
     val clock = icon(circle(12.0, 12.0, 10.0), "M12 6v6l4 2")
     val info = icon(circle(12.0, 12.0, 10.0), "M12 16v-4", "M12 8h.01")
     val menu = icon("M4 6h16", "M4 12h16", "M4 18h16")

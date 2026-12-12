@@ -125,7 +125,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
                 else -> 0.0
             }
         }
-        val dx = delta(caret.left, caret.right, 0.0, bounds.w)
+        val dx = delta(caret.left, caret.right, 0.0, bounds.w - editor.sidebarCover(bounds.w))
         val unoccluded = caret.translate(-dx, -delta(caret.top, caret.bottom, 0.0, bounds.h))
         var top = 0.0; var bottom = bounds.h
         val cover = keyboardCover

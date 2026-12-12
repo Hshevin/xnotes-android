@@ -231,6 +231,7 @@ internal fun ReadingIslandsOverlay(
                     enabled = !editor.active,
                     onClick = { editor.toggleReadingMode() },
                 )
+                LocalWorkspace.current?.takeIf { it.trayHost === editor }?.let { AddToTray(it, palette) }
                 SettingsButton(editor, palette)
             }
         }

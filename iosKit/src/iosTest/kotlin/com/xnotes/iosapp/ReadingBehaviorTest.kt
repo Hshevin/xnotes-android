@@ -75,4 +75,45 @@ class ReadingBehaviorTest {
         assertEquals(strip, strip.dragged(3L, -80f, 100f))
         assertEquals(listOf(3L, 1L, 2L, 4L), strip.dragged(3L, -110f, 100f).order)
     }
+    @Test fun simultaneousFingerCountCannotDropWhenTheFirstFingerStartsDrawing() {
+        val sequence = TapContacts()
+        for (fingers in 2..4) {
+            for (n in 0 until fingers) sequence.joined(n, direct = true, occupied = n == 1)
+            assertTrue(sequence.accepts(fingers))
+            assertFalse(sequence.accepts(fingers - 1))
+        }
+        sequence.joined(0, direct = false, occupied = false)
+        sequence.joined(1, direct = true, occupied = true)
+        assertFalse(sequence.accepts(2))
+        sequence.joined(0, direct = true, occupied = true)
+        sequence.joined(1, direct = true, occupied = false)
+        assertFalse(sequence.accepts(2))
+    }
+
+    @Test fun rulerForBothViewsLocksMovesRotatesAndRollsBackInterruptedTransforms() {
+        val guide = RulerGuide()
+        guide.toggle()
+        guide.layout(900.0, 600.0)
+        val original = guide.band.center
+        assertTrue(guide.begin(original, false, 0))
+        guide.move(original + Pt(50.0, 10.0), null, 30)
+        assertEquals(original + Pt(50.0, 10.0), guide.band.center)
+        guide.finish(true)
+        assertEquals(original, guide.band.center)
+        guide.toggleLock(com.xnotes.canvas.RulerButton.LOCK_POS)
+        assertTrue(guide.begin(original, false, 100))
+        guide.pair(original, original + Pt(80.0, 0.0), 100)
+        guide.move(original + Pt(15.0, 20.0), original + Pt(16.0, 100.0), 140)
+        assertEquals(original, guide.band.center)
+        assertEquals(kotlin.math.PI / 2, guide.band.angleRad, 0.000001)
+        guide.finish(false)
+        guide.toggleLock(com.xnotes.canvas.RulerButton.LOCK_ANGLE)
+        guide.toggleLock(com.xnotes.canvas.RulerButton.LOCK_POS)
+        assertTrue(guide.begin(original, false, 200))
+        guide.pair(original, original + Pt(0.0, 80.0), 200)
+        guide.move(original, original + Pt(80.0, 0.0), 230)
+        assertEquals(kotlin.math.PI / 2, guide.band.angleRad, 0.000001)
+        assertNotEquals(original, guide.band.center)
+        guide.finish(false)
+    }
 }

@@ -178,10 +178,10 @@ internal class PagedView(
         val viewW = bounds.useContents { size.width }
         if (viewW <= 0.0) return
         val contentW = placement.width * zoomScale
-        val horiz = ((viewW - contentW) / 2.0).coerceAtLeast(0.0)
+        val horiz = ((viewW - sidebar - contentW) / 2.0).coerceAtLeast(0.0)
         val cur = contentInset
-        val same = cur.useContents { left == horiz && right == horiz && bottom == caretBottomInset && top == 0.0 }
-        if (!same) contentInset = UIEdgeInsetsMake(0.0, horiz, caretBottomInset, horiz)
+        val same = cur.useContents { left == horiz && right == horiz + sidebar && bottom == caretBottomInset && top == 0.0 }
+        if (!same) contentInset = UIEdgeInsetsMake(0.0, horiz, caretBottomInset, horiz + sidebar)
     }
 
     private val jump: (Page) -> Unit = { page ->
@@ -194,6 +194,7 @@ internal class PagedView(
             refreshSharpTiles()
         }
     }
+    private var sidebar = 0.0
     private var fittedWidth = 0.0
     private var closed = false
     private val zoomDelegate = object : NSObject(), UIScrollViewDelegateProtocol {
@@ -316,6 +317,7 @@ internal class PagedView(
         if (closed || sender.state != UIGestureRecognizerStateEnded) return
         if (!editor.effectiveReadOnly && editor.tool != Tool.PAN && (editor.finger || editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX || editor.tool == Tool.SCREENSHOT || editor.active)) return
         val v = sender.locationInView(input).useContents { Pt(x, y) }
+        if (!editor.effectiveReadOnly && editor.ruler.contains(v)) return
         val contentPt = spaceRef.origin + v / spaceRef.zoom
         if (fingerTap && !editor.effectiveReadOnly && !editor.active) {
             val index = spaceRef.pageAt(contentPt)
@@ -382,17 +384,26 @@ internal class PagedView(
     override fun layoutSubviews() {
         super.layoutSubviews()
         if (closed) return
-        val width = bounds.useContents { size.width }
+        val total = bounds.useContents { size.width }
+        sidebar = editor.sidebarCover(total)
+        val width = total - sidebar
         if (width <= 0) return
         if (fittedWidth != width) {
-            val previous = fittedWidth; fittedWidth = width
+            val previous = fittedWidth
+            val before = contentOffset.useContents { Pt(x, y) } / zoomScale
+            fittedWidth = width
             val fit = width / placement.width
             fitZoom = fit
-            minimumZoomScale = computeMinZoom(fit)
+            minimumZoomScale = minOf(fit, computeMinZoom(fit))
             maximumZoomScale = fit * 8
             zoomScale = if (previous == 0.0) fit else (zoomScale * width / previous).coerceIn(minimumZoomScale, maximumZoomScale)
             centerPaper()
-            if (previous == 0.0 && initialPage in places.indices && initialPage > 0) {
+            if (previous > 0.0) {
+                val left = -contentInset.useContents { left }
+                val right = maxOf(left, placement.width * zoomScale - width + contentInset.useContents { left })
+                val bottom = maxOf(0.0, placement.height * zoomScale - bounds.useContents { size.height } + caretBottomInset)
+                setContentOffset(CGPointMake((before.x * zoomScale).coerceIn(left, right), (before.y * zoomScale).coerceIn(0.0, bottom)))
+            } else if (initialPage in places.indices && initialPage > 0) {
                 val rect = places[initialPage]
                 val maxY = (contentSize.useContents { height } - bounds.useContents { size.height }).coerceAtLeast(0.0)
                 setContentOffset(CGPointMake(0.0, ((rect.y - placement.gap) * zoomScale).coerceIn(0.0, maxY)))
@@ -400,6 +411,7 @@ internal class PagedView(
         }
         val viewport = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
         input.setFrame(bounds)
+        if (editor.ruler.visible) editor.ruler.zoom = spaceRef.zoom
         if (doc.bookmarks.isNotEmpty() || editor.tool.selectsItems || editor.tool == Tool.INSERT_SPACE || editor.search.open || pdfController.hasVisibleChrome) input.setNeedsDisplay()
         textInput.view.setFrame(bounds); textInput.view.setNeedsDisplay()
         if (!editor.active) editor.panels.page = panelFocus ?: doc.pages[places.indexOfFirst { it.bottom >= viewport.centerY }.let { if (it in doc.pages.indices) it else doc.pages.lastIndex }]
@@ -475,6 +487,8 @@ internal class PagedView(
     }
 
     fun configure(finger: Boolean) {
+        if (sidebar != editor.sidebarCover(bounds.useContents { size.width })) setNeedsLayout()
+        if (editor.ruler.visible) editor.ruler.zoom = spaceRef.zoom
         textInput.configure()
         pinchGestureRecognizer?.enabled = panGestureRecognizer.enabled && !editor.zoomLocked
         passiveTap.allowedTouchTypes = if (editor.effectiveReadOnly || editor.tool == Tool.PAN) listOf(UITouchTypeDirect, UITouchTypePencil) else fingerTypes
@@ -486,6 +500,7 @@ internal class PagedView(
     fun close() {
         if (closed) return
         closed = true; renderGen++; sharpGen++; delegate = null; clearSharpTiles()
+        touches.close()
         editor.search.attachProviders(null, null)
         textInput.close(); input.close(); painter.close()
         if (editor.pdfInteraction === pdfController) editor.pdfInteraction = null

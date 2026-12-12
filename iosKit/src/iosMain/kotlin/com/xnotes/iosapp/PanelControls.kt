@@ -61,11 +61,20 @@ internal fun PanelActions(editor: InkEditor, palette: ToolbarPalette) {
     }
 }
 
+/** Keep the overlay independent of the drawing surface. Very narrow panes still need room to pan. */
+internal fun InkEditor.sidebarCover(width: Double): Double {
+    if (panels.shown == null) return 0.0
+    val minPanel = MinTouchTarget.value * 4.0
+    return minOf(Space.sidebar.value.toDouble(), width, maxOf(minPanel, width - MinTouchTarget.value * 2))
+}
+
 @Composable
 internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surface: @Composable () -> Unit) {
     val palette = ToolbarPalette.forTheme(dark)
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val cover = editor.sidebarCover(maxWidth.value.toDouble()).dp
         surface()
+        RulerOverlay(editor, palette, cover)
         ZoomControl(editor, palette, style, Modifier.align(Alignment.TopCenter).padding(top = if (editor.readingMode) ToolbarSize.bar + Space.s24 else Space.s12))
         CanvasMinimap(editor, palette, Modifier.align(Alignment.BottomEnd))
         SelectionMenu(editor, palette)
@@ -74,8 +83,8 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
         editor.croppingImage?.let { img ->
             ImageCropDialog(editor, img, palette) { editor.croppingImage = null }
         }
-        val panel = editor.panels.shown ?: return@Box
-        Column(Modifier.align(Alignment.CenterEnd).width(Space.sidebar).fillMaxHeight().padding(vertical = if (editor.readingMode) ToolbarSize.bar + Space.s12 else Space.s2)
+        val panel = editor.panels.shown ?: return@BoxWithConstraints
+        Column(Modifier.align(Alignment.CenterEnd).width(cover).fillMaxHeight().padding(vertical = if (editor.readingMode) ToolbarSize.bar + Space.s12 else Space.s2)
             .background(if (dark) Color.Black else Color.White).border(Dp.Hairline, Color.Gray)
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
             .padding(Space.s12)) {

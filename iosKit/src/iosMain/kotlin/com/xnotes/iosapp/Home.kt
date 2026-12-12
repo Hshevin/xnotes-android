@@ -69,10 +69,12 @@ private fun DocumentsHome(sceneId: String) {
     DisposableEffect(window, controller) {
         val unbind = SceneUrlOpener.bind(sceneId) { urls.trySend(it) }
         val center = NSNotificationCenter.defaultCenter
-        val active = center.addObserverForName(UISceneDidActivateNotification, null, NSOperationQueue.mainQueue) {
-            if (it?.`object` == controller.view.window?.windowScene) {
-                window.tray.resume()
-                window.panes.forEach { it.home.refresh() }
+        val active = listOf(UISceneDidActivateNotification, platform.UIKit.UISceneWillEnterForegroundNotification).map { name ->
+            center.addObserverForName(name, null, NSOperationQueue.mainQueue) {
+                if (it?.`object` == controller.view.window?.windowScene) {
+                    window.tray.resume()
+                    window.panes.forEach { it.home.refresh() }
+                }
             }
         }
         val changes = listOf(NSCurrentLocaleDidChangeNotification, NSSystemTimeZoneDidChangeNotification,
@@ -88,7 +90,7 @@ private fun DocumentsHome(sceneId: String) {
         onDispose {
             unbind()
             urls.close()
-            center.removeObserver(active)
+            active.forEach { center.removeObserver(it) }
             center.removeObserver(background)
             changes.forEach { center.removeObserver(it) }
             window.close()
@@ -197,8 +199,8 @@ private fun ColumnScope.Viewer(
             PanelHost(model, dark, nameStyle) {
                 UIKitView(
                     factory = {
-                        try {
-                            val surface: UIView = if (model.session.canvas != null) {
+                        if (!model.tryAttachSurface()) UIView() else try {
+                            if (model.session.canvas != null) {
                                 CanvasView(
                                     editor = model,
                                     dark = dark,
@@ -206,14 +208,13 @@ private fun ColumnScope.Viewer(
                                     onFollowMapSource = { _, ref, from -> window.followSource(pane, ref, from) },
                                 ) { renderFailed = true }
                             } else PagedView(model, dark, activePage) { renderFailed = true }
-                            model.attachSurface()
-                            surface
-                        } catch (_: Exception) { renderFailed = true; UIView() }
+                        } catch (_: Exception) { model.releaseSurface(); renderFailed = true; UIView() }
                     },
                     modifier = Modifier.fillMaxSize().onGloballyPositioned { model.dropBounds = it.boundsInWindow() },
                     properties = UIKitInteropProperties(interactionMode = UIKitInteropInteractionMode.NonCooperative),
                     update = { view ->
                         model.readingMode; model.tool; model.zoomLocked; model.replacing
+                        AppPreferences.minimap; AppPreferences.momentum; model.ruler.visible
                         when (view) {
                             is CanvasView -> view.configure(model.finger)
                             is PagedView -> view.configure(model.finger)

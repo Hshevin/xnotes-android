@@ -858,3 +858,7 @@
 "tray_paused" = "已暂停";
 "colour_drop_not_closed" = "此区域未封闭。";
 "color_drop_failed" = "未能应用此颜色。";
+"ruler" = "直尺";
+"ruler_position" = "锁定直尺位置";
+"ruler_angle" = "锁定直尺角度";
+"ruler_centimeters" = "%1$s 厘米";

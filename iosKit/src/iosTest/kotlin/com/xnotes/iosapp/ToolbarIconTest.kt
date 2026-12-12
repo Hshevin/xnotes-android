@@ -36,6 +36,7 @@ class ToolbarIconTest {
             "screenshot" to XnotesIcons.scissors,
             "tape" to XnotesIcons.tape,
             "shape" to XnotesIcons.shape,
+            "ruler" to XnotesIcons.ruler,
             "map" to XnotesIcons.mindMap,
             "text" to XnotesIcons.text,
             "text_box" to XnotesIcons.textBox,
@@ -86,6 +87,8 @@ class ToolbarIconTest {
     }
 
     @Test fun toolVisibilityFollowsDocumentKindAndPdfPresence() {
+        assertTrue(ToolbarButton.RULER.visibleFor(canvas = true, hasPdf = false))
+        assertTrue(ToolbarButton.RULER.visibleFor(canvas = false, hasPdf = true))
         assertTrue(ToolbarButton.INSERT_SPACE.visibleFor(canvas = false, hasPdf = false))
         assertTrue(ToolbarButton.INSERT_SPACE.visibleFor(canvas = false, hasPdf = true))
         assertFalse(ToolbarButton.INSERT_SPACE.visibleFor(canvas = true, hasPdf = false))

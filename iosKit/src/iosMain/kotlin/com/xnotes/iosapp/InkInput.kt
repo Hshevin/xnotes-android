@@ -36,6 +36,42 @@ internal class InkInput(
     private val navigate: (Boolean) -> Unit,
 ) : UIView(frame = CGRectZero.readValue()) {
     private var owner: UITouch? = null
+    private var rulerFirst: UITouch? = null
+    private var rulerSecond: UITouch? = null
+    private fun UITouch.viewPoint() = locationInView(this@InkInput).useContents { Pt(x, y) }
+    private fun UITouch.millis() = (timestamp * 1000).toLong()
+
+    private fun startRuler(touches: Set<*>): Boolean {
+        val guide = editor.ruler
+        if (!guide.visible || detached || editor.effectiveReadOnly || owner != null) return false
+        val added = touches.filterIsInstance<UITouch>().filter { it.type == UITouchTypeDirect || it.type == UITouchTypePencil }
+        val first = rulerFirst ?: run {
+            if (editor.active) return false
+            val touch = added.firstOrNull { it.type == UITouchTypePencil } ?: added.firstOrNull() ?: return false
+            if (!guide.begin(touch.viewPoint(), touch.type == UITouchTypePencil, touch.millis())) return false
+            rulerFirst = touch
+            hover = null
+            editor.begin { finishRuler(true) }
+            navigate(false)
+            touch
+        }
+        if (first.type == UITouchTypeDirect && rulerSecond == null) {
+            added.firstOrNull { it !== first && it.type == UITouchTypeDirect }?.let {
+                rulerSecond = it
+                guide.pair(first.viewPoint(), it.viewPoint(), it.millis())
+            }
+        }
+        return true
+    }
+
+    private fun finishRuler(cancelled: Boolean) {
+        if (rulerFirst == null) return
+        rulerFirst = null
+        rulerSecond = null
+        editor.ruler.finish(cancelled)
+        editor.end(null, cancelled)
+        if (!detached) navigate(true)
+    }
     private var ink: InkGesture? = null
     var layered: LayeredInk? = null
     var pdf: PdfPageController? = null
@@ -99,6 +135,7 @@ internal class InkInput(
 
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {
         editor.onFocus?.invoke()
+        if (startRuler(touches)) return
         if (detached || editor.effectiveReadOnly || editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE ||
             (owner?.type == UITouchTypePencil && !specialTracking)) return
         val candidates = touches.filterIsInstance<UITouch>()
@@ -203,6 +240,11 @@ internal class InkInput(
     }
 
     override fun touchesMoved(touches: Set<*>, withEvent: UIEvent?) {
+        rulerFirst?.let { first ->
+            val other = rulerSecond
+            editor.ruler.move(first.viewPoint(), other?.viewPoint(), maxOf(first.millis(), other?.millis() ?: 0L))
+            return
+        }
         val touch = owner?.takeIf { it in touches } ?: return
         if (mapOperating) {
             editor.mapSession?.moveFromInput(actual(touch, withEvent).last().point)
@@ -268,11 +310,24 @@ internal class InkInput(
     }
 
     override fun touchesEnded(touches: Set<*>, withEvent: UIEvent?) {
+        rulerFirst?.let { first ->
+            val other = rulerSecond
+            if (first !in touches && other !in touches) return
+            val remaining = if (first !in touches) first else other?.takeUnless { it in touches }
+            if (remaining == null) finishRuler(false)
+            else {
+                rulerFirst = remaining
+                rulerSecond = null
+                editor.ruler.resumeSingle(remaining.viewPoint())
+            }
+            return
+        }
         val touch = owner?.takeIf { it in touches } ?: return
         finish(actual(touch, withEvent), false)
     }
 
     override fun touchesCancelled(touches: Set<*>, withEvent: UIEvent?) {
+        if (rulerFirst in touches || rulerSecond in touches) finishRuler(true)
         if (owner in touches) finish(emptyList(), true)
     }
 
@@ -351,7 +406,7 @@ internal class InkInput(
     private fun cancelPointer() = finish(emptyList(), true)
 
     fun close() {
-        detached = true; finish(emptyList(), true)
+        detached = true; finishRuler(true); finish(emptyList(), true)
         if (editor.dropSpace === space) editor.dropSpace = null
         if (editor.selection === selection) editor.selection = null
         if (editor.shapeDraw === shapeDraw) editor.shapeDraw = null

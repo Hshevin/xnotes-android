@@ -28,6 +28,21 @@ import platform.darwin.NSObject
 
 internal val LocalWorkspace = staticCompositionLocalOf<WindowWorkspace?> { null }
 
+/** The recognition result must match all contacts, including fingers arriving between event batches. */
+internal class TapContacts {
+    private var largest = 0
+    private var mixed = false
+    fun joined(previous: Int, direct: Boolean, occupied: Boolean) {
+        if (previous == 0) {
+            largest = 0
+            mixed = occupied
+        }
+        largest = maxOf(largest, previous + 1)
+        mixed = mixed || !direct
+    }
+    fun accepts(count: Int) = !mixed && largest == count
+}
+
 /** Observe UIKit touches too. Reject them here so scrolling, Pencil and text retain the original event. */
 internal class PaneTouches(private val editor: InkEditor) : NSObject(), UIGestureRecognizerDelegateProtocol {
     private val taps = (2..4).associateWith { count ->
@@ -40,9 +55,12 @@ internal class PaneTouches(private val editor: InkEditor) : NSObject(), UIGestur
         }
     }
     var onTouch: () -> Unit = {}
+    private val contacts = TapContacts()
+    private val down = mutableSetOf<UITouch>()
 
     @ObjCAction fun tapped(sender: UITapGestureRecognizer) {
-        if (sender.state == UIGestureRecognizerStateEnded) editor.fingerTap(sender.numberOfTouchesRequired.toInt())
+        val count = sender.numberOfTouchesRequired.toInt()
+        if (sender.state == UIGestureRecognizerStateEnded && contacts.accepts(count)) editor.fingerTap(count)
     }
 
     fun observe(view: UIView) {
@@ -50,11 +68,16 @@ internal class PaneTouches(private val editor: InkEditor) : NSObject(), UIGestur
             tap.delegate = this
             view.addGestureRecognizer(tap)
         }
+        for ((n, tap) in taps) for ((larger, other) in taps) {
+            if (larger > n) tap.requireGestureRecognizerToFail(other)
+        }
         val observer = UITapGestureRecognizer(target = null, action = null)
         observer.delegate = this
         observer.cancelsTouchesInView = false
         view.addGestureRecognizer(observer)
     }
+    fun close() { down.clear(); onTouch = {} }
+
     fun deferTo(vararg navigation: UIGestureRecognizer?) {
         for (tap in taps.values) for (other in navigation) if (other != null) tap.requireGestureRecognizerToFail(other)
     }
@@ -63,12 +86,15 @@ internal class PaneTouches(private val editor: InkEditor) : NSObject(), UIGestur
         val count = taps.entries.firstOrNull { it.value === gestureRecognizer }?.key
         if (count != null) {
             val action = AppPreferences.tap(count)
-            return !editor.active && when (action) {
+            return when (action) {
                 FingerAction.NONE -> false
                 FingerAction.TABS -> AppPreferences.tabsEnabled
                 else -> !editor.effectiveReadOnly
             }
         }
+        down.removeAll { it === shouldReceiveTouch || it.phase == UITouchPhase.UITouchPhaseEnded || it.phase == UITouchPhase.UITouchPhaseCancelled }
+        contacts.joined(down.size, shouldReceiveTouch.type == UITouchTypeDirect, editor.active)
+        down.add(shouldReceiveTouch)
         onTouch()
         editor.onFocus?.invoke()
         return false
@@ -83,7 +109,7 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
         if (window.split) Row(Modifier.fillMaxWidth().height(MinTouchTarget), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             SplitControls(window, pane, palette)
-            PanelIconAction(text("close_pane"), XnotesIcons.close, !window.busy, palette) {
+            PanelIconAction(text("close_pane"), XnotesIcons.close, window.canResize, palette) {
                 window.panes.firstOrNull { it !== pane }?.let(window::keep)
             }
         }
@@ -103,7 +129,7 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
                     titleStyle = titleStyle,
                     backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
                     trailing = {
-                        if (!window.showTabs && !window.showTray && window.focused === pane) AddToTray(window, palette)
+                        if (window.trayHost === editor) AddToTray(window, palette)
                         SplitControls(window, pane, palette)
                     },
                 ) { if (!window.busy) editor.save(back = true) }
@@ -132,7 +158,7 @@ private fun SplitControls(window: WindowWorkspace, pane: WindowPane, palette: To
             if (AppPreferences.tabsEnabled) {
                 MenuRow(text(if (window.tabs.hidden) "show_tabs" else "hide_tabs")) {
                     open = false
-                    window.tabs.toggleHidden()
+                    if (window.canResize) window.tabs.toggleHidden()
                 }
             }
         }

@@ -46,7 +46,7 @@ internal fun LayerThumb(editor: InkEditor, id: String, style: TextStyle) {
         value = null
         delay(120)
         thumbnailWorkers.withPermit {
-            editor.attachSurface()
+            if (!editor.tryAttachSurface()) return@withPermit
             try {
                 val model = editor.session.canvas
                 val members = (page?.items ?: checkNotNull(model).items).filter { (it.layerId ?: DrawingLayers.DEFAULT) == id }.deepCopyAll(CgTextMeasurer)

@@ -46,6 +46,7 @@ internal class WindowTray(
 
     /** The Preferences sheet is open over the note. */
     var preferencesOpen by mutableStateOf(false)
+    var adding by mutableStateOf(false)
 
     /** The wall clock as the tray last read it, so its cells move on as it does. */
     var now by mutableLongStateOf(clock())

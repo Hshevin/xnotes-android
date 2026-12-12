@@ -139,7 +139,8 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
                     }.padding(horizontal = Space.s8),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
                 ) {
-                    if (item != TrayItem.CLOCK) Icon(if (paused) XnotesIcons.pause else item.icon, tint, ToolbarSize.icon)
+                    if (item != TrayItem.CLOCK) Icon(item.icon, tint, ToolbarSize.icon)
+                    if (paused) Icon(XnotesIcons.pause, tint, Space.s12)
                     if (display != null) Label(display, tint, TextSize.bodyLarge, Modifier.padding(start = Space.s4), FontWeight.Medium)
                 }
                 if (menu == item) HomeMenu({ menu = null }, width = HomeSize.dialogWidth) {
@@ -163,13 +164,12 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
 @Composable
 internal fun AddToTray(window: WindowWorkspace, palette: ToolbarPalette) {
     val tray = window.tray
-    var adding by remember { mutableStateOf(false) }
     Box {
-        PanelIconAction(text("tray_add"), XnotesIcons.plus, !window.busy, palette) { adding = true }
-        if (adding) HomeMenu({ adding = false }) {
-            MenuRow(text("open_another"), XnotesIcons.folder) { adding = false; window.homeAll() }
+        PanelIconAction(text("tray_add"), XnotesIcons.plus, window.canResize, palette) { tray.adding = true }
+        if (tray.adding) HomeMenu({ tray.adding = false }) {
+            MenuRow(text("open_another"), XnotesIcons.folder) { tray.adding = false; window.homeAll() }
             for (item in TrayItem.entries) MenuRow(item.title, item.icon, tray.has(item)) {
-                tray.toggle(item)
+                if (window.canResize) tray.toggle(item)
             }
         }
     }

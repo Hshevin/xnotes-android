@@ -143,7 +143,7 @@ internal class ColorTransfers(private val scope: CoroutineScope, private val wor
         pointer = point.takeUnless { final }
         val editor = workspace.panes.firstNotNullOfOrNull { it.editor?.takeIf { model -> model.dropBounds.contains(point) } }
         val space = editor?.dropSpace
-        val covered = if (space != null && editor.panels.shown != null) Space.sidebar.value * space.density.toFloat() else 0f
+        val covered = if (space != null) (editor.sidebarCover(editor.dropBounds.width / space.density) * space.density).toFloat() else 0f
         val pos = space?.dropPosition(point, editor.dropBounds, covered)
         if (editor == null || pos == null || editor.active || editor.effectiveReadOnly || workspace.busy ||
             editor.textSurface?.composing == true || !space.writable(pos.frame)) {

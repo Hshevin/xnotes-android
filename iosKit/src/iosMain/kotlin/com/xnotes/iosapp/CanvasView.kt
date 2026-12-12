@@ -123,6 +123,7 @@ internal class CanvasView(
     @ObjCAction fun blankTap(sender: UITapGestureRecognizer) {
         if (editor.active || sender.state != UIGestureRecognizerStateEnded) return
         val v = sender.locationInView(input).useContents { Pt(x, y) }
+        if (!editor.effectiveReadOnly && editor.ruler.contains(v)) return
         val content = space.origin + v / space.zoom
         if (editor.effectiveReadOnly || editor.tool == Tool.PAN || !editor.finger) {
             if (input.tapeDraw.toggleTapeAt(content)) return
@@ -163,6 +164,7 @@ internal class CanvasView(
         items = doc.layers.stacked(doc.items + mapSession.parts); setNeedsLayout()
     }
     fun configure(finger: Boolean) {
+        if (editor.ruler.visible) editor.ruler.zoom = space.zoom
         if (!AppPreferences.momentum) stopCoasting()
         if (AppPreferences.minimap && view.widthPx > 0) editor.visibleCanvas = view.visibleContentRect()
         textInput.configure()
@@ -173,11 +175,12 @@ internal class CanvasView(
         updateSidebarCover()
     }
     private fun updateSidebarCover() {
-        view.insetRight = if (editor.panels.shown == Panel.LAYERS) Space.sidebar.value * (window?.screen?.scale ?: contentScaleFactor) else 0.0
+        val density = window?.screen?.scale ?: contentScaleFactor
+        view.insetRight = editor.sidebarCover(view.widthPx / density) * density
     }
     fun close() {
         stopCoasting()
-        paneTouches.onTouch = {}
+        paneTouches.close()
         textInput.close(); input.close(); mapSession.close()
         if (editor.mapSession === mapSession) editor.mapSession = null
         if (doc.listener === geometry) doc.listener = null
@@ -269,6 +272,7 @@ internal class CanvasView(
         editor.liveCanvasView = viewport
         editor.liveCanvasWaypoint = view.toWaypoint()
         if (window == null) return
+        if (editor.ruler.visible) editor.ruler.zoom = space.zoom
         if (editor.tool.selectsItems) input.setNeedsDisplay()
         try {
             val area = view.visibleContentRect()

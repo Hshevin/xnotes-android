@@ -88,6 +88,7 @@ internal class WindowWorkspace(
     val hasDocument get() = panes.any { it.editor != null }
     val showTabs get() = prefs.tabsEnabled && !tabs.hidden && hasDocument
     val showTray get() = hasDocument && tray.items.isNotEmpty()
+    val trayHost get() = if (showTabs || showTray) null else focused.editor ?: panes.firstNotNullOfOrNull { it.editor }
     val hideTools get() = showTray && tray.has(com.xnotes.core.tray.TrayItem.HIDE_TOOLBAR) && tray.toolbarHidden
 
     fun saveRatio() = defaults.setFloat(ratio, ratioKey)
@@ -131,9 +132,8 @@ internal class WindowWorkspace(
             }
         }
         remember(scene, showing.firstOrNull())
-        remember(secondary, showing.getOrNull(1)?.takeIf {
-            showing.all { item -> DocumentKind.ofName(item.path.name) == DocumentKind.NOTE }
-        })
+        // Retain even a canvas path for recovery checks. Only a pair of paged notes reopens together.
+        remember(secondary, showing.getOrNull(1))
     }
 
     private fun commit(next: List<WindowPane>, focus: WindowPane, strip: TabStrip? = null) {
@@ -143,7 +143,7 @@ internal class WindowWorkspace(
         removed.forEach { pane -> pane.file?.let { tabs.rememberPage(it.path, it.page) } }
         strip?.let(tabs::apply)
         panes = next
-        if (!hasDocument) tray.preferencesOpen = false
+        if (!hasDocument) { tray.preferencesOpen = false; tray.adding = false }
         focused = focus
         removed.forEach { it.release() }
         syncTabs()
@@ -165,7 +165,7 @@ internal class WindowWorkspace(
         editor.onRequestEnablePageIds = { index -> enablePageIds(pane, index) }
         editor.onFocus = { focus(pane) }
         editor.onReopenTab = { reopen() }
-        editor.onToggleTabs = { if (prefs.tabsEnabled) tabs.toggleHidden() }
+        editor.onToggleTabs = { if (canResize && prefs.tabsEnabled) tabs.toggleHidden() }
         session.note?.pages?.getOrNull(page)?.let { editor.panels.page = it }
         pane.home.opened(path, nowMillis())
     }
@@ -199,7 +199,7 @@ internal class WindowWorkspace(
     fun keep(pane: WindowPane) {
         if (!split || pane !in panes) return
         runChange {
-            if (awaitWorkspaceEditors(panes.filterNot { it === pane }.mapNotNull { it.editor })) {
+            if (awaitWorkspaceEditors(panes.mapNotNull { it.editor }) && !disposed) {
                 commit(listOf(pane), pane)
             }
         }
@@ -301,6 +301,19 @@ internal class WindowWorkspace(
                 (if (append) focused else pane).say(text(if (opened != null) "tab_unavailable" else error))
                 return false
             }
+            val current = pane.editor
+            if (!append && recovery == null && current != null && pane.path == path &&
+                current.session.documentId == opened.session.documentId) {
+                if (!awaitWorkspaceEditors(listOf(current)) || disposed || !current.session.sourceIsCurrent()) return false
+                pane.returnTo = returnTo
+                current.session.note?.pages?.getOrNull(page)?.let {
+                    current.panels.page = it
+                    current.panels.scrollTo?.invoke(it)
+                }
+                focus(pane)
+                rememberPosition()
+                return true
+            }
             val check = if (recovery == null) listOf(opened) else emptyList()
             if (disposed || (!append && pane !in panes)) return false
             if (!readyToBind(listOfNotNull(pane.editor), check, initialRevision)) {
@@ -330,7 +343,9 @@ internal class WindowWorkspace(
             if (needsRecovery) {
                 last.clear(scene)
                 emptyList()
-            } else listOfNotNull(first, second)
+            } else listOfNotNull(first, second?.takeIf {
+                DocumentKind.ofName(first.path.name) == DocumentKind.NOTE && DocumentKind.ofName(it.path.name) == DocumentKind.NOTE
+            })
         }
         if (started || disposed || entries.isEmpty()) return
         runChange {
@@ -442,24 +457,33 @@ internal class WindowWorkspace(
 
     private suspend fun realize(next: TabStrip?, reopening: FileTab? = null): Outcome {
         val targets = if (next == null) listOfNotNull(reopening) else next.shown.map { tabs[it] ?: return Outcome.UNAVAILABLE }
-        val retained = targets.mapNotNull { target ->
-            panes.filter { it.path == target.path && it.file?.id == target.id }.minByOrNull { it.editor?.readOnly == true }
-        }
+        val retained = mutableMapOf<FileTab, WindowPane>()
+        fun matching(path: Path, id: String) = panes.filter { it.path == path && it.file?.id == id }
+            .minByOrNull { it.editor?.readOnly == true }
         val initialRevision = leases.revision
         val owned = mutableMapOf<FileTab, LiteOpen.Opened>()
         val before = tabs.open
         try {
             for (target in targets) {
-                if (retained.any { it.path == target.path }) continue
+                val present = matching(target.path, target.id)
+                if (present != null) {
+                    retained[target] = present
+                    continue
+                }
                 withContext(Dispatchers.Default) {
                     target.openForSwitch(storage, null, locate)
                         ?.let { owned[target] = it }
                 }
-                if (target !in owned) return Outcome.UNAVAILABLE
+                val candidate = owned[target]?.session ?: return Outcome.UNAVAILABLE
+                matching(candidate.path, target.id)?.let {
+                    retained[target] = it
+                    owned.remove(target)
+                    candidate.close()
+                }
             }
-            val resolved = targets.map { owned[it]?.session?.path ?: it.path }
+            val resolved = targets.map { owned[it]?.session?.path ?: retained[it]?.path }
             if (resolved.distinct().size != resolved.size) return Outcome.UNAVAILABLE
-            val outgoing = panes - retained.toSet()
+            val outgoing = panes - retained.values.toSet()
             // Retained surfaces must also finish a stroke before changing size or side.
             val editors = panes.mapNotNull { it.editor }
             if (!readyToBind(editors, owned.values, initialRevision)) {
@@ -467,7 +491,7 @@ internal class WindowWorkspace(
             }
             if (!prefs.tabsEnabled || tabs.open != before) return Outcome.BLOCKED
             val result = targets.mapIndexed { index, target ->
-                retained.firstOrNull { it.path == target.path } ?: run {
+                retained[target] ?: run {
                     val pane = WindowPane(outgoing.getOrNull(index)?.home ?: home())
                     bind(pane, owned.getValue(target), target.page)
                     owned.remove(target)

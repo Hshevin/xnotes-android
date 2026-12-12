@@ -262,4 +262,34 @@ class InkEditorTest {
             assertEquals(before.zoom, restored.zoom, 1e-4)
         }
     }
+    @Test fun rulerClampsCoalescedInkWithoutChangingForceTimingOrLettingPredictionsPullTheLineAcross() {
+        val guide = editor.ruler
+        guide.toggle()
+        guide.layout(500.0, 300.0)
+        guide.band.center = Pt(250.0, 100.0)
+        val stroke = RulerStroke(guide, space)
+        val first = sample(37.0).copy(rollAngle = 0.75, estimationIndex = 8L)
+        assertEquals(first.copy(y = 44.0), stroke.apply(first))
+        stroke.predict(listOf(sample(10.0), sample(150.0)))
+        assertEquals(44.0, stroke.apply(sample(130.0)).y)
+        assertEquals(10.0, stroke.apply(sample(10.0)).y)
+        stroke.finish()
+        assertNull(guide.measured)
+        val action = begin(38.0)
+        action.move(listOf(sample(43.0).copy(x = 47.0)), listOf(sample(12.0).copy(x = 62.0)))
+        action.finish(listOf(sample(55.0).copy(x = 80.0)), false)
+        val ink = assertIs<com.xnotes.core.model.Stroke>(editor.session.note!!.pages.first().items.single())
+        assertTrue(ink.samples.all { kotlin.math.abs(it.y - 44.0) < 0.001 })
+        assertNull(guide.measured)
+        editor.replay(true)
+        assertEquals(listOf(0, 0), counts())
+    }
+
+    @Test fun closingBeforeDelayedThumbnailWorkDoesNotAttachANewRenderer() {
+        assertTrue(editor.tryAttachSurface())
+        editor.releaseOwner()
+        assertFalse(editor.tryAttachSurface())
+        editor.releaseSurface()
+        assertFalse(editor.tryAttachSurface())
+    }
 }

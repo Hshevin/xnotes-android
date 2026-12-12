@@ -28,6 +28,20 @@ class HomeStateTest {
 
     @AfterTest fun clear() { defaults.removePersistentDomainForName(suite) }
 
+    @Test fun otherWindowsImmediatelySeeNewPinsAndRenames() {
+        val prefs = IosPreferencesState(defaults)
+        val a = HomeState(defaults, prefs)
+        val b = HomeState(defaults, prefs)
+        val x = a.root / "A"
+        val y = a.root / "B"
+        val z = a.root / "New"
+        a.togglePinned(x)
+        b.togglePinned(y)
+        assertEquals(listOf(x, y), a.pinnedFolders)
+        a.followMove(y, z)
+        assertEquals(listOf(x, z), b.pinnedFolders)
+    }
+
     @Test fun layoutChangeFromAnotherWindowDoesNotRollBackNewSortingOrOtherFolders() {
         val prefs = IosPreferencesState(defaults)
         val a = HomeState(defaults, prefs)

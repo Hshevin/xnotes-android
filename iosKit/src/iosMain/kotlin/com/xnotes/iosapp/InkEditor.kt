@@ -63,10 +63,11 @@ internal class InkEditor(
     }
     var popup by mutableStateOf<ToolPopup?>(null)
     val tools = ToolSettings()
+    val ruler = RulerGuide()
     var dark by mutableStateOf(false)
     var readingMode by mutableStateOf(false); private set
     var replacing by mutableStateOf(false)
-    val effectiveReadOnly: Boolean get() = readOnly || readingMode || replacing
+    val effectiveReadOnly: Boolean get() = readOnly || readingMode || replacing || released
     var onFocus: (() -> Unit)? = null
     var onReopenTab: (() -> Unit)? = null
     var onToggleTabs: (() -> Unit)? = null
@@ -199,7 +200,11 @@ internal class InkEditor(
     }
     private var surfaces = 0
     private var released = false
-    fun attachSurface() { check(!released); surfaces++ }
+    fun tryAttachSurface(): Boolean {
+        if (released) return false
+        surfaces++
+        return true
+    }
     fun releaseSurface() { surfaces--; closeIfDone() }
 
     enum class Replacement { WAIT, READY, FAILED }
@@ -468,6 +473,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     private val tool = editor.tool
     private val config = editor.tools.config(tool, editor.dark)
     private val feed = PencilFeed(pressure)
+    private val guide = if (tool.isStroke && editor.ruler.visible) RulerStroke(editor.ruler, space) else null
     private var finished = false
     private val capture = PagedStrokeCapture(space)
     private val retired = mutableListOf<PagedStrokeCapture.Segment>()
@@ -501,6 +507,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     }
 
     fun trySnapShape(): Boolean {
+        if (guide?.followed == true) return false
         if (finished || !editor.tools.canSnap(tool) || mapNodeTarget != null || retired.isNotEmpty()) return false
         val live = capture.live ?: return false
         val page = capture.page ?: return false
@@ -553,7 +560,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
 
     fun begin(sample: PencilSample, cancel: () -> Unit = { finish(emptyList(), true) }) {
         editor.begin(cancel)
-        val first = feed.begin(sample)
+        val first = feed.begin(guide?.apply(sample) ?: sample)
         val point = Pt(first.x, first.y)
         if (tool == Tool.ERASER) {
             val hit = erase(point)
@@ -565,11 +572,16 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
                 mapNodeStart = if (target != null) point else null
                 editor.writingIntoMapNode = target != null
             }
-            capture.begin(point, first.pressure, tool, config, first.timeMs, space.zoom)
+            val page = capture.writablePageAt(Pt(sample.x, sample.y)) ?: return
+            capture.beginOnPage(page, point, first.pressure, tool, config, first.timeMs, space.zoom)
         }
     }
 
-    fun move(actual: List<PencilSample>, predicted: List<PencilSample>) { if (!finished) accept(feed.move(actual, predicted)) }
+    fun move(actual: List<PencilSample>, predicted: List<PencilSample>) {
+        if (finished) return
+        if (guide == null) accept(feed.move(actual, predicted))
+        else accept(feed.move(actual.map(guide::apply), guide.predict(predicted)))
+    }
     fun update(index: Long, force: Double, maxForce: Double) { if (!finished) accept(feed.update(index, force, maxForce)) }
 
     fun needsLayerComposition(handles: (Int) -> Boolean) = capture.active && (capture.page?.let(handles) == true ||
@@ -592,7 +604,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         val last = live.samples.last()
         val preview = PagedStrokeCapture(space)
         preview.beginOnPage(page, space.fromPage(page, last.pos), last.pressure, tool, live.config, tail.first().timeMs, live.speedScale)
-        tail.forEach { sample -> preview.move(Pt(sample.x, sample.y), sample.pressure, sample.timeMs, force = true)?.let { emit(it.fromPage, it.retired) } }
+        tail.forEach { sample -> preview.move(Pt(sample.x, sample.y), sample.pressure, sample.timeMs, force = true, rulerVisible = guide != null)?.let { emit(it.fromPage, it.retired) } }
         emit(checkNotNull(preview.page), checkNotNull(preview.live))
     }
 
@@ -605,7 +617,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
                 val hit = erase(point)
                 if (canvasEraser != null && hit.isNotEmpty()) canvasErased = true
                 else pagedHit.addAll(hit)
-            } else capture.move(point, sample.pressure, sample.timeMs, force = up && index == points.lastIndex)?.let {
+            } else capture.move(point, sample.pressure, sample.timeMs, force = up && index == points.lastIndex, rulerVisible = guide != null)?.let {
                 retired += PagedStrokeCapture.Segment(it.retired, it.fromPage)
             }
         }
@@ -650,7 +662,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
                 AddCanvasItem(c, item)
             })?.also { it.redo() }
         } else {
-            accept(feed.end(last), up = true)
+            accept(feed.end(if (guide == null) last else last.map(guide::apply)), up = true)
             val segments = capture.finish().filter { space.writable(it.page) }
             if (targetNode != null && editor.mapSession != null) {
                 val mapCtrl = editor.mapSession!!.controller
@@ -681,6 +693,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         }
         val eraserPages = pagedEraser?.touchedPages()?.takeIf { it.isNotEmpty() }
         val finalCmd = command ?: canvasEraser?.buildCommand() ?: pagedEraser?.command()
+        guide?.finish()
         editor.end(finalCmd, cancelled, touchedPages ?: eraserPages)
         if (!cancelled && tool == Tool.ERASER && finalCmd != null && editor.tools.eraserAutoReturn) {
             editor.returnToPreviousTool()
