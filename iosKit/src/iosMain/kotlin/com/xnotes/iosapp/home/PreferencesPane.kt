@@ -38,7 +38,6 @@ import com.xnotes.iosapp.IosPreferencesState
 import com.xnotes.iosapp.SettingsTransfer
 import com.xnotes.iosapp.UserFonts
 import com.xnotes.iosapp.settingsTransfer
-import com.xnotes.iosapp.reload
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
@@ -112,7 +111,13 @@ internal fun PreferencesPane(state: HomeState) {
             OptionSwitch(text("show_minimap"), prefs.minimap, prefs::updateMinimap)
         }
         FieldTitle(text("pref_zoom_lock_pan"))
-        Choices(IosPreferencesState.LOCK_PANS, prefs.zoomLockPan, { text(if (it == "double") "pan_two" else "pan_$it") }) { prefs.zoomLockPan = it }
+        Choices(IosPreferencesState.LOCK_PANS, prefs.zoomLockPan, { pan ->
+            when (pan) {
+                "single" -> text("pan_single")
+                "double" -> text("pan_two")
+                else -> text("pan_none")
+            }
+        }) { prefs.zoomLockPan = it }
 
         SectionTitle(text("pref_new_notes"))
         NoteNamePreference(state)
@@ -165,8 +170,12 @@ internal fun PreferencesPane(state: HomeState) {
         }
 
         FieldTitle(text("pref_home_opens_to"))
-        Choices(IosPreferencesState.HOME_STARTS, prefs.homeOpensTo, {
-            text(when (it) { "last" -> "last_folder"; "shelves" -> "recent_and_pinned"; else -> "top_folder" })
+        Choices(IosPreferencesState.HOME_STARTS, prefs.homeOpensTo, { start ->
+            when (start) {
+                "last" -> text("last_folder")
+                "shelves" -> text("recent_and_pinned")
+                else -> text("top_folder")
+            }
         }) { prefs.homeOpensTo = it }
 
         FieldTitle(text("pref_dates"))
@@ -428,9 +437,10 @@ private fun BackupPreference(state: HomeState) {
     incoming?.let { backup ->
         ConfirmDialog(text("import_settings_title"), text("import_settings_confirm"), text("import_title"), onConfirm = {
             incoming = null
-            settingsTransfer.apply(backup)
-            state.prefs.reload()
-            state.say(text("settings_imported"))
+            if (runCatching { settingsTransfer.apply(backup) }.isSuccess) {
+                state.prefs.reload()
+                state.say(text("settings_imported"))
+            } else state.say(text("err_import_settings"))
         }) { incoming = null }
     }
 }

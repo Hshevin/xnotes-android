@@ -49,8 +49,16 @@ import com.xnotes.core.tools.MarkupMode
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolConversions
+import com.xnotes.iosapp.audio.AudioFiles
+import com.xnotes.iosapp.audio.Recording
+import com.xnotes.iosapp.home.FilePicker
 import com.xnotes.iosapp.ui.icons.StrokeIcons
 import com.xnotes.iosapp.ui.icons.XnotesIcons
+import com.xnotes.kio.KFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import platform.UniformTypeIdentifiers.UTTypeAudio
 import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
@@ -149,6 +157,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
         ) {
             val titleKey = when (popup) {
                 ToolPopup.COLOR -> "custom_color"
+                ToolPopup.IMAGE -> "insert"
                 else -> popup.tool?.id ?: "settings"
             }
             BasicText(text(titleKey), Modifier.padding(vertical = Space.s4).semantics { heading() }, style = style.copy(fontWeight = FontWeight.Medium))
@@ -344,23 +353,61 @@ private fun TapeBulkButton(
 @Composable
 private fun ImagePopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
     val controller = LocalUIViewController.current
-    Column(Modifier.fillMaxWidth().padding(vertical = Space.s4), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
-        PopupActionRow(text("insert_photo_library"), palette, style) {
+    val scope = rememberCoroutineScope()
+    val picker = remember { FilePicker() }
+    val recording = Recording.session
+    Column(Modifier.fillMaxWidth().padding(vertical = Space.s4)) {
+        BasicText(text("insert_group_image"), Modifier.padding(vertical = Space.s4), style = style.copy(color = palette.secondary, fontSize = TextSize.label))
+        AudioMenuRow(XnotesIcons.image, text("insert_photo_library"), palette, style) {
             editor.popup = null
             IosImageInserter.presentPhotoPicker(controller) { bytes ->
                 if (bytes != null && !IosImageInserter.insert(editor, bytes)) {
-                    editor.notice = text("insert_image_failed")
+                    editor.showNotice(text("insert_image_failed"))
                 }
             }
         }
-        PopupActionRow(text("insert_paste_image"), palette, style) {
+        AudioMenuRow(XnotesIcons.paste, text("insert_paste_image"), palette, style) {
             editor.popup = null
             val bytes = IosImageInserter.clipboardImagePng()
             if (bytes == null) {
-                editor.notice = text("clipboard_no_image")
+                editor.showNotice(text("clipboard_no_image"))
             } else if (!IosImageInserter.insert(editor, bytes)) {
-                editor.notice = text("insert_image_failed")
+                editor.showNotice(text("insert_image_failed"))
             }
+        }
+        Box(Modifier.fillMaxWidth().padding(vertical = Space.s6).height(MenuSize.hairline).background(palette.border))
+        BasicText(text("insert_group_audio"), Modifier.padding(vertical = Space.s4), style = style.copy(color = palette.secondary, fontSize = TextSize.label))
+        AudioMenuRow(
+            icon = XnotesIcons.mic,
+            label = text("record_audio"),
+            palette = palette,
+            style = style,
+            enabled = recording == null,
+            supporting = when {
+                recording == null -> null
+                recording.owner === editor.audio -> text("recording_in_progress")
+                else -> text("recording_other_pane")
+            },
+        ) {
+            editor.popup = null
+            editor.audio.startRecording()
+        }
+        AudioMenuRow(XnotesIcons.music, text("audio_from_file"), palette, style) {
+            editor.popup = null
+            picker.pick(controller, listOfNotNull(UTTypeAudio)) { paths ->
+                val picked = paths.firstOrNull() ?: return@pick
+                scope.launch {
+                    val attached = withContext(Dispatchers.Default) {
+                        AudioFiles.attach(picked, editor.audio.recordingDir).also { runCatching { KFiles.system.delete(picked) } }
+                    }
+                    if (attached == null) editor.showNotice(text("err_audio_unplayable"))
+                    else editor.audio.placeAttached(attached, picked.name.substringBeforeLast('.'))
+                }
+            }
+        }
+        AudioMenuRow(XnotesIcons.mic, text("recording_recovery_title"), palette, style) {
+            editor.popup = null
+            editor.audio.recoveryOpen = true
         }
     }
 }

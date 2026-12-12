@@ -52,14 +52,14 @@ class ToolSettingsTest {
     }
 
     @Test fun swatchesAreAndroidsFirstFiveForTheTheme() {
-        assertEquals(InkPalette.light.take(5), ToolSettings.swatches(dark = false))
-        assertEquals(InkPalette.dark.take(5), ToolSettings.swatches(dark = true))
+        assertEquals(InkPalette.light, ToolSettings.swatches(dark = false))
+        assertEquals(InkPalette.dark, ToolSettings.swatches(dark = true))
         val tools = ToolSettings(store)
         assertEquals(0, tools.colorIndex)
         tools.pickColor(3)
         assertEquals(InkPalette.light[3], tools.ink(dark = false))
         assertEquals(InkPalette.dark[3], tools.ink(dark = true), "a mode switch keeps the slot, as on Android")
-        tools.pickColor(99); assertEquals(4, tools.colorIndex)
+        tools.pickColor(99); assertEquals(InkPalette.light.lastIndex, tools.colorIndex)
     }
 
     @Test fun widthsColourAndEraserModeSurviveARelaunch() {

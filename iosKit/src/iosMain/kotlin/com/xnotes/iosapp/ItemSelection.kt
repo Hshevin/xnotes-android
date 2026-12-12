@@ -367,6 +367,7 @@ internal class ItemSelection(private val editor: InkEditor, internal val space: 
         Groups.refresh(copies.map(Selected::item), canvas?.items ?: note!!.pages.flatMap(Page::items))
         val commands = copies.groupBy(Selected::pageIndex).map { (page, group) ->
             val additions = group.map { it.item.also { clone -> clone.layerId = null } }
+            editor.audio.stamp(additions)
             canvas?.let { AddCanvasItems(it, additions) } ?: AddItems(note!!.pages[page], additions)
         }.oneEdit() ?: return
         editor.begin(); commands.redo(); select(copies); editor.end(commands, false)

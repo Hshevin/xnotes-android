@@ -67,6 +67,8 @@ internal class SettingsTransfer(private val defaults: NSUserDefaults, private va
     }
 }
 
+internal val settingsTransfer by lazy { SettingsTransfer(NSUserDefaults.standardUserDefaults, UserFonts.store) }
+
 /** Composite defaults are merged at confirmation time so a partial import keeps even recent edits. */
 private class Values(private val defaults: NSUserDefaults) {
     val prefs = IosPreferencesState(defaults)
@@ -160,7 +162,7 @@ private fun Fields.settings() {
     int("toolbar_color_count", 1..InkPalette.MAX_SWATCHES, { prefs.toolbarColors }) { prefs.toolbarColors = it }
     field("toolbar_layout", { prefs.noteToolbar.sectionsJson() }, { layout(it, IosPreferencesState.NOTE_BAR) }) { prefs.noteToolbar = it }
     field("canvas_toolbar_layout", { prefs.canvasToolbar.sectionsJson() }, { layout(it, IosPreferencesState.CANVAS_BAR) }) { prefs.canvasToolbar = it }
-    int("active_color", 0 until ToolSettings.SWATCHES, { tools.colorIndex }) { tools.pickColor(it) }
+    int("active_color", InkPalette.light.indices, { tools.colorIndex }) { tools.pickColor(it) }
     field("last_tool", { tools.penStyle.id }, { Tool.fromId(it as? String)?.takeIf { tool -> tool in PEN_STYLES } }) { tools.setPenStyle(it) }
     val last = Tool.fromId(input["last_tool"] as? String)
     group("tools") { toolOptions(last?.takeIf { it in PEN_STYLES } ?: Tool.PEN) }

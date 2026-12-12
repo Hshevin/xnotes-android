@@ -32,7 +32,7 @@ internal class PagedView(
     private val fail: () -> Unit,
 ) : UIScrollView(frame = CGRectZero.readValue()) {
     private val doc = checkNotNull(editor.session.note)
-    private val painter = PageImages(doc, dark, filterProvider = { editor.view.pdfFilter })
+    private val painter = PageImages(doc, dark, filterProvider = { editor.view.pdfFilter }, fadeProvider = { editor.audio.fade })
     private val renderQueue = dispatch_queue_create("com.xnotes.paged.render", null)
     private val paper = UIView()
     private var placement = PagePlacement(doc, mode = editor.view.mode)
@@ -295,7 +295,10 @@ internal class PagedView(
             visible.values.forEach(::outline)
             if (zooming) editor.showZoom(zoomScale / fitZoom)
         }
-        override fun scrollViewWillBeginDragging(scrollView: UIScrollView) { panelFocus = null }
+        override fun scrollViewWillBeginDragging(scrollView: UIScrollView) {
+            panelFocus = null
+            com.xnotes.iosapp.audio.Playback.userMoved(editor.audio)
+        }
         override fun scrollViewWillBeginZooming(scrollView: UIScrollView, withView: UIView?) {
             panelFocus = null
             sharpGen++
@@ -405,6 +408,33 @@ internal class PagedView(
         editor.viewport = port
         editor.invalidate = invalidatePages
         editor.invalidatePage = invalidateSinglePage
+        editor.audio.visiblePageCenter = { idx ->
+            val rect = places.getOrNull(idx)
+            if (rect == null || fittedWidth == 0.0) null else {
+                val vp = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
+                val vis = Rect(
+                    maxOf(rect.left, vp.left), maxOf(rect.top, vp.top),
+                    (minOf(rect.right, vp.right) - maxOf(rect.left, vp.left)).coerceAtLeast(0.0),
+                    (minOf(rect.bottom, vp.bottom) - maxOf(rect.top, vp.top)).coerceAtLeast(0.0),
+                )
+                spaceRef.toPage(idx, if (vis.w > 1.0 && vis.h > 1.0) vis.center else rect.center)
+            }
+        }
+        editor.audio.followPageItem = { idx, item ->
+            val rect = places.getOrNull(idx)
+            if (rect != null && fittedWidth > 0.0) {
+                val b = item.paintBounds()
+                val tl = spaceRef.fromPage(idx, b.topLeft)
+                val br = spaceRef.fromPage(idx, Pt(b.right, b.bottom))
+                val vp = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
+                if (!vp.contains(tl) || !vp.contains(br)) {
+                    val center = Pt((tl.x + br.x) / 2.0, (tl.y + br.y) / 2.0)
+                    val viewH = bounds.useContents { size.height }
+                    val viewW = bounds.useContents { size.width }
+                    scrollClamped(center.x * zoomScale - sidebar - (viewW - sidebar) / 2.0, center.y * zoomScale - viewH / 2.0)
+                }
+            }
+        }
         editor.captureCurrentPageForAi = {
             val index = doc.pages.indexOf(editor.panels.page)
             if (index < 0) null else runCatching {
@@ -430,6 +460,8 @@ internal class PagedView(
             }
         }
         if (input.tapeDraw.toggleTapeAt(contentPt)) return
+        val tapPage = spaceRef.pageAt(contentPt)
+        if (tapPage != null && editor.audio.tapPage(tapPage, spaceRef.toPage(tapPage, contentPt), spaceRef.zoom)) return
         if (!pdfController.handlePassiveTap(contentPt) && !editor.effectiveReadOnly) editor.selection?.dismissOutside(contentPt)
     }
 
@@ -626,6 +658,8 @@ internal class PagedView(
         if (editor.viewport === port) editor.viewport = null
         if (editor.invalidate === invalidatePages) editor.invalidate = null
         if (editor.invalidatePage === invalidateSinglePage) editor.invalidatePage = null
+        editor.audio.visiblePageCenter = null
+        editor.audio.followPageItem = null
         editor.captureCurrentPageForAi = null
     }
 }

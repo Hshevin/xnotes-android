@@ -214,6 +214,7 @@ internal class ShapeDrawController(
 
     private fun add(d: Draft, item: CanvasItem, select: Boolean): Command {
         d.layers.adopt(item)
+        editor.audio.stamp(item)
         val cmd = canvas?.let { AddCanvasItem(it, item) } ?: AddItem(note!!.pages[d.page], item)
         cmd.redo()
         if (select) selectItem(d.page, item)
@@ -381,11 +382,13 @@ internal class TapeDrawController(
                     val targetPage = note.pages.getOrNull(page)
                     if (targetPage != null && targetPage.layers.writable) {
                         targetPage.layers.adopt(item)
+                        editor.audio.stamp(item)
                         AddItem(targetPage, item).also { it.redo() }
                     } else null
                 }
                 canvas != null && canvas.layers.writable -> {
                     canvas.layers.adopt(item)
+                    editor.audio.stamp(item)
                     AddCanvasItem(canvas, item).also { it.redo() }
                 }
                 else -> null
@@ -529,6 +532,7 @@ internal object IosImageInserter {
                 val rect = Rect((page.width - w) / 2.0, (page.height - h) / 2.0, w, h)
                 val item = ImageItem(data, placement?.rect ?: rect)
                 page.layers.adopt(item)
+                editor.audio.stamp(item)
                 editor.editPanel { AddItem(page, item).also { it.redo() } }
             }
             canvas != null -> {
@@ -542,6 +546,7 @@ internal object IosImageInserter {
                 val rect = Rect(cx - w / 2.0, cy - h / 2.0, w, h)
                 val item = ImageItem(data, placement?.rect ?: rect)
                 canvas.layers.adopt(item)
+                editor.audio.stamp(item)
                 editor.editPanel { AddCanvasItem(canvas, item).also { it.redo() } }
             }
             else -> false

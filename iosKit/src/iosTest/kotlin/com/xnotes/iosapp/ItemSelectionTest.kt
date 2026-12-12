@@ -143,6 +143,8 @@ class ItemSelectionTest {
         val all = listOf(ToolbarButton.DELETE, ToolbarButton.CUT, ToolbarButton.COPY, ToolbarButton.ARRANGE, ToolbarButton.DUPLICATE, ToolbarButton.MORE)
         assertEquals(all, selectionMenuButtons(members = true, canPaste = true))
         assertEquals(listOf(ToolbarButton.CROP) + all, selectionMenuButtons(members = true, canPaste = false, singleImage = true))
+        assertEquals(listOf(ToolbarButton.PLAY_AUDIO) + all, selectionMenuButtons(members = true, canPaste = false, singleAudio = true))
+        assertEquals(listOf(ToolbarButton.PAUSE_AUDIO) + all, selectionMenuButtons(members = true, canPaste = false, singleAudio = true, audioPlaying = true))
         val page = editor.session.note!!.pages[0]
         enclose(); selection.place()
         val frame = selection.frame!!

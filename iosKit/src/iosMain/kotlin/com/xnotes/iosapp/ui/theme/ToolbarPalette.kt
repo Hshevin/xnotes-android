@@ -1,6 +1,8 @@
 package com.xnotes.iosapp.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import com.xnotes.core.model.AudioLook
+import com.xnotes.core.model.Rgba
 
 internal class ToolbarPalette private constructor(
     val selectionBackground: Color,
@@ -38,5 +40,24 @@ internal class ToolbarPalette private constructor(
             raised = Color(0xFF424242), desk = Color(0xFF1F1F1F), strip = Color(0xFF1F1F1F),
         )
         fun forTheme(dark: Boolean): ToolbarPalette = if (dark) this.dark else light
+
+        /** Monochrome audio pill palette; dark uses (1,1,1) for dark glyph/paper so NightInk never flips it. */
+        fun audioLook(dark: Boolean): AudioLook = if (dark) {
+            AudioLook.of(
+                primary = Rgba(255, 255, 255),
+                onPrimary = Rgba(1, 1, 1),
+                primaryContainer = Rgba(68, 68, 68),
+                onPrimaryContainer = Rgba(255, 255, 255),
+                paper = Rgba(1, 1, 1),
+            )
+        } else {
+            AudioLook.of(
+                primary = Rgba(0, 0, 0),
+                onPrimary = Rgba(255, 255, 255),
+                primaryContainer = Rgba(225, 225, 225),
+                onPrimaryContainer = Rgba(0, 0, 0),
+                paper = Rgba(255, 255, 255),
+            )
+        }
     }
 }

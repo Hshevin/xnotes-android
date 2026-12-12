@@ -68,6 +68,8 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
     var viewRevision by mutableStateOf(0)
         private set
     fun viewsChanged() { viewRevision++ }
+    var reloadRevision by mutableStateOf(0)
+        private set
 
     var fingerDrawing by flag(FINGER); private set
     var doubleTapAction by choice(DOUBLE_TAP, ACTION_SYSTEM, PENCIL_ACTIONS); private set
@@ -163,6 +165,7 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
     override fun reload() {
         super.reload()
         viewsChanged()
+        reloadRevision++
     }
 
     fun reset() {

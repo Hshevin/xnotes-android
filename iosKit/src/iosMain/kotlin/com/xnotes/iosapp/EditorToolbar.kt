@@ -76,6 +76,8 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     PASTE("selection_paste", XnotesIcons.paste),
     DUPLICATE("selection_duplicate", XnotesIcons.duplicate),
     CROP("crop_image", XnotesIcons.crop),
+    PLAY_AUDIO("audio_play", XnotesIcons.play),
+    PAUSE_AUDIO("audio_pause", XnotesIcons.pause),
     EDIT_TEXT("edit_text", XnotesIcons.edit),
     BOX_STYLE("box_style", XnotesIcons.palette),
     ARRANGE("arrange", XnotesIcons.front),
@@ -156,6 +158,12 @@ internal fun EditorToolbar(
 
 private fun ToolbarItem.shownFor(editor: InkEditor): Boolean = this != ToolbarItem.MARKUP || editor.hasPdf
 
+internal fun ToolbarButton.visibleFor(canvas: Boolean, hasPdf: Boolean): Boolean {
+    val bar = if (canvas) IosPreferencesState.CANVAS_BAR else IosPreferencesState.NOTE_BAR
+    val item = bar.firstOrNull { it.button == this } ?: return false
+    return item != ToolbarItem.MARKUP || hasPdf
+}
+
 /** The button an item of the customisable bar draws; the ink swatches have none of their own. */
 internal val ToolbarItem.button: ToolbarButton? get() = when (this) {
     ToolbarItem.UNDO -> ToolbarButton.UNDO
@@ -177,6 +185,15 @@ private fun ToolbarTool(item: ToolbarItem, editor: InkEditor, palette: ToolbarPa
             ToolbarIcon(ToolbarButton.RULER, palette, chosen = focused && editor.ruler.visible, enabled = !editor.active) {
                 editor.popup = null
                 editor.ruler.toggle()
+            }
+        }
+        ToolbarItem.IMAGE -> {
+            ToolButton(editor, ToolbarButton.IMAGE, palette)
+            val recording = com.xnotes.iosapp.audio.Recording.session
+            val playback = com.xnotes.iosapp.audio.Playback.session
+            when {
+                recording != null && recording.owner === editor.audio -> RecordingChip(recording, palette)
+                playback != null && playback.owner === editor.audio -> PlaybackChip(playback, palette)
             }
         }
         else -> item.button?.let { ToolButton(editor, it, palette) }

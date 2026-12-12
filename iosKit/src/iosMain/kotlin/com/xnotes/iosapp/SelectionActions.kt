@@ -24,6 +24,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.xnotes.canvas.Selected
 import com.xnotes.core.model.Arrange
+import com.xnotes.core.model.AudioItem
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.ImageItem
@@ -51,8 +52,17 @@ internal class SelectionClipboard {
 }
 
 /** The floating bar's buttons, in Android's order: a selection's own, or what a tapped spot offers. */
-internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean, singleImage: Boolean = false, lockedHere: Boolean = false, textBox: Boolean = false): List<ToolbarButton> = buildList {
+internal fun selectionMenuButtons(
+    members: Boolean,
+    canPaste: Boolean,
+    singleImage: Boolean = false,
+    lockedHere: Boolean = false,
+    textBox: Boolean = false,
+    singleAudio: Boolean = false,
+    audioPlaying: Boolean = false,
+): List<ToolbarButton> = buildList {
     if (members) {
+        if (singleAudio) add(if (audioPlaying) ToolbarButton.PAUSE_AUDIO else ToolbarButton.PLAY_AUDIO)
         if (singleImage) add(ToolbarButton.CROP)
         if (textBox) addAll(listOf(ToolbarButton.EDIT_TEXT, ToolbarButton.BOX_STYLE))
         addAll(listOf(ToolbarButton.DELETE, ToolbarButton.CUT, ToolbarButton.COPY, ToolbarButton.ARRANGE, ToolbarButton.DUPLICATE, ToolbarButton.MORE))
@@ -72,10 +82,13 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
     val anchor = selection.anchor ?: return
     editor.revision // Unlocking changes what the spot offers without moving it.
     val singleImage = selection.members.singleOrNull()?.item as? ImageItem
+    val singleAudio = selection.members.singleOrNull()?.item as? AudioItem
+    val audioPlaying = singleAudio != null && com.xnotes.iosapp.audio.Playback.session?.let { it.item === singleAudio && it.playing } == true
     val locked = if (selection.members.isEmpty()) selection.spot?.let(selection.edits::lockedAt) else null
-    val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste, singleImage != null, locked != null, selection.edits.textBox != null)
+    val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste, singleImage != null, locked != null, selection.edits.textBox != null, singleAudio != null, audioPlaying)
     if (buttons.isEmpty()) return
     var sheet by remember(selection.members) { mutableStateOf<SelectionSheet?>(null) }
+    var renamingAudio by remember(selection.members) { mutableStateOf<AudioItem?>(null) }
     val shape = RoundedCornerShape(MenuSize.corner)
     Layout({
         Row(Modifier.clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)) {
@@ -93,6 +106,7 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
                         ToolbarButton.EDIT_TEXT -> editor.typeInto(selection.single)
                         ToolbarButton.BOX_STYLE -> sheet = SelectionSheet.BOX
                         ToolbarButton.CROP -> if (singleImage != null) editor.croppingImage = singleImage
+                        ToolbarButton.PLAY_AUDIO, ToolbarButton.PAUSE_AUDIO -> singleAudio?.let(editor.audio::playOrToggle)
                         else -> error("not a selection action: $button")
                     }
                 }
@@ -103,7 +117,7 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
                     StyleSheet(text("box_style"), palette, { sheet = null }) { BoxStyleControls(editor, box.box, selection.edits::restyleBox) }
                 }
                 if (button == ToolbarButton.MORE) when (sheet) {
-                    SelectionSheet.MORE -> MoreMenu(editor, selection.edits, { sheet = null }) { sheet = SelectionSheet.STYLE }
+                    SelectionSheet.MORE -> MoreMenu(editor, selection.edits, singleAudio, { sheet = null }, { renamingAudio = it }) { sheet = SelectionSheet.STYLE }
                     SelectionSheet.STYLE -> StylePopup(editor, selection.edits, palette) { sheet = null }
                     else -> Unit
                 }
@@ -118,6 +132,12 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
         val y = if (above >= edge) above else minOf(px(anchor.y + anchor.h) + gap, constraints.maxHeight - bar.height - edge)
         layout(constraints.maxWidth, constraints.maxHeight) { bar.place(x, y) }
     }
+    renamingAudio?.let { audioItem ->
+        RenameAudioDialog(audioItem, palette, onConfirm = { next ->
+            renamingAudio = null
+            editor.audio.rename(audioItem, next)
+        }) { renamingAudio = null }
+    }
 }
 
 /** Top of the stack first. */
@@ -127,10 +147,33 @@ private val ARRANGE_ROWS = listOf(
 )
 
 @Composable
-private fun MoreMenu(editor: InkEditor, edits: SelectionEdits, dismiss: () -> Unit, style: () -> Unit) {
+private fun MoreMenu(
+    editor: InkEditor,
+    edits: SelectionEdits,
+    singleAudio: AudioItem?,
+    dismiss: () -> Unit,
+    onRenameAudio: (AudioItem) -> Unit,
+    style: () -> Unit,
+) {
     val controller = LocalUIViewController.current
     val look = edits.look
     HomeMenu(dismiss) {
+        if (singleAudio != null) {
+            MenuRow(text("rename"), XnotesIcons.edit) { dismiss(); onRenameAudio(singleAudio) }
+            MenuRow(text("audio_save"), XnotesIcons.download) {
+                dismiss()
+                val file = editor.audio.exportFile(singleAudio)
+                if (file != null) IosShare.saveFiles(controller, listOf(file))
+                else editor.showNotice(text("err_audio_unplayable"))
+            }
+            MenuRow(text("audio_share"), XnotesIcons.share) {
+                dismiss()
+                val file = editor.audio.exportFile(singleAudio)
+                if (file != null) IosShare.shareFiles(controller, listOf(file))
+                else editor.showNotice(text("err_audio_unplayable"))
+            }
+            MenuRow(text("audio_unlink"), XnotesIcons.unlink) { dismiss(); editor.audio.unlinkInk(singleAudio) }
+        }
         if (look.canRestyle || look.canFill) MenuRow(text("change_style"), XnotesIcons.palette, onClick = style)
         if (edits.canLabel) MenuRow(text("shape_label"), XnotesIcons.text) { dismiss(); editor.typeInto(editor.selection?.single) }
         if (edits.canReroute) MenuRow(text("connector_reroute"), XnotesIcons.magicWand) { dismiss(); edits.reroute() }

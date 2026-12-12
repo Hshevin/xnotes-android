@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
@@ -53,6 +54,7 @@ fun rootViewController(): UIViewController = rootViewController("default")
 
 fun rootViewController(sceneId: String): UIViewController {
     com.xnotes.iosapp.math.installMath() // Before any note can be laid out or drawn.
+    UserFonts.install()
     return ComposeUIViewController { DocumentsHome(sceneId) }
 }
 
@@ -117,7 +119,11 @@ private fun DocumentsHome(sceneId: String) {
     LaunchedEffect(ActiveDocuments.revision) {
         window.refreshDocuments()
     }
+    LaunchedEffect(AppPreferences.reloadRevision) {
+        if (AppPreferences.reloadRevision > 0) window.panes.forEach { it.editor?.tools?.reload() }
+    }
     val palette = ToolbarPalette.forTheme(dark)
+    SideEffect { com.xnotes.core.model.AudioLook.current = ToolbarPalette.audioLook(dark) }
     val nameStyle = TextStyle(color = palette.text, fontSize = TextSize.title)
     CompositionLocalProvider(
         com.xnotes.iosapp.home.LocalHome provides com.xnotes.iosapp.ui.theme.HomePalette.forTheme(dark),
@@ -195,10 +201,12 @@ private fun ColumnScope.Viewer(
     val activePage = remember(model) { model.pageIndex() }
     var renderFailed by remember(model) { mutableStateOf(false) }
     SideEffect { model.dark = dark }
-    LaunchedEffect(model.notice) {
+    LaunchedEffect(model) { model.audio.checkLeftovers() }
+    LaunchedEffect(model.notice, model.noticeAction) {
         if (model.notice != null) {
-            delay(3500)
+            delay(model.noticeDurationMs)
             model.notice = null
+            model.noticeAction = null
         }
     }
     LaunchedEffect(model, model.revision, model.active, model.saving) {
@@ -212,7 +220,29 @@ private fun ColumnScope.Viewer(
         BasicText(message, Modifier.padding(horizontal = Space.s12), style = detailStyle)
         if (model.canLeaveProtected) Action("leave_protected", nameStyle, enabled = !model.active && !window.busy) { model.leaveProtected() }
     }
-    model.notice?.let { BasicText(it, Modifier.padding(horizontal = Space.s16, vertical = Space.s4), style = detailStyle) }
+    model.notice?.let { msg ->
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s4),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s12),
+        ) {
+            BasicText(msg, Modifier.weight(1f), style = detailStyle)
+            model.noticeAction?.let { (label, run) ->
+                Box(
+                    Modifier.heightIn(min = MinTouchTarget)
+                        .clickable(role = Role.Button) {
+                            model.notice = null
+                            model.noticeAction = null
+                            run()
+                        }
+                        .padding(horizontal = Space.s12),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(label, style = nameStyle.copy(fontSize = TextSize.bodyLarge, fontWeight = FontWeight.Medium))
+                }
+            }
+        }
+    }
     if (renderFailed) {
         BasicText(text("render_failed"), Modifier.padding(Space.s24), style = detailStyle)
         return
@@ -259,6 +289,7 @@ private fun ColumnScope.Viewer(
         }
         ScreenshotActionBar(model, dark)
         EditorAiOverlay(model, dark, Modifier.align(Alignment.TopEnd))
+        if (model.audio.recoveryOpen) RecordingRecoveryDialog(model, palette) { model.audio.recoveryOpen = false }
         ReadingIslandsOverlay(
             filename = model.fileName.substringBeforeLast('.'),
             editor = model,

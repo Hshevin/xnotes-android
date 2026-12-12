@@ -125,8 +125,10 @@ internal class ItemText(editor: InkEditor, override val item: TextItem, pageInde
     override fun writable() = super.writable() && (draft || present())
     override fun breakTyping() { burst = null }
 
-    private fun attach(): Command = (canvas?.let { AddCanvasItem(it, item) } ?: AddItem(checkNotNull(sheet), item))
-        .also { it.redo() }
+    private fun attach(): Command {
+        editor.audio.stamp(item)
+        return (canvas?.let { AddCanvasItem(it, item) } ?: AddItem(checkNotNull(sheet), item)).also { it.redo() }
+    }
 
     override fun reflectPreview() {
         if (!preview && input.marked == null) return
@@ -279,7 +281,10 @@ internal class LabelText(editor: InkEditor, override val item: Labelled, pageInd
 
     init { if (saved == null && writable()) item.label = base }
     override fun writable() = super.writable() && item.takesLabel && (draft || present())
-    private fun add(): Command = canvas?.let { AddCanvasItem(it, item) } ?: AddItem(checkNotNull(sheet), item)
+    private fun add(): Command {
+        editor.audio.stamp(item)
+        return canvas?.let { AddCanvasItem(it, item) } ?: AddItem(checkNotNull(sheet), item)
+    }
     override fun finish() {
         if (present() && item.label?.text?.isBlank() == true) {
             item.label = null

@@ -82,6 +82,20 @@ internal class InkEditor(
     }
     var warning by mutableStateOf<String?>(null); private set
     var notice by mutableStateOf<String?>(null)
+    var noticeAction by mutableStateOf<Pair<String, () -> Unit>?>(null)
+    var noticeDurationMs by mutableStateOf(3500L)
+    val audio = EditorAudio(this)
+
+    fun showNotice(message: String, action: Pair<String, () -> Unit>? = null, durationMs: Long = 3500L) {
+        notice = message
+        noticeAction = action
+        noticeDurationMs = durationMs
+    }
+
+    fun markAudioUpdated() {
+        session.markEdited()
+        revision++
+    }
     var canLeaveProtected by mutableStateOf(false); private set
     /** A write is running off the main thread; editing carries on and the next save waits for it. */
     var saving by mutableStateOf(false); private set
@@ -282,6 +296,7 @@ internal class InkEditor(
         if (!replacementIdle) return Replacement.WAIT
         if (warning != null || pendingAfterSave != null) return Replacement.FAILED
         shapeDraw?.finishPolygonDraft()
+        com.xnotes.iosapp.audio.Recording.stopFor(audio)
         if (session.dirty) save()
         return when {
             saving -> Replacement.WAIT
@@ -294,6 +309,8 @@ internal class InkEditor(
 
     fun releaseOwner() {
         if (released) return
+        com.xnotes.iosapp.audio.Recording.stopFor(audio)
+        com.xnotes.iosapp.audio.Playback.closeFor(audio)
         showAi(false)
         onFocus = null
         onReopenTab = null
@@ -433,6 +450,7 @@ internal class InkEditor(
         if (undo) history.undo() else history.redo()
         pdfInteraction?.refreshModels()
         mapSession?.syncAfterUndoRedo()
+        com.xnotes.iosapp.audio.Playback.closeIfGone(audio)
         edited(); invalidate?.invoke(); textSurface?.replayed()
         if (panelEdit) search.pagesChanged()
     }
@@ -455,6 +473,7 @@ internal class InkEditor(
     }
 
     fun save(back: Boolean = false, background: Boolean = false) {
+        if (back) com.xnotes.iosapp.audio.Recording.stopFor(audio)
         if (readOnly) {
             if (back) leave()
             return
@@ -487,6 +506,7 @@ internal class InkEditor(
         worker.launch({ try { job.run() } catch (_: Exception) { null } }) { result ->
             saving = false
             if (result == LiteSave.Saved) {
+                com.xnotes.iosapp.audio.Recording.saved(audio.documentId, audio.currentRids())
                 ActiveDocuments.notifyChange()
                 onSaved?.invoke()
             }
@@ -725,6 +745,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         } else if (snapItem != null && snapPage != null && space.writable(snapPage)) {
             feed.cancel(); capture.cancel()
             val item = snapItem
+            editor.audio.stamp(item)
             touchedPages = setOf(snapPage)
             (session.note?.let { doc ->
                 val page = doc.pages[snapPage]
@@ -758,6 +779,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
                     if (session.note != null && segments.isNotEmpty()) touchedPages = segments.map { it.page }.toSet()
                     val additions = segments.map { (stroke, index) ->
                         stroke.trimToSize()
+                        editor.audio.stamp(stroke)
                         (session.note?.let { AddItem(it.pages[index], stroke) } ?: AddCanvasItem(checkNotNull(session.canvas), stroke)).also { it.redo() }
                     }
                     additions.takeIf { it.isNotEmpty() }?.let(::CompositeCommand)

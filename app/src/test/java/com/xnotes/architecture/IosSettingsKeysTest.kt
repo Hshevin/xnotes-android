@@ -18,6 +18,7 @@ class IosSettingsKeysTest {
         "WindowWorkspace.kt" to setOf("layoutKey", "ratioKey"),
         "SceneCoordination.kt" to setOf("key(sceneId)", "key(sceneId) + \".id\""),
         "DocumentTabs.kt" to setOf("key", "\"\$key.pairs\"", "\"\$key.hidden\""),
+        "Playback.kt" to setOf("key"),
     )
 
     @Test fun everyDirectDefaultsWriteHasAnExplicitDestination() {

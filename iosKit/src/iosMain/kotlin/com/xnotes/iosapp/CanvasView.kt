@@ -38,6 +38,7 @@ internal class CanvasView(
     private val paneTouches = PaneTouches(editor).also { it.observe(this) }
     private val night get() = NightInk.enabled(dark, paper)
     private var lastNight = NightInk.enabled(dark, doc.background.paperColor ?: if (dark) black else white)
+    private var meshedAudioLook = AudioLook.current
     private val cache = mutableMapOf<CanvasItem, List<MetalPart>>()
     private val mapSession = CanvasMapSession(editor, doc, { night }) { cache.remove(it) }
     private val geometry = object : InfiniteDocument.Listener {
@@ -115,6 +116,16 @@ internal class CanvasView(
         paneTouches.deferTo(panGesture, pinchGesture)
         paneTouches.onTouch = ::stopCoasting
         editor.centerCanvas = { point -> stopCoasting(); view.centerOn(point.x, point.y); redraw() }
+        editor.audio.onCanvasItemChanged = { item -> cache.remove(item); redraw() }
+        editor.audio.followCanvasItem = { item ->
+            val b = item.paintBounds()
+            val v = view.visibleContentRect()
+            if (!v.contains(b.topLeft) || !v.contains(Pt(b.right, b.bottom))) {
+                stopCoasting()
+                view.centerOn(b.centerX, b.centerY)
+                redraw()
+            }
+        }
         configure(editor.finger); editor.invalidate = invalidateItems
         editor.captureCurrentPageForAi = { captureViewAsPng(this)?.second }
         input.layered = LayeredInk({ doc.layers.writable && (doc.layers.entries.size > 1 || doc.map.state.nodes.isNotEmpty()) }) { next ->
@@ -129,6 +140,7 @@ internal class CanvasView(
         val content = space.origin + v / space.zoom
         if (editor.effectiveReadOnly || editor.tool == Tool.PAN || !editor.finger) {
             if (input.tapeDraw.toggleTapeAt(content)) return
+            if (editor.audio.tapCanvas(content, space.zoom)) return
         }
         if (editor.effectiveReadOnly || editor.finger || editor.tool == Tool.TEXT || editor.tool == Tool.PAN || editor.tool == Tool.SCREENSHOT) return
         if (!mapSession.controller.tapBlank(content, mapTool = editor.tool == Tool.MAP)) editor.selection?.dismissOutside(content)
@@ -163,6 +175,11 @@ internal class CanvasView(
         if (currentNight != lastNight) {
             lastNight = currentNight
             cache.clear()
+        }
+        val look = AudioLook.current
+        if (look != meshedAudioLook) {
+            meshedAudioLook = look
+            cache.keys.removeAll { it is AudioItem }
         }
         items = doc.layers.stacked(doc.items + mapSession.parts); setNeedsLayout()
     }
@@ -219,6 +236,8 @@ internal class CanvasView(
             editor.visibleCanvas = null
             editor.centerCanvas = null
         }
+        editor.audio.onCanvasItemChanged = null
+        editor.audio.followCanvasItem = null
         editor.captureCurrentPageForAi = null
     }
 
@@ -261,7 +280,10 @@ internal class CanvasView(
     @ObjCAction fun pan(sender: UIPanGestureRecognizer) {
         if (!pansWhileLocked) return
         val density = window?.screen?.scale ?: return
-        if (sender.state == UIGestureRecognizerStateBegan) pinchedDuringPan = false
+        if (sender.state == UIGestureRecognizerStateBegan) {
+            pinchedDuringPan = false
+            com.xnotes.iosapp.audio.Playback.userMoved(editor.audio)
+        }
         if (pinchGesture.state == UIGestureRecognizerStateBegan || pinchGesture.state == UIGestureRecognizerStateChanged)
             pinchedDuringPan = true
         else sender.translationInView(this).useContents { view.panByViewport(x * density, y * density) }
@@ -313,8 +335,15 @@ internal class CanvasView(
                 editor.writingIntoMapNode -> doc.layers.stacked(visible + wet)
                 else -> doc.layers.stacked(visible.filterNot { it is MapPart } + wet + visible.filterIsInstance<MapPart>())
             }
+            val fade = editor.audio.fade
             for (item in stack) if (doc.layers.visible(item)) {
-                parts.addAll(if (item in wet) prepare(item, bake = false) else cache.getOrPut(item) { prepare(item, bake = true) })
+                val baked = if (item in wet) prepare(item, bake = false) else cache.getOrPut(item) { prepare(item, bake = true) }
+                if (fade?.fades(item) == true) {
+                    val a = com.xnotes.core.audio.InkFade.ALPHA.toFloat()
+                    for (p in baked) parts.add(MetalFaded(p, a))
+                } else {
+                    parts.addAll(baked)
+                }
             }
             val accent = if (paper.luminance() > 0.5) black else white
             for (chromePart in mapSession.chromeMeshes(accent)) {

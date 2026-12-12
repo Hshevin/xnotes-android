@@ -94,7 +94,8 @@ class SettingsBackupTest {
         assertEquals(9, next.toolbarColorCount)
         val entries = next.toolbarLayout.sections.flatMap { it.entries }
         assertEquals(ToolbarLayout.NOTE_ITEMS, entries.map { it.item }.toSet())
-        assertFalse(entries.single { it.item == ToolbarItem.SIDEBAR }.visible)
+        assertFalse(entries.single { it.item == ToolbarItem.PEN }.visible)
+        assertTrue(entries.single { it.item == ToolbarItem.SIDEBAR }.visible)
         assertEquals(ToolbarLayout.CANVAS_ITEMS, next.canvasToolbarLayout.sections.flatMap { it.entries }.map { it.item }.toSet())
         assertEquals(Rgba(1, 2, 3), next.viewDefaultsDark.multiply)
         assertEquals(next.viewDefaultsDark.mode, next.viewDefaultsLight.mode)

@@ -181,6 +181,12 @@ internal fun ReadingIslandsOverlay(
                 ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open) {
                     if (editor.search.open) editor.search.close() else editor.search.show()
                 }
+                val recording = com.xnotes.iosapp.audio.Recording.session
+                val playback = com.xnotes.iosapp.audio.Playback.session
+                when {
+                    recording != null && recording.owner === editor.audio -> RecordingChip(recording, palette)
+                    playback != null && playback.owner === editor.audio -> PlaybackChip(playback, palette)
+                }
             }
 
             // Top-center island: Open-book icon + single-line ellipsized document name.

@@ -1,5 +1,6 @@
 package com.xnotes.iosapp
 
+import com.xnotes.core.audio.InkFade
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.*
@@ -46,6 +47,7 @@ internal class PageImages(
     private val dark: Boolean,
     catalog: TemplateCatalog? = null,
     private val filterProvider: () -> IosPdfColorFilter = { IosPdfColorFilter.NONE },
+    private val fadeProvider: () -> InkFade? = { null },
     /** Small pictures keep their ruling at least one pixel wide. */
     private val thumbnail: Boolean = false,
     private val forExport: Boolean = false,
@@ -157,8 +159,9 @@ internal class PageImages(
                 val topIds = page.layers.entries.dropWhile { it.id != page.layers.activeId }.drop(1).map { it.id }.toSet()
                 page.visibleItems.filter { ((it.layerId ?: DrawingLayers.DEFAULT) in topIds) == upper }
             }
+            val fade = if (forExport || thumbnail) null else fadeProvider()
             if (upper == true) {
-                items.forEach { it.paint(renderer) }; return@locked surface.image()
+                InkFade.paint(items, renderer, fade) { it.paint(renderer) }; return@locked surface.image()
             }
             paintPaperStrips(raw, page.paperStrips(doc, paper))
             drawing.paintTemplate(page, renderer, cover, if (thumbnail) 1.0 / scale else 0.0)
@@ -175,11 +178,13 @@ internal class PageImages(
                     MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
                 }
             } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
-            PageLayers.paint(items, {
-                if (doc.flow.isEmpty) return@paint
+            val under = PageLayers.underText(items)
+            InkFade.paint(items.subList(0, under), renderer, fade) { it.paint(renderer) }
+            if (!doc.flow.isEmpty) {
                 val text = flowLocked(night)
                 FlowPainter.paintPage(renderer, text, index, cover)
-            }) { it.paint(renderer) }
+            }
+            InkFade.paint(items.subList(under, items.size), renderer, fade) { it.paint(renderer) }
             surface.image()
         } finally { surface.recycle() }
     }
@@ -232,12 +237,15 @@ internal class PageImages(
                     }
                 }
             } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+            val fade = if (forExport || thumbnail) null else fadeProvider()
             val items = page.visibleItems.filter { it.bounds().outset(16.0).intersects(clip) }
-            PageLayers.paint(items, {
-                if (doc.flow.isEmpty) return@paint
+            val under = PageLayers.underText(items)
+            InkFade.paint(items.subList(0, under), renderer, fade) { it.paint(renderer) }
+            if (!doc.flow.isEmpty) {
                 val text = flowLocked(night)
                 FlowPainter.paintPage(renderer, text, index, cover)
-            }) { it.paint(renderer) }
+            }
+            InkFade.paint(items.subList(under, items.size), renderer, fade) { it.paint(renderer) }
             surface.image()
         } finally { surface.recycle() }
     }

@@ -24,6 +24,7 @@ class MetalBakedMesh internal constructor(
     internal val isEmpty: Boolean get() = indexCount == 0uL || vertexBuffer == null || indexBuffer == null
 }
 class MetalPicture internal constructor(internal val texture: MTLTextureProtocol, val bounds: Rect) : MetalPart
+data class MetalFaded(val part: MetalPart, val alpha: Float) : MetalPart
 
 class MetalInk private constructor(
     private val device: MTLDeviceProtocol,
@@ -212,22 +213,31 @@ class MetalInk private constructor(
         try {
             val uniforms = floatArrayOf(viewport.scale.toFloat(), CanvasProjection.MIN_HALF_WIDTH_PX.toFloat(), width.toFloat(), height.toFloat())
             uniforms.usePinned { encoder.setVertexBytes(it.addressOf(0), 16u, 1u) }
-            for (part in parts) when (part) {
-                is MetalMesh -> if (!part.mesh.isEmpty) {
-                    encoder.setRenderPipelineState(pipeline)
-                    encode(encoder, part, viewport)
-                }
-                is MetalBakedMesh -> if (!part.isEmpty) {
-                    encoder.setRenderPipelineState(pipeline)
-                    encode(encoder, part, viewport)
-                }
-                is MetalPicture -> {
-                    encoder.setRenderPipelineState(pictures)
-                    val box = part.bounds
-                    val rect = floatArrayOf((box.x - viewport.originX).toFloat(), (box.y - viewport.originY).toFloat(), box.w.toFloat(), box.h.toFloat())
-                    rect.usePinned { encoder.setVertexBytes(it.addressOf(0), 16u, 0u) }
-                    encoder.setFragmentTexture(part.texture, 0u)
-                    encoder.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0u, 4u)
+            val alphaBuf = floatArrayOf(1f)
+            for (raw in parts) {
+                val part = if (raw is MetalFaded) raw.part else raw
+                alphaBuf[0] = if (raw is MetalFaded) raw.alpha else 1f
+                when (part) {
+                    is MetalMesh -> if (!part.mesh.isEmpty) {
+                        encoder.setRenderPipelineState(pipeline)
+                        alphaBuf.usePinned { encoder.setFragmentBytes(it.addressOf(0), 4u, 0u) }
+                        encode(encoder, part, viewport)
+                    }
+                    is MetalBakedMesh -> if (!part.isEmpty) {
+                        encoder.setRenderPipelineState(pipeline)
+                        alphaBuf.usePinned { encoder.setFragmentBytes(it.addressOf(0), 4u, 0u) }
+                        encode(encoder, part, viewport)
+                    }
+                    is MetalPicture -> {
+                        encoder.setRenderPipelineState(pictures)
+                        val box = part.bounds
+                        val rect = floatArrayOf((box.x - viewport.originX).toFloat(), (box.y - viewport.originY).toFloat(), box.w.toFloat(), box.h.toFloat())
+                        rect.usePinned { encoder.setVertexBytes(it.addressOf(0), 16u, 0u) }
+                        encoder.setFragmentTexture(part.texture, 0u)
+                        alphaBuf.usePinned { encoder.setFragmentBytes(it.addressOf(0), 4u, 0u) }
+                        encoder.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0u, 4u)
+                    }
+                    is MetalFaded -> Unit
                 }
             }
         } finally { encoder.endEncoding() }
@@ -273,16 +283,16 @@ vertex Varying inkVertex(uint id [[vertex_id]], const device Vertex *vertices [[
     }
     return {float4(2 * point.x / view.z - 1, 1 - 2 * point.y / view.w, 0, 1), ink.color};
 }
-fragment float4 inkFragment(Varying ink [[stage_in]]) { return ink.color; }
+fragment float4 inkFragment(Varying ink [[stage_in]], constant float &alpha [[buffer(0)]]) { return float4(ink.color.rgb, ink.color.a * alpha); }
 struct PictureVertex { float4 position [[position]]; float2 uv; };
 vertex PictureVertex pictureVertex(uint id [[vertex_id]], constant float4 &box [[buffer(0)]], constant float4 &view [[buffer(1)]]) {
     float2 uv = float2(id & 1, id >> 1);
     float2 point = (box.xy + uv * box.zw) * view.x;
     return {float4(2 * point.x / view.z - 1, 1 - 2 * point.y / view.w, 0, 1), uv};
 }
-fragment float4 pictureFragment(PictureVertex vertexIn [[stage_in]], texture2d<float> image [[texture(0)]]) {
+fragment float4 pictureFragment(PictureVertex vertexIn [[stage_in]], texture2d<float> image [[texture(0)]], constant float &alpha [[buffer(0)]]) {
     constexpr sampler filter(coord::normalized, address::clamp_to_edge, filter::linear);
     float4 p = image.sample(filter, vertexIn.uv);
-    return float4(p.rgb / max(p.a, 0.00001f), p.a);
+    return float4(p.rgb / max(p.a, 0.00001f), p.a * alpha);
 }
 """

@@ -51,6 +51,8 @@ class ToolbarIconTest {
             "selection_paste" to XnotesIcons.paste,
             "selection_duplicate" to XnotesIcons.duplicate,
             "crop_image" to XnotesIcons.crop,
+            "audio_play" to XnotesIcons.play,
+            "audio_pause" to XnotesIcons.pause,
             "edit_text" to XnotesIcons.edit,
             "box_style" to XnotesIcons.palette,
             "arrange" to XnotesIcons.front,
