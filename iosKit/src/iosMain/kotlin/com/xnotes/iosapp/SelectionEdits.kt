@@ -2,12 +2,14 @@ package com.xnotes.iosapp
 
 import com.xnotes.canvas.Selected
 import com.xnotes.canvas.SelectionMath
+import com.xnotes.canvas.ShapeInteraction
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.history.*
 import com.xnotes.core.infinite.OnCanvas
 import com.xnotes.core.infinite.isFinite
 import com.xnotes.core.model.*
+import com.xnotes.core.shapes.CountKind
 import com.xnotes.edit.SelectionCommands
 import com.xnotes.platform.ios.CgSurfaceFactory
 import platform.UIKit.UIImagePNGRepresentation
@@ -21,7 +23,7 @@ internal class SelectionEdits(private val selection: ItemSelection, private val 
     private val idle get() = !editor.effectiveReadOnly && !editor.active
     private val editable get() = idle && validMembers()
 
-    private fun validMembers(): Boolean {
+    internal fun validMembers(): Boolean {
         if (members.isEmpty()) return false
         val model = canvas
         if (model != null) return members.all { model.holds(it.item) && model.layers.editable(it.item) }
@@ -53,6 +55,61 @@ internal class SelectionEdits(private val selection: ItemSelection, private val 
         command.redo()
         if (clear) selection.clear()
         editor.end(command, false)
+    }
+
+    private val lone: CanvasItem? get() {
+        editor.revision
+        return selection.single?.item?.takeIf { editable }
+    }
+
+    val canLabel: Boolean get() = labelTarget != null
+    val labelTarget: CanvasItem? get() = (lone as? Labelled)?.takeIf { it.takesLabel }
+
+    val canReroute: Boolean get() = ShapeInteraction.canReroute(lone as? ConnectorItem)
+
+    fun reroute() {
+        val c = lone as? ConnectorItem ?: return
+        if (!ShapeInteraction.canReroute(c)) return
+        changeGeometry { page ->
+            val margin = selection.space.routeMargin
+            val nearby = editor.shapeCandidates(page, Glue.routeArea(c.start.at, c.end.at, margin))
+            Glue.reroute(c, nearby, margin)
+        }
+    }
+
+    data class Count(val kind: CountKind, val n: Int, val range: IntRange)
+
+    val count: Count? get() {
+        val item = lone as? ShapeItem ?: return null
+        val range = item.shape.nRange ?: return null
+        return Count(item.shape.countKind, item.n.coerceIn(range), range)
+    }
+
+    fun setCount(n: Int) {
+        val item = lone as? ShapeItem ?: return
+        val next = n.coerceIn(item.shape.nRange ?: return)
+        if (next != item.n) changeGeometry { item.n = next }
+    }
+
+    private fun changeGeometry(edit: (Int) -> Unit) {
+        val row = selection.single ?: return
+        editor.begin()
+        val geometry = SelectionGeometry(row, selection, canvas)
+        edit(row.pageIndex)
+        geometry.changed()
+        selection.select(members)
+        editor.end(geometry.command(), false)
+    }
+
+    val tapePattern: TapePattern? get() {
+        editor.revision
+        return if (editable) members.firstNotNullOfOrNull { (it.item as? TapeItem)?.pattern } else null
+    }
+
+    fun setTapePattern(p: TapePattern) {
+        if (!editable) return
+        val changes = RepatternTape.of(items.filterIsInstance<TapeItem>(), p)
+        if (changes.isNotEmpty()) apply(onOwner(RepatternTape(changes), changes.map { it.tape }))
     }
 
     fun arrange(how: Arrange) {
@@ -169,19 +226,21 @@ internal class SelectionEdits(private val selection: ItemSelection, private val 
 
     /** Moving an endpoint off its page would also detach its connector. Keep a protected
      * connector and its binding intact by cancelling the whole preview before that transfer. */
-    private fun canTransfer(): Boolean {
+    internal fun canTransfer(): Boolean {
         val leaving = mutableMapOf<Int, MutableSet<CanvasItem>>()
         for (row in members) {
             val target = selection.landing(row) ?: return false
             if (!pages[target].layers.writable || !selection.space.writable(target)) return false
             if (target != row.pageIndex) leaving.getOrPut(row.pageIndex) { mutableSetOf() }.add(row.item)
         }
-        return leaving.none { (index, departing) ->
-            val page = pages[index]
-            page.items.any { item ->
-                item is ConnectorItem && !page.layers.editable(item) &&
-                    (item.start.target in departing || item.end.target in departing)
-            }
+        return leaving.all { (index, departing) -> canDetach(index, departing) }
+    }
+
+    internal fun canDetach(index: Int, departing: Set<CanvasItem>): Boolean {
+        val layers = canvas?.layers ?: pages[index].layers
+        return selection.items(index).none { item ->
+            item is ConnectorItem && !layers.editable(item) &&
+                (item.start.target in departing || item.end.target in departing)
         }
     }
 

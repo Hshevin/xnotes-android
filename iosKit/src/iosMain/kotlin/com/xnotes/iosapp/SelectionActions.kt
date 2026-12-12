@@ -63,7 +63,7 @@ private enum class SelectionSheet { ARRANGE, MORE, STYLE }
 @Composable
 internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
     val selection = editor.selection ?: return
-    if (!editor.tool.selectsItems || editor.active) return
+    if (!editor.selecting || editor.active) return
     val anchor = selection.anchor ?: return
     editor.revision // Unlocking changes what the spot offers without moving it.
     val singleImage = selection.members.singleOrNull()?.item as? ImageItem

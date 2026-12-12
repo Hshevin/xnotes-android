@@ -131,7 +131,7 @@ internal class CanvasView(
             if (input.tapeDraw.toggleTapeAt(content)) return
         }
         if (editor.effectiveReadOnly || editor.finger || editor.tool == Tool.TEXT || editor.tool == Tool.PAN || editor.tool == Tool.SCREENSHOT) return
-        mapSession.controller.tapBlank(content, mapTool = editor.tool == Tool.MAP)
+        if (!mapSession.controller.tapBlank(content, mapTool = editor.tool == Tool.MAP)) editor.selection?.dismissOutside(content)
     }
 
     private var coast: platform.QuartzCore.CADisplayLink? = null
@@ -166,6 +166,7 @@ internal class CanvasView(
         items = doc.layers.stacked(doc.items + mapSession.parts); setNeedsLayout()
     }
     fun configure(finger: Boolean) {
+        input.shapeDraw.syncTool()
         if (editor.ruler.visible) editor.ruler.zoom = space.zoom
         if (!AppPreferences.momentum) stopCoasting()
         if (AppPreferences.minimap && view.widthPx > 0) editor.visibleCanvas = view.visibleContentRect()
@@ -295,7 +296,7 @@ internal class CanvasView(
         editor.liveCanvasWaypoint = view.toWaypoint()
         if (window == null) return
         if (editor.ruler.visible) editor.ruler.zoom = space.zoom
-        if (editor.tool.selectsItems) input.setNeedsDisplay()
+        if (editor.selecting || input.shapeDraw.hasOverlay) input.setNeedsDisplay()
         try {
             val area = view.visibleContentRect()
             if (AppPreferences.minimap) editor.visibleCanvas = area

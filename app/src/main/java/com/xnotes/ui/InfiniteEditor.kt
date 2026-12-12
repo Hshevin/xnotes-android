@@ -1325,7 +1325,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     override fun canLabelSelection(): Boolean = (selection.items.singleOrNull() as? Labelled)?.let { it.takesLabel && !it.locked } == true
 
     override fun canRerouteSelection(): Boolean =
-        selection.loneConnector?.let { !it.locked && (it.routing.orthogonal || it.waypoints.isNotEmpty()) } == true
+        com.xnotes.canvas.ShapeInteraction.canReroute(selection.loneConnector)
 
     override fun rerouteSelection() {
         val c = selection.loneConnector ?: return

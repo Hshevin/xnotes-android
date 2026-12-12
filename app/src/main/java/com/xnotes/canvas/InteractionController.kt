@@ -51,6 +51,8 @@ import com.xnotes.core.model.GeometrySnapshot
 import com.xnotes.core.model.Glue
 import com.xnotes.core.model.GlueFollow
 import com.xnotes.core.model.Labelled
+import com.xnotes.core.model.ShapeDot
+import com.xnotes.core.model.ShapePointEdit
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.ShapeLabel
 import com.xnotes.core.model.Stroke
@@ -532,13 +534,9 @@ class InteractionController(
     // A point drag on a lone shape: what it grabbed, the shape before (for a tap that changes
     // nothing) and the free, maybe split shape the drag measures from.
     private var vertexSel: Selected? = null
-    private var vertexSpot: com.xnotes.core.shapes.PathSpot? = null
-    private var vertexBefore: GeometrySnapshot? = null
-    private var vertexBase: GeometrySnapshot? = null
+    private var vertexEdit: ShapePointEdit? = null
     private var vertexDownAt = Pt.ZERO
     private var vertexMoved = false
-    private var vertexWasEdge = false
-    private var knobIndex = -1 // set when the point drag is a knob's rather than a vertex's
 
     // The last tap on a vertex dot, for the double tap that deletes it.
     private var lastVertexTap: com.xnotes.core.shapes.PathSpot? = null
@@ -2351,39 +2349,12 @@ class InteractionController(
         val shape = sel.item as ShapeItem
         if (state.pageRects.getOrNull(sel.pageIndex) == null) return false
         val local = state.toPageSpace(sel.pageIndex, content)
-        val reach = com.xnotes.core.infinite.OverlayTessellator.DOT_TOUCH_PX / state.zoom
-        // Knobs first: one can sit right on a vertex, and the knob is the finer control.
-        val knob = shape.knobDots().withIndex().minByOrNull { it.value.distanceTo(local) }?.takeIf { it.value.distanceTo(local) <= reach }
-        if (knob != null) {
-            beginFollow(rigid = false, pin = false)
-            vertexBefore = shape.snapshotGeometry()
-            vertexBase = vertexBefore
-            vertexSel = sel
-            vertexSpot = null
-            knobIndex = knob.index
-            vertexDownAt = content
-            vertexMoved = false
-            vertexWasEdge = false
-            mode = PointerMode.VERTEX
-            onSelectionMenu(null)
-            requestRender()
-            return true
-        }
-        val vertex = shape.vertexDots().minByOrNull { it.at.distanceTo(local) }?.takeIf { it.at.distanceTo(local) <= reach }
-        val edge = if (vertex != null) null else {
-            shape.edgeDots(com.xnotes.core.infinite.OverlayTessellator.EDGE_DOT_MIN_PX / state.zoom)
-                .minByOrNull { it.at.distanceTo(local) }?.takeIf { it.at.distanceTo(local) <= reach }
-        }
-        val dot = vertex ?: edge ?: return false
+        val dot = ShapeDot.grab(shape, local, dotReach(), com.xnotes.core.infinite.OverlayTessellator.EDGE_DOT_MIN_PX / state.zoom) ?: return false
         beginFollow(rigid = false, pin = false)
-        vertexBefore = shape.snapshotGeometry()
-        shape.toFree()
-        vertexSpot = if (edge != null) shape.splitEdge(dot.spot) ?: dot.spot else dot.spot
-        vertexBase = shape.snapshotGeometry()
+        vertexEdit = dot.begin(shape)
         vertexSel = sel
         vertexDownAt = content
         vertexMoved = false
-        vertexWasEdge = edge != null
         selObb = selectionBox()
         mode = PointerMode.VERTEX
         onSelectionMenu(null)
@@ -2393,15 +2364,13 @@ class InteractionController(
 
     private fun extendVertex(content: Pt) {
         val sel = vertexSel ?: return
-        val shape = sel.item as? ShapeItem ?: return
-        val base = vertexBase ?: return
+        val edit = vertexEdit ?: return
         if (state.pageRects.getOrNull(sel.pageIndex) == null) return
         // A dot is small: a press that wobbles a pixel or two is still a tap, not an edit.
         if (!vertexMoved && content.distanceTo(vertexDownAt) * state.zoom < LONG_PRESS_SLOP) return
         vertexMoved = true
-        shape.restoreGeometry(base)
         val local = state.toPageSpace(sel.pageIndex, content)
-        if (knobIndex >= 0) shape.dragKnob(knobIndex, local) else shape.moveVertex(vertexSpot ?: return, local)
+        edit.drag(local)
         for ((_, f) in follows) f.follow(Affine.IDENTITY)
         selObb = selectionBox()
         requestRender()
@@ -2411,28 +2380,25 @@ class InteractionController(
     private fun endVertex(eventTime: Long) {
         val sel = vertexSel
         val shape = sel?.item as? ShapeItem
-        val before = vertexBefore
-        val spot = vertexSpot
-        if (shape != null && before != null) {
+        val edit = vertexEdit ?: return
+        val spot = edit.vertex
+        if (shape != null) {
             if (vertexMoved) {
-                commitPointEdit(shape, before)
+                commitPointEdit(shape, edit.before)
                 lastVertexTap = null
             } else {
-                shape.restoreGeometry(before)
+                edit.restore()
                 for ((_, f) in follows) f.restore()
-                if (knobIndex < 0 && !vertexWasEdge && spot != null && spot == lastVertexTap &&
+                if (spot != null && spot == lastVertexTap &&
                     eventTime - lastVertexTapAt <= DOUBLE_TAP_MS
                 ) {
                     lastVertexTap = null
-                    shape.toFree()
-                    if (shape.deleteVertex(spot)) {
+                    if (edit.delete()) {
                         for ((_, f) in follows) f.follow(Affine.IDENTITY)
-                        commitPointEdit(shape, before)
-                    } else {
-                        shape.restoreGeometry(before)
+                        commitPointEdit(shape, edit.before)
                     }
                 } else {
-                    lastVertexTap = if (vertexWasEdge) null else spot
+                    lastVertexTap = spot
                     lastVertexTapAt = eventTime
                 }
             }
@@ -2454,8 +2420,7 @@ class InteractionController(
     }
 
     private fun abandonVertex() {
-        val shape = vertexSel?.item as? ShapeItem
-        vertexBefore?.let { shape?.restoreGeometry(it) }
+        vertexEdit?.restore()
         for ((_, f) in follows) f.restore()
         clearVertex()
         selObb = selectionBox()
@@ -2463,11 +2428,8 @@ class InteractionController(
 
     private fun clearVertex() {
         vertexSel = null
-        vertexSpot = null
-        vertexBefore = null
-        vertexBase = null
+        vertexEdit = null
         vertexMoved = false
-        knobIndex = -1
     }
 
     private fun dotReach(): Double = com.xnotes.core.infinite.OverlayTessellator.DOT_TOUCH_PX / state.zoom
@@ -2723,7 +2685,7 @@ class InteractionController(
         val tape = tapeAt(pi, local) ?: return false
         val reach = OUTLINE_GRAB / state.zoom
         val above = items.subList(items.indexOf(tape) + 1, items.size)
-        return above.none { !it.locked && ((it is ShapeItem && it.touches(local, reach)) || (it is ConnectorItem && it.touches(local, reach))) }
+        return ShapeInteraction.pick(above, local, reach) == null
     }
 
     /** Peel back the tape at page point [local] on page [pi], or cover it again; false when there is none. Never an edit. */
@@ -2738,9 +2700,7 @@ class InteractionController(
     /** Select the topmost shape on page [pi] whose outline or fill is under page point [local], if any. */
     private fun selectShapeAt(pi: Int, local: Pt) {
         val reach = OUTLINE_GRAB / state.zoom
-        val hit = state.document.pages.getOrNull(pi)?.editableItems?.lastOrNull {
-            !it.locked && ((it is ShapeItem && it.touches(local, reach)) || (it is ConnectorItem && it.touches(local, reach)))
-        } ?: return
+        val hit = ShapeInteraction.pick(state.document.pages.getOrNull(pi)?.editableItems ?: return, local, reach) ?: return
         setSelection(listOf(Selected(pi, hit)))
         refreshSelectionMenu()
     }
@@ -3414,7 +3374,7 @@ class InteractionController(
 
     /** True when the lone selection is a connector whose route can be planned afresh. */
     fun canRerouteSelection(): Boolean =
-        (loneConnector()?.item as? ConnectorItem)?.let { !it.locked && (it.routing.orthogonal || it.waypoints.isNotEmpty()) } == true
+        ShapeInteraction.canReroute(loneConnector()?.item as? ConnectorItem)
 
     /** Plan the lone connector's route afresh round what is in its way, as one undo step. */
     fun rerouteSelection() {
@@ -5368,7 +5328,7 @@ class InteractionController(
         const val TAP_SLOP = 12.0
 
         /** How far outside a tape's edge a tap still peels it, in dp. */
-        const val TAPE_TAP_REACH = 4.0
+        const val TAPE_TAP_REACH = ShapeInteraction.TAPE_TAP_REACH
 
         /** A freehand band takes a point of the hand's path each time it moves this far on screen, in px. */
         const val TAPE_STEP = 3.0
@@ -5395,13 +5355,13 @@ class InteractionController(
 
         /** Gap (viewport px) from the selection's top edge up to the rotate grip. */
         const val ROTATE_ARM = 28.0
-        const val SHAPE_MIN_DRAG = 3.0
+        const val SHAPE_MIN_DRAG = ShapeInteraction.MIN_DRAG
 
         /** How far a drawn connector's route keeps clear of what it goes round, in dp. */
-        const val ROUTE_MARGIN_DP = 12.0
+        const val ROUTE_MARGIN_DP = ShapeInteraction.ROUTE_MARGIN_DP
 
         /** Past this many connection points in view, no more are marked. */
-        const val MAX_MARKS = 4000
+        const val MAX_MARKS = ShapeInteraction.MAX_MARKS
 
         /** Min capture size (content px, both axes) for the screenshot tool; below it a drag is a tap. */
         const val SHOT_MIN = 6.0
@@ -5423,13 +5383,13 @@ class InteractionController(
         const val TEXT_MIN_PT = 6.0
         const val TEXT_MAX_PT = 96.0
         const val LONG_PRESS_MS = 450L
-        const val LONG_PRESS_SLOP = 6.0
+        const val LONG_PRESS_SLOP = ShapeInteraction.DRAG_SLOP
 
         /** How near a lone selected shape's outline (device px) a drawing tool's press grabs it. */
-        const val OUTLINE_GRAB = 14.0
+        const val OUTLINE_GRAB = ShapeInteraction.OUTLINE_GRAB
 
         /** Two taps on the same vertex dot within this long (ms) delete the vertex. */
-        const val DOUBLE_TAP_MS = 320L
+        const val DOUBLE_TAP_MS = ShapeInteraction.DOUBLE_TAP_MS
 
         /** How far apart, in dp, the two taps of a double tap may land. */
         const val DOUBLE_TAP_SLOP_DP = 24.0

@@ -8,6 +8,7 @@ import com.xnotes.core.history.TransformItems
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.infinite.OnCanvas
 import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.GlueFollow
 import com.xnotes.edit.SelectionEdit
 
@@ -19,9 +20,10 @@ internal fun List<Command>.oneEdit(): Command? = when (size) {
 
 internal class SelectionTransform(
     members: List<CanvasItem>, editable: List<CanvasItem>, present: List<CanvasItem>, private val origin: Pt, private val canvas: InfiniteDocument?,
+    private val releaseConnector: Boolean = false,
 ) {
     private val edit = SelectionEdit(members)
-    private val glue = GlueFollow.of(edit.items, editable, present.toHashSet()::contains)
+    private val glue = GlueFollow.of(edit.items, editable, present.toHashSet()::contains, pin = !releaseConnector)
     private val affected = (edit.items + glue.items).distinct()
     private var changed = false
 
@@ -38,7 +40,10 @@ internal class SelectionTransform(
     }
 
     fun commit(): Command? {
-        if (changed) glue.settle()
+        if (changed) {
+            glue.settle()
+            if (releaseConnector) (edit.items.single() as ConnectorItem).letGo()
+        }
         val moved = edit.commit()
         val after = glue.items.map(CanvasItem::snapshotGeometry)
         val joined = if (after == glue.startSnapshots) null else TransformItems(glue.items, glue.startSnapshots, after)

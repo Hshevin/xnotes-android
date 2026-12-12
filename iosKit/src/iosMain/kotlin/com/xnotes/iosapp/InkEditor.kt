@@ -48,7 +48,8 @@ internal class InkEditor(
     private var lastSelection: Tool = Tool.PEN
     var active by mutableStateOf(false); private set
     var revision by mutableIntStateOf(0); private set
-    var canUndo by mutableStateOf(false); private set
+    private var historyCanUndo by mutableStateOf(false)
+    val canUndo get() = historyCanUndo || (shapeDraw?.corners ?: 0) >= 2
     var canRedo by mutableStateOf(false); private set
 
     init {
@@ -56,7 +57,7 @@ internal class InkEditor(
             if (cmd is com.xnotes.map.MapStateCommand && !readOnly) {
                 session.markEdited()
                 revision++
-                canUndo = true
+                historyCanUndo = true
                 canRedo = false
                 canLeaveProtected = false
                 warning = null
@@ -171,6 +172,12 @@ internal class InkEditor(
         if (!active && previousTool != tool) select(previousTool)
     }
 
+    internal fun recordPolygon(command: Command) {
+        history.push(command)
+        edited()
+        invalidate?.invoke()
+    }
+
     fun recordText(command: Command) { if (effectiveReadOnly) return; history.push(command); edited() }
     internal fun syncHistoryFromMap() { if (effectiveReadOnly) return; edited(); invalidate?.invoke() }
 
@@ -228,6 +235,7 @@ internal class InkEditor(
         pdfInteraction?.clear()
         insertSpace?.cancel()
         shapeDraw?.cancel()
+        shapeDraw?.finishPolygonDraft()
         tapeDraw?.cancel()
         screenshot?.cancel()
         return !active
@@ -265,6 +273,7 @@ internal class InkEditor(
         if (readOnly) return Replacement.READY
         if (!replacementIdle) return Replacement.WAIT
         if (warning != null || pendingAfterSave != null) return Replacement.FAILED
+        shapeDraw?.finishPolygonDraft()
         if (session.dirty) save()
         return when {
             saving -> Replacement.WAIT
@@ -288,6 +297,7 @@ internal class InkEditor(
         pdfInteraction?.clear()
         insertSpace?.cancel()
         shapeDraw?.cancel()
+        shapeDraw?.finishPolygonDraft()
         tapeDraw?.cancel()
         screenshot?.cancel()
         search.close()
@@ -336,6 +346,7 @@ internal class InkEditor(
         pdfInteraction?.clear()
         insertSpace?.cancel()
         shapeDraw?.cancel()
+        shapeDraw?.finishPolygonDraft()
         tapeDraw?.cancel()
         screenshot?.cancel()
         mapSession?.relatingMode = false
@@ -400,7 +411,8 @@ internal class InkEditor(
     fun replay(undo: Boolean) {
         if (effectiveReadOnly) return
         if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
-            mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
+            shapeDraw?.tracking == true || mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
+        shapeDraw?.finishPolygonDraft()
         textSurface?.settle()
         mapSession?.controller?.settleForHistory()
         if (active || !(if (undo) canUndo else canRedo)) return
@@ -414,7 +426,7 @@ internal class InkEditor(
 
     private fun edited() {
         session.markEdited(); revision++
-        canUndo = history.canUndo; canRedo = history.canRedo
+        historyCanUndo = history.canUndo; canRedo = history.canRedo
         canLeaveProtected = false; warning = null
     }
 
@@ -435,10 +447,13 @@ internal class InkEditor(
         }
         if ((back || background || pendingAfterSave != null) &&
             (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
-                mapSession?.controller?.gestureActive == true)) {
+                shapeDraw?.tracking == true || mapSession?.controller?.gestureActive == true)) {
             cancelPointer?.invoke()
         }
-        if (back || background || pendingAfterSave != null) mapSession?.controller?.commitTitle()
+        if (back || background || pendingAfterSave != null) {
+            shapeDraw?.finishPolygonDraft()
+            mapSession?.controller?.commitTitle()
+        }
         if (active) { pendingBack = pendingBack || back; pendingBackground = pendingBackground || background; return }
         val text = textSurface
         if (text?.target?.input?.marked != null) {

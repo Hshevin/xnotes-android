@@ -17,6 +17,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.xnotes.canvas.ResizeMath
+import com.xnotes.canvas.Selected
+import com.xnotes.canvas.ShapeInteraction
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.history.AddItem
@@ -25,6 +28,8 @@ import com.xnotes.core.history.TransformItems
 import com.xnotes.core.infinite.AddCanvasItem
 import com.xnotes.core.infinite.OnCanvas
 import com.xnotes.core.model.*
+import com.xnotes.core.shapes.PolygonDraft
+import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
@@ -57,91 +62,236 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Interactive controller for drawing geometric shapes (`Tool.SHAPE`) on both paged notes and
- * infinite canvases. Shows a live preview while dragging and commits a single undoable item.
- */
+internal fun InkEditor.shapeCandidates(page: Int, area: Rect): List<CanvasItem> {
+    val canvas = session.canvas
+    return canvas?.itemsIn(area)?.filter(canvas.layers::editable) ?: session.note?.pages?.getOrNull(page)?.editableItems.orEmpty()
+}
+
 internal class ShapeDrawController(
     private val editor: InkEditor,
     private val space: InkSpace,
     private val redraw: () -> Unit,
 ) {
-    private var pageIndex: Int? = null
-    private var startLocal: Pt? = null
-    private var currentLocal: Pt? = null
-    val tracking: Boolean get() = startLocal != null
+    private val note = editor.session.note
+    private val canvas = editor.session.canvas
+    private class Draft(
+        val page: Int, val layers: DrawingLayers, val config: ShapeConfig, val ink: Rgba,
+        val polygon: PolygonDraft? = null,
+    ) {
+        val layer = layers.activeId
+        val width = config.strokeWidth
+    }
+
+    private var draft: Draft? = null
+    private var connector: ConnectorDraft? = null
+    private var start: Pt? = null
+    private var current: Pt? = null
+    private var dismiss = false
+    private var moved = false
+    private var preset: String? = null
+    val tracking get() = start != null
+    var corners by mutableIntStateOf(0)
+        private set
+    private val control get() = editor.selection?.control
+    val marking get() = !editor.effectiveReadOnly && (control?.marking == true ||
+        (editor.tool == Tool.SHAPE && editor.tools.shapeConfig.connector != null))
+    val hasOverlay get() = draft != null || marking
+
+    private fun ownerLayers(page: Int) = canvas?.layers ?: note?.pages?.getOrNull(page)?.layers
+    private fun Draft.writable() = !editor.effectiveReadOnly && space.hasPage(page) && space.writable(page) &&
+        ownerLayers(page) === layers && layers.writable && layers.activeId == layer
+
+    private fun near(page: Int, at: Pt) = editor.shapeCandidates(page, Rect(at.x, at.y, 0.0, 0.0).outset(space.controlReach))
+
+    fun syncTool() {
+        val next = editor.tools.shapeConfig.preset.takeIf { editor.tool == Tool.SHAPE }
+        if (next == preset) return
+        preset = next
+        if (!editor.active && !editor.tools.shapeConfig.placesCorners) finishPolygonDraft()
+        redraw()
+    }
 
     fun begin(contentPt: Pt, cancel: () -> Unit): Boolean {
         if (editor.effectiveReadOnly || editor.active) return false
-        val page = space.pageAt(contentPt) ?: return false
-        if (!space.writable(page)) return false
+        space.stopMomentum()
+        val config = editor.tools.shapeConfig
+        val page = space.pageAt(contentPt)
+        if (draft != null && (page != draft?.page || !config.placesCorners)) finishPolygonDraft()
+        val selection = editor.selection
+        dismiss = !selection?.members.isNullOrEmpty()
+        if (dismiss) selection?.clear()
+        if (page == null) return false
+        val owner = ownerLayers(page) ?: return false
+        if (!owner.writable || !space.writable(page)) return false
         val local = space.toPage(page, contentPt)
-        pageIndex = page
-        startLocal = local
-        currentLocal = local
-        editor.begin(cancel)
+        val d = draft ?: Draft(page, owner, config, editor.tools.ink(editor.dark),
+            if (!dismiss && config.placesCorners) PolygonDraft() else null)
+        if (!d.writable()) { clearDraft(); return false }
+        if (!dismiss && config.connector != null) {
+            connector = ConnectorDraft.startAt(local, near(page, local), space.controlReach) {
+                config.startConnector(it, d.ink, d.width)
+            } ?: return false
+        }
+        draft = d
+        start = local
+        current = local
+        moved = false
+        editor.begin {
+            cancel()
+            if (tracking) this.cancel()
+        }
         redraw()
         return true
     }
 
     fun move(contentPt: Pt) {
-        val page = pageIndex ?: return
-        currentLocal = space.toPage(page, contentPt)
-        redraw()
-    }
-
-    fun finish(cancelled: Boolean) {
-        val page = pageIndex
-        val s = startLocal
-        val e = currentLocal
-        pageIndex = null
-        startLocal = null
-        currentLocal = null
-        redraw()
-        if (page == null || s == null || e == null) return
-        val cmd: Command? = if (cancelled || s.distanceTo(e) * space.zoom < 4.0) null else {
-            val item = buildPreviewShape(s, e)
-            val note = editor.session.note
-            val canvas = editor.session.canvas
-            when {
-                note != null -> {
-                    val targetPage = note.pages.getOrNull(page)
-                    if (targetPage != null && targetPage.layers.writable) {
-                        targetPage.layers.adopt(item)
-                        AddItem(targetPage, item).also { it.redo() }
-                    } else null
-                }
-                canvas != null && canvas.layers.writable -> {
-                    canvas.layers.adopt(item)
-                    AddCanvasItem(canvas, item).also { it.redo() }
-                }
-                else -> null
-            }
+        val d = draft ?: return
+        val first = start ?: return
+        if (!d.writable()) return
+        val at = space.toPage(d.page, contentPt)
+        if (at == current) return
+        current = at
+        if (first.distanceTo(at) * space.zoom >= ShapeInteraction.DRAG_SLOP) moved = true
+        connector?.let { line ->
+            val area = Glue.routeArea(line.connector.start.at, at, space.routeMargin)
+            line.drag(at, editor.shapeCandidates(d.page, area), space.controlReach, space.routeMargin)
         }
-        editor.end(cmd, cancelled)
+        redraw()
     }
 
-    fun cancel() {
-        if (!tracking) return
-        finish(cancelled = true)
+    fun finish(cancelled: Boolean, time: Long = (platform.Foundation.NSProcessInfo.processInfo.systemUptime * 1000).toLong()) {
+        val d = draft ?: return
+        val first = start ?: return
+        val last = current ?: first
+        val line = connector
+        val polygon = d.polygon
+        val abort = cancelled || !d.writable()
+        val item = when {
+            abort -> null
+            dismiss -> {
+                if (!moved && !d.config.placesCorners) tap(d.page, first)
+                null
+            }
+            polygon != null -> when (polygon.tap(last, time, space.controlReach, ShapeInteraction.DOUBLE_TAP_MS)) {
+                PolygonDraft.Outcome.CONTINUE -> null
+                PolygonDraft.Outcome.OPEN -> d.polygonShape(false)
+                PolygonDraft.Outcome.CLOSED -> d.polygonShape(true)
+            }
+            line != null -> if (moved && line.worthKeeping(ShapeInteraction.MIN_DRAG)) line.connector else {
+                tap(d.page, first)
+                null
+            }
+            else -> d.shape(first, last).takeIf { it.start.distanceTo(it.end) > ShapeInteraction.MIN_DRAG }
+                ?: run { tap(d.page, first); null }
+        }
+        start = null
+        current = null
+        if (polygon == null || item != null || polygon.points.isEmpty() || !d.writable()) clearDraft()
+        else corners = polygon.points.size
+        val command = item?.let { add(d, it, select = true) }
+        editor.end(command, abort)
+        redraw()
     }
 
-    private fun buildPreviewShape(start: Pt, end: Pt): ShapeItem {
-        val config = editor.tools.shapeConfig
-        val item = config.startShape(start, editor.tools.ink(editor.dark), config.strokeWidth)
-        val (first, last) = com.xnotes.canvas.ResizeMath.drawnFrame(item, start, end, config.perfect, config.fromCentre)
-        item.start = first
-        item.end = last
+    fun cancel() = finish(cancelled = true)
+
+    private fun clearDraft() {
+        draft = null
+        connector = null
+        corners = 0
+    }
+
+    /** Between taps there is no live pointer. Settle only the corners already released. */
+    fun finishPolygonDraft() {
+        val d = draft ?: return
+        if (tracking || d.polygon == null) return
+        clearDraft()
+        if (d.writable() && d.polygon.points.size >= 2) {
+            editor.recordPolygon(add(d, d.polygonShape(false), select = false))
+        }
+        redraw()
+    }
+
+    private fun add(d: Draft, item: CanvasItem, select: Boolean): Command {
+        d.layers.adopt(item)
+        val cmd = canvas?.let { AddCanvasItem(it, item) } ?: AddItem(note!!.pages[d.page], item)
+        cmd.redo()
+        if (select) selectItem(d.page, item)
+        return cmd
+    }
+
+    private fun selectItem(page: Int, item: CanvasItem) {
+        editor.mapSession?.controller?.clearSelection()
+        editor.selection?.select(listOf(Selected(page, item)))
+    }
+
+    private fun tap(page: Int, at: Pt) {
+        val hit = ShapeInteraction.pick(near(page, at), at, ShapeInteraction.OUTLINE_GRAB / space.zoom,
+            ShapeInteraction.TAPE_TAP_REACH / space.zoom) ?: return
+        if (hit is TapeItem) {
+            hit.peeled = !hit.peeled
+            canvas?.itemChanged(hit)
+            editor.invalidate?.invoke()
+        } else selectItem(page, hit)
+    }
+
+    private fun Draft.shape(first: Pt, last: Pt): ShapeItem {
+        val item = config.startShape(first, ink, width)
+        val (a, b) = ResizeMath.drawnFrame(item, first, last, config.perfect, config.fromCentre)
+        item.start = a
+        item.end = b
         config.followDrag(item)
         return item
     }
 
+    private fun Draft.polygonShape(closed: Boolean) = config.placedShape(checkNotNull(polygon).points, closed, ink, width)
+
+    internal fun preview(): CanvasItem? {
+        val d = draft ?: return null
+        if (dismiss || !d.writable()) return null
+        connector?.let { return it.connector }
+        d.polygon?.let {
+            val points = it.preview(current)
+            return if (points.size < 2) null else d.config.placedShape(points, false, d.ink, d.width)
+        }
+        return d.shape(start ?: return null, current ?: return null)
+    }
+
+    internal fun hot(hover: Pt?): List<Pt> {
+        if (!marking) return emptyList()
+        control?.let { return listOfNotNull(it.hot) }
+        val page = draft?.page
+        if (page != null) {
+            val line = connector ?: return emptyList()
+            return listOfNotNull(line.connector.start.takeIf { it.glued }?.at, line.hot?.point?.at)
+                .map { space.fromPage(page, it) }
+        }
+        if (hover == null || editor.active) return emptyList()
+        val index = space.pageAt(hover) ?: return emptyList()
+        val local = space.toPage(index, hover)
+        val hit = Glue.nearest(near(index, local), local, space.controlReach) ?: return emptyList()
+        return listOf(space.fromPage(index, hit.point.at))
+    }
+
+    internal fun marks(page: Int, viewport: Rect, limit: Int): List<Pt> {
+        if (!marking || limit <= 0) return emptyList()
+        val drawing = connector?.connector ?: control?.joint?.connector
+        val points = mutableListOf<Pt>()
+        for (item in editor.shapeCandidates(page, viewport)) {
+            if (item === drawing) continue
+            for (cp in Glue.points(item)) {
+                val p = space.fromPage(page, cp.at)
+                if (viewport.contains(p)) points += p
+                if (points.size >= limit) return points
+            }
+        }
+        return points
+    }
+
     fun drawOverlay(context: CGContextRef) {
-        val page = pageIndex ?: return
-        val s = startLocal ?: return
-        val e = currentLocal ?: return
-        val item = buildPreviewShape(s, e)
-        val rawBox = item.bounds().outset(item.strokeWidth + 8.0)
+        val page = draft?.page ?: return
+        val item = preview() ?: return
+        val rawBox = item.paintBounds().outset(8.0)
         val screenTopLeft = (space.fromPage(page, rawBox.topLeft) - space.origin) * space.zoom
         val screenW = (rawBox.w * space.zoom).coerceAtLeast(1.0)
         val screenH = (rawBox.h * space.zoom).coerceAtLeast(1.0)
