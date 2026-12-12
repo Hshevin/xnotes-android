@@ -68,7 +68,10 @@ import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.kio.KFiles
-import com.xnotes.kio.atomicWrite
+import com.xnotes.ai.IosTemplateLibrary
+import com.xnotes.ai.templateGuide
+import platform.UIKit.UIPasteboard
+import kotlinx.coroutines.CancellationException
 import com.xnotes.storage.lite.LiteNoteSetup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -77,7 +80,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.Path
 import okio.Path.Companion.toPath
-import okio.use
 import platform.Foundation.NSURL
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
@@ -142,14 +144,21 @@ internal fun NewNoteDialog(
 ) {
     val p = LocalHome.current
     val focusManager = LocalFocusManager.current
-    val controller = LocalUIViewController.current
     val scope = rememberCoroutineScope()
 
+    val library = remember(state.root) { IosTemplateLibrary(state.root) }
+    val filePicker = remember { TemplateFilePicker() }
+    var making by remember { mutableStateOf<TemplateKind?>(null) }
+    var importing by remember { mutableStateOf(false) }
     var catalogVersion by remember { mutableIntStateOf(0) }
+    var adopted by remember { mutableStateOf<TemplateCatalog.Entry?>(null) }
     val catalog by produceState(remember { TemplateCatalog(emptyList()) }, catalogVersion) {
         value = withContext(Dispatchers.Default) { runCatching { store.templates() }.getOrElse { TemplateCatalog(emptyList()) } }
     }
-    val all = remember(catalog) { catalog.all() }
+    val available = remember(catalog, adopted) {
+        adopted?.let { TemplateCatalog(catalog.all() + it) } ?: catalog
+    }
+    val all = remember(available) { available.all() }
     val pages = remember(all) { all.filter { it.template.kind == TemplateKind.PAGE } }
     val covers = remember(all) { all.filter { it.template.kind == TemplateKind.COVER } }
 
@@ -162,7 +171,10 @@ internal fun NewNoteDialog(
     val coverTweaks = remember { HashMap<String, PageStyle>() }
     var style by remember { mutableStateOf(PageStyle(template = "lines")) }
     var coverOn by remember { mutableStateOf(false) }
-    var coverStyle by remember(covers.isNotEmpty()) { mutableStateOf(PageStyle(template = covers.firstOrNull()?.key)) }
+    var coverStyle by remember { mutableStateOf(PageStyle()) }
+    LaunchedEffect(covers) {
+        if (!coverOn && coverStyle.template == null) coverStyle = PageStyle(template = covers.firstOrNull()?.key)
+    }
     var face by remember { mutableStateOf(NoteFace.PAGES) }
     var tag by remember { mutableStateOf<String?>(null) }
     var customOpen by remember { mutableStateOf(false) }
@@ -219,38 +231,49 @@ internal fun NewNoteDialog(
     }
 
     fun submit() {
-        if (busy || !sizeOk) return
+        if (busy || importing || making != null || !sizeOk) return
         val stem = name.text.trim().ifBlank { text("untitled") }
         onCreate(stem, LiteNoteSetup(pageMm.first, pageMm.second, style, coverStyle.takeIf { hasCover }))
     }
 
-    fun importTemplate() {
-        TemplateFilePicker.pick(controller) { tempPath ->
-            if (tempPath == null) return@pick
+    fun selectImported(entry: TemplateCatalog.Entry) {
+        localNotice = null
+        tag = null
+        adopted = entry
+        catalogVersion++
+        if (entry.template.kind == TemplateKind.COVER) pickCover(entry.key) else pickPage(entry.key)
+        making = null
+    }
+
+    fun importTemplate(controller: UIViewController) {
+        if (busy || importing) return
+        filePicker.pick(controller) { copy ->
+            if (copy == null) return@pick
+            importing = true
             scope.launch {
-                val imported = withContext(Dispatchers.Default) {
-                    try {
-                        val entry = TemplateCatalog.read(tempPath, TemplateCatalog.Source.IMPORTED)
-                        val dir = state.root / ".xnote" / "templates"
-                        KFiles.system.createDirectories(dir)
-                        val dest = dir / "${entry.key}${TemplateCatalog.EXT}"
-                        val bytes = KFiles.system.read(tempPath) { readByteArray() }
-                        atomicWrite(KFiles.system, dest) { it.write(bytes) }
-                        entry
-                    } catch (_: Throwable) {
-                        null
-                    } finally {
-                        runCatching { KFiles.system.delete(tempPath) }
-                    }
-                }
-                if (imported == null) localNotice = text("import_template_failed")
-                else {
-                    localNotice = null
-                    catalogVersion++
-                    if (imported.template.kind == TemplateKind.COVER) pickCover(imported.key)
-                    else pickPage(imported.key)
+                try {
+                    selectImported(withContext(Dispatchers.Default) { library.install(copy) })
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { localNotice = text("import_template_failed") }
+                finally {
+                    runCatching { KFiles.system.delete(copy) }
+                    importing = false
                 }
             }
+        }
+    }
+
+    fun generateTemplate() {
+        if (busy || importing) return
+        focusManager.clearFocus()
+        making = if (face == NoteFace.COVER) TemplateKind.COVER else TemplateKind.PAGE
+    }
+
+    fun copyGuide() {
+        scope.launch {
+            val guide = withContext(Dispatchers.Default) { runCatching { templateGuide() }.getOrNull() }
+            if (guide != null) UIPasteboard.generalPasteboard.string = guide
+            localNotice = text(if (guide == null) "ai_template_guide_failed" else "copied")
         }
     }
 
@@ -259,13 +282,14 @@ internal fun NewNoteDialog(
             withContext(Dispatchers.Default) {
                 runCatching { KFiles.system.delete(state.root / ".xnote" / "templates" / "$key${TemplateCatalog.EXT}") }
             }
+            if (adopted?.key == key) adopted = null
             if (pageKey == key) pickPage(PageTemplates.NONE)
             if (coverKey == key) coverOn = false
             catalogVersion++
         }
     }
 
-    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (!busy && !importing) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(
             Modifier.fillMaxSize().background(p.backdrop).windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
@@ -277,7 +301,7 @@ internal fun NewNoteDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Space.s12),
                 ) {
-                    HomeIconButton(XnotesIcons.prev, text("close_new_note"), enabled = !busy) { onClose() }
+                    HomeIconButton(XnotesIcons.prev, text("close_new_note"), enabled = !busy && !importing) { onClose() }
                     Column(Modifier.weight(1f)) {
                         val fieldStyle = TextStyle(color = p.text, fontSize = if (wide) TextSize.heading else TextSize.title, fontWeight = FontWeight.Medium)
                         Box(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(vertical = Space.s4), contentAlignment = Alignment.CenterStart) {
@@ -297,7 +321,7 @@ internal fun NewNoteDialog(
                         val shownError = error ?: localNotice
                         if (shownError != null) Label(shownError, p.text, TextSize.label, Modifier.padding(top = Space.s4), lines = 2)
                     }
-                    DialogButton(text("create"), primary = true, enabled = !busy && sizeOk) { submit() }
+                    DialogButton(text("create"), primary = true, enabled = !busy && !importing && sizeOk) { submit() }
                 }
 
                 Box(Modifier.fillMaxWidth().height(HomeSize.hairline).background(p.border))
@@ -324,7 +348,7 @@ internal fun NewNoteDialog(
                         ) {
                             PreviewSheets(
                                 pageMm = pageMm, style = style, coverStyle = coverStyle, hasCover = hasCover,
-                                face = face, catalog = catalog, dark = dark, maxW = 144.dp, maxH = 206.dp,
+                                face = face, catalog = available, dark = dark, maxW = 144.dp, maxH = 206.dp,
                                 onPickCover = {
                                     face = NoteFace.COVER
                                     if (!coverOn && coverEntry != null) coverOn = true
@@ -362,11 +386,12 @@ internal fun NewNoteDialog(
                         Box(Modifier.width(HomeSize.hairline).fillMaxHeight().background(p.border))
 
                         Column(Modifier.weight(1f).fillMaxHeight()) {
-                            GalleryBar(face, tag, tags, onFace = { face = it }, onTag = { tag = it }, onImport = ::importTemplate)
+                            GalleryBar(face, tag, tags, onFace = { face = it }, onTag = { tag = it }, onImport = ::importTemplate,
+                            onGenerate = ::generateTemplate, onCopy = ::copyGuide)
                             TemplateGalleryGrid(
                                 face = face, pageMm = pageMm, style = style, coverStyle = coverStyle,
                                 hasCover = hasCover, pages = pages, covers = covers, tag = tag,
-                                catalog = catalog, dark = dark,
+                                catalog = available, dark = dark,
                                 onPickPage = ::pickPage, onPickCover = ::pickCover,
                                 onClearCover = { coverOn = false; face = NoteFace.COVER },
                                 onRemoveImported = ::removeImported,
@@ -382,7 +407,7 @@ internal fun NewNoteDialog(
                         ) {
                             PreviewSheets(
                                 pageMm = pageMm, style = style, coverStyle = coverStyle, hasCover = hasCover,
-                                face = face, catalog = catalog, dark = dark, maxW = 88.dp, maxH = 124.dp,
+                                face = face, catalog = available, dark = dark, maxW = 88.dp, maxH = 124.dp,
                                 onPickCover = { face = NoteFace.COVER; if (!coverOn && coverEntry != null) coverOn = true },
                                 onPickPages = { face = NoteFace.PAGES },
                             )
@@ -413,11 +438,12 @@ internal fun NewNoteDialog(
                                 )
                             }
                         }
-                        GalleryBar(face, tag, tags, onFace = { face = it }, onTag = { tag = it }, onImport = ::importTemplate)
+                        GalleryBar(face, tag, tags, onFace = { face = it }, onTag = { tag = it }, onImport = ::importTemplate,
+                            onGenerate = ::generateTemplate, onCopy = ::copyGuide)
                         TemplateGalleryGrid(
                             face = face, pageMm = pageMm, style = style, coverStyle = coverStyle,
                             hasCover = hasCover, pages = pages, covers = covers, tag = tag,
-                            catalog = catalog, dark = dark,
+                            catalog = available, dark = dark,
                             onPickPage = ::pickPage, onPickCover = ::pickCover,
                             onClearCover = { coverOn = false; face = NoteFace.COVER },
                             onRemoveImported = ::removeImported,
@@ -426,6 +452,9 @@ internal fun NewNoteDialog(
                 }
             }
         }
+    }
+    making?.let { kind ->
+        AiTemplateDialog(kind, library, dark, ::selectImported) { making = null }
     }
 }
 
@@ -739,37 +768,70 @@ private fun GalleryBar(
     tags: List<String>,
     onFace: (NoteFace) -> Unit,
     onTag: (String?) -> Unit,
-    onImport: () -> Unit,
+    onImport: (UIViewController) -> Unit,
+    onGenerate: () -> Unit,
+    onCopy: () -> Unit,
 ) {
     val p = LocalHome.current
+    val controller = LocalUIViewController.current
     val segShape = RoundedCornerShape(HomeSize.chipCorner)
-    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
-        Row(Modifier.height(MinTouchTarget).clip(segShape).border(HomeSize.hairline, p.border, segShape).background(p.surface)) {
-            listOf(NoteFace.PAGES to "pages", NoteFace.COVER to "cover").forEach { (f, key) ->
-                val on = face == f
-                Box(
-                    Modifier.width(96.dp).fillMaxHeight().background(if (on) p.selectionBackground else Color.Transparent)
-                        .clickable(role = Role.Tab) { onFace(f) }.semantics { selected = on },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Label(text(key), if (on) p.selectionForeground else p.text, TextSize.body, weight = FontWeight.Medium)
-                }
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        if (face == NoteFace.PAGES && tags.isNotEmpty()) {
-            var open by remember { mutableStateOf(false) }
-            Box {
-                HomeChip(tag?.replaceFirstChar { it.uppercase() } ?: text("all_templates"), tag != null, trailing = XnotesIcons.chevronDown) { open = true }
-                if (open) HomeMenu({ open = false }) {
-                    MenuRow(text("all_templates"), chosen = tag == null) { open = false; onTag(null) }
-                    tags.forEach { t ->
-                        MenuRow(t.replaceFirstChar { it.uppercase() }, chosen = tag == t) { open = false; onTag(t) }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp)) {
+        val segment = ((maxWidth - MinTouchTarget * 2 - Space.s8 * 3) / 2).coerceIn(MinTouchTarget, 96.dp)
+        val filters = maxWidth - segment * 2 - MinTouchTarget - Space.s8 * 3
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+            Row(Modifier.height(MinTouchTarget).clip(segShape).border(HomeSize.hairline, p.border, segShape).background(p.surface)) {
+                listOf(NoteFace.PAGES to "pages", NoteFace.COVER to "cover").forEach { (f, key) ->
+                    val on = face == f
+                    Box(
+                        Modifier.width(segment).fillMaxHeight().background(if (on) p.selectionBackground else Color.Transparent)
+                            .clickable(role = Role.Tab) { onFace(f) }.semantics { selected = on },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Label(text(key), if (on) p.selectionForeground else p.text, TextSize.body, weight = FontWeight.Medium)
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
+            if (face == NoteFace.PAGES && tags.isNotEmpty()) {
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    val label = tag?.replaceFirstChar { it.uppercase() } ?: text("all_templates")
+                    Box(Modifier.widthIn(min = MinTouchTarget, max = filters.coerceAtLeast(MinTouchTarget))
+                        .height(MinTouchTarget).clip(segShape)
+                        .background(if (tag == null) p.surface else p.selectionBackground)
+                        .border(HomeSize.hairline, p.border, segShape)
+                        .clickable(role = Role.Button) { open = true }.semantics { contentDescription = label },
+                        contentAlignment = Alignment.Center) {
+                        val color = if (tag == null) p.text else p.selectionForeground
+                        if (filters < 128.dp) Icon(XnotesIcons.filter, color, HomeSize.navIcon)
+                        else Row(Modifier.padding(horizontal = Space.s12), verticalAlignment = Alignment.CenterVertically) {
+                            Label(label, color, TextSize.body, Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.width(Space.s4))
+                            Icon(XnotesIcons.chevronDown, color, 16.dp)
+                        }
+                    }
+                    if (open) HomeMenu({ open = false }) {
+                        MenuRow(text("all_templates"), chosen = tag == null) { open = false; onTag(null) }
+                        tags.forEach { t ->
+                            MenuRow(t.replaceFirstChar { it.uppercase() }, chosen = tag == t) { open = false; onTag(t) }
+                        }
+                    }
+                }
+            }
+            var add by remember { mutableStateOf(false) }
+            Box {
+                Box(Modifier.size(MinTouchTarget).clip(CircleShape).clickable(role = Role.Button) { add = true }
+                    .semantics { contentDescription = text("add_template") }, contentAlignment = Alignment.Center) {
+                    Icon(XnotesIcons.plus, p.text, HomeSize.navIcon)
+                }
+                if (add) HomeMenu({ add = false }, width = 284.dp) {
+                    MenuRow(text("ai_make_template"), XnotesIcons.ai) { add = false; onGenerate() }
+                    MenuRow(text("import_template"), XnotesIcons.importDoc) { add = false; onImport(controller) }
+                    MenuRow(text("ai_template_guide"), XnotesIcons.copy) { add = false; onCopy() }
+                }
+            }
         }
-        HomeIconButton(XnotesIcons.plus, text("import_template"), onClick = onImport)
     }
 }
 
@@ -902,23 +964,18 @@ private fun TemplateGalleryTile(
     }
 }
 
-private object TemplateFilePicker {
+private class TemplateFilePicker {
     private var active: NSObject? = null
 
     fun pick(controller: UIViewController, chosen: (Path?) -> Unit) {
+        if (controller.presentedViewController != null || controller.view.window == null) return
         val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeData, UTTypeJSON), asCopy = true)
         val delegate = object : NSObject(), UIDocumentPickerDelegateProtocol {
             override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
                 active = null
                 val path = (didPickDocumentsAtURLs.firstOrNull() as? NSURL)?.path?.takeIf { it.isNotEmpty() }?.toPath()
-                val staged = path?.let { src ->
-                    runCatching {
-                        val copy = KFiles.tempDirectory() / "picked-tpl-${kotlin.random.Random.nextLong().toULong()}${TemplateCatalog.EXT}"
-                        KFiles.system.source(src).use { input -> KFiles.system.write(copy) { writeAll(input) } }
-                        copy
-                    }.getOrNull()
-                }
-                chosen(staged)
+                // asCopy gives this picker a private Inbox copy, independent of the original.
+                chosen(path)
             }
             override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
                 active = null

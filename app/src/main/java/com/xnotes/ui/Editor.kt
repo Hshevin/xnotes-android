@@ -11257,7 +11257,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * Add a template the AI made in the new-note screen to the library, and select it as an imported
      * one is: plain text as it is, a cover with a painted picture packaged with it first.
      */
-    fun importGeneratedTemplate(made: com.xnotes.ai.AiTemplateGen.Generated) {
+    fun importGeneratedTemplate(made: com.xnotes.ai.AiTemplateSpec.Generated) {
         val picture = made.picture ?: return adoptTemplate { TemplateLibrary.importText(made.json) }
         adoptTemplate {
             val dir = appContext.cacheDir

@@ -69,6 +69,7 @@ import com.xnotes.ai.AiConfigStore
 import com.xnotes.ai.AiConnection
 import com.xnotes.ai.AiMsg
 import com.xnotes.ai.AiTemplateGen
+import com.xnotes.ai.AiTemplateSpec
 import com.xnotes.ai.AiText
 import com.xnotes.core.template.TemplateKind
 import com.xnotes.ui.theme.MinTouchTarget
@@ -110,7 +111,7 @@ internal class TemplateGenState(val scope: CoroutineScope, coversOnly: Boolean) 
     var textModel by mutableStateOf<Pair<String, String>?>(null)
     var imageProvider by mutableStateOf<String?>(null)
     var imageModel by mutableStateOf<String?>(null)
-    var stage by mutableStateOf<AiTemplateGen.Stage?>(null)
+    var stage by mutableStateOf<AiTemplateSpec.Stage?>(null)
     var error by mutableStateOf<String?>(null)
     var job by mutableStateOf<Job?>(null)
     var client by mutableStateOf<AiConnection?>(null)
@@ -129,7 +130,7 @@ internal fun rememberTemplateGen(coversOnly: Boolean): TemplateGenState {
 
 @Composable
 internal fun AiTemplateTab(
-    coversOnly: Boolean, wide: Boolean, onImport: () -> Unit, onGenerated: (AiTemplateGen.Generated) -> Unit,
+    coversOnly: Boolean, wide: Boolean, onImport: () -> Unit, onGenerated: (AiTemplateSpec.Generated) -> Unit,
     gen: TemplateGenState, modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -164,7 +165,7 @@ internal fun AiTemplateTab(
 
 /** Generating through the configured provider: what to make, the request, and progress or the error. */
 @Composable
-private fun GenerateHere(config: AiConfig?, ready: Boolean, coversOnly: Boolean, wide: Boolean, onGenerated: (AiTemplateGen.Generated) -> Unit, gen: TemplateGenState) {
+private fun GenerateHere(config: AiConfig?, ready: Boolean, coversOnly: Boolean, wide: Boolean, onGenerated: (AiTemplateSpec.Generated) -> Unit, gen: TemplateGenState) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val text = palette.text.toComposeColor()
@@ -262,7 +263,7 @@ private fun GenerateHere(config: AiConfig?, ready: Boolean, coversOnly: Boolean,
             }
         }
         OutlinedTextField(
-            request, { request = it.take(AiTemplateGen.MAX_REQUEST); gen.error = null }, Modifier.fillMaxWidth(),
+            request, { request = it.take(AiTemplateSpec.MAX_REQUEST); gen.error = null }, Modifier.fillMaxWidth(),
             enabled = !running, minLines = 3, maxLines = 8,
             placeholder = { Text(stringResource(R.string.ai_tpl_gen_hint), fontSize = TextSize.body) },
         )
@@ -341,10 +342,10 @@ private fun GenerateHere(config: AiConfig?, ready: Boolean, coversOnly: Boolean,
                 ),
             ) { Text(stringResource(if (running) R.string.ai_stop else R.string.ai_tpl_gen_button), fontWeight = FontWeight.Medium) }
             val status = when (val s = gen.stage) {
-                is AiTemplateGen.Stage.Writing -> if (s.attempt == 1) stringResource(R.string.ai_tpl_gen_writing, s.chars)
-                    else stringResource(R.string.ai_tpl_gen_fixing, s.attempt, AiTemplateGen.MAX_ATTEMPTS, s.chars)
-                is AiTemplateGen.Stage.Checking -> stringResource(R.string.ai_tpl_gen_checking)
-                AiTemplateGen.Stage.Painting -> stringResource(R.string.ai_tpl_gen_painting)
+                is AiTemplateSpec.Stage.Writing -> if (s.attempt == 1) stringResource(R.string.ai_tpl_gen_writing, s.chars)
+                    else stringResource(R.string.ai_tpl_gen_fixing, s.attempt, AiTemplateSpec.MAX_ATTEMPTS, s.chars)
+                is AiTemplateSpec.Stage.Checking -> stringResource(R.string.ai_tpl_gen_checking)
+                AiTemplateSpec.Stage.Painting -> stringResource(R.string.ai_tpl_gen_painting)
                 null -> null
             }
             if (status != null) Text(status, color = dim, fontSize = TextSize.label, modifier = Modifier.weight(1f))

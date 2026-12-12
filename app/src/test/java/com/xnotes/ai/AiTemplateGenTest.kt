@@ -24,20 +24,20 @@ class AiTemplateGenTest {
         }
     }
 
-    private fun run(model: Model, kind: TemplateKind = TemplateKind.PAGE, stages: MutableList<AiTemplateGen.Stage> = mutableListOf()) =
+    private fun run(model: Model, kind: TemplateKind = TemplateKind.PAGE, stages: MutableList<AiTemplateSpec.Stage> = mutableListOf()) =
         runBlocking { AiTemplateGen.generate(config, model, "GUIDE TEXT", "  一页横线  ", kind) { stages += it } }
 
     @Test fun guideIsTheSystemPromptAndAJsonBlockIsTaken() {
         val model = Model(listOf("我选了 8 毫米行距。\n```json\n$page\n```\n"))
-        val stages = mutableListOf<AiTemplateGen.Stage>()
+        val stages = mutableListOf<AiTemplateSpec.Stage>()
         assertEquals(page, run(model, stages = stages).json)
         val (sent, messages) = model.requests.single()
         assertTrue(sent.instructions.startsWith("GUIDE TEXT"))
         assertTrue(sent.instructions.contains("In-app generation")); assertTrue(sent.instructions.contains("page template"))
         assertFalse(sent.instructions.contains("用户自己的聊天提示词"))
-        assertTrue(sent.maxTokens >= AiTemplateGen.MIN_OUTPUT_TOKENS)
+        assertTrue(sent.maxTokens >= AiTemplateSpec.MIN_OUTPUT_TOKENS)
         assertEquals(listOf("一页横线"), messages.map { it.text })
-        assertTrue(stages.any { it is AiTemplateGen.Stage.Writing && it.chars > 0 }); assertTrue(stages.last() is AiTemplateGen.Stage.Checking)
+        assertTrue(stages.any { it is AiTemplateSpec.Stage.Writing && it.chars > 0 }); assertTrue(stages.last() is AiTemplateSpec.Stage.Checking)
     }
 
     @Test fun unusableReplyGoesBackWithTheReasonThenTheFixIsTaken() {
@@ -55,7 +55,7 @@ class AiTemplateGenTest {
         for ((reply, kind) in listOf(dropped to TemplateKind.PAGE, page to TemplateKind.COVER, cover to TemplateKind.PAGE, "{\"xtemplate\":1, items:[]}" to TemplateKind.PAGE, "没有模板" to TemplateKind.PAGE)) {
             val model = Model(listOf(reply, reply, reply))
             val e = assertThrows(IllegalStateException::class.java) { run(model, kind) }
-            assertEquals(AiTemplateGen.MAX_ATTEMPTS, model.requests.size)
+            assertEquals(AiTemplateSpec.MAX_ATTEMPTS, model.requests.size)
             reasons += e.message!!
         }
         assertTrue(reasons[0], reasons[0].contains("1 of its 2 nodes"))
@@ -73,15 +73,15 @@ class AiTemplateGenTest {
         val model = Model(emptyList())
         assertThrows(IllegalArgumentException::class.java) { runBlocking { AiTemplateGen.generate(config.copy(key = ""), model, "G", "q", TemplateKind.PAGE) } }
         assertThrows(IllegalArgumentException::class.java) { runBlocking { AiTemplateGen.generate(config, model, "G", "   ", TemplateKind.PAGE) } }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { AiTemplateGen.generate(config, model, "G", "x".repeat(AiTemplateGen.MAX_REQUEST + 1), TemplateKind.PAGE) } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { AiTemplateGen.generate(config, model, "G", "x".repeat(AiTemplateSpec.MAX_REQUEST + 1), TemplateKind.PAGE) } }
         assertTrue(model.requests.isEmpty())
     }
 
     @Test fun extractPrefersTheLastJsonBlock() {
-        assertEquals("{\"b\":2}", AiTemplateGen.extract("```json\n{\"a\":1}\n```\n修正后：\n```json\n{\"b\":2}\n```"))
-        assertEquals("{\"c\":3}", AiTemplateGen.extract("```\n{\"c\":3}\n```"))
-        assertEquals("{\"d\":4}", AiTemplateGen.extract("这里是 {\"d\":4} 完"))
-        assertNull(AiTemplateGen.extract("没有 JSON"))
+        assertEquals("{\"b\":2}", AiTemplateSpec.extract("```json\n{\"a\":1}\n```\n修正后：\n```json\n{\"b\":2}\n```"))
+        assertEquals("{\"c\":3}", AiTemplateSpec.extract("```\n{\"c\":3}\n```"))
+        assertEquals("{\"d\":4}", AiTemplateSpec.extract("这里是 {\"d\":4} 完"))
+        assertNull(AiTemplateSpec.extract("没有 JSON"))
     }
 
     /** The checks must not refuse the templates the format's own examples are. */
@@ -93,7 +93,7 @@ class AiTemplateGenTest {
         for (f in files) {
             val text = f.readText()
             val kind = TemplateReader.read(text).kind
-            assertEquals(f.name, text, AiTemplateGen.check(text, kind, picture = false))
+            assertEquals(f.name, text, AiTemplateSpec.check(text, kind, picture = false))
         }
     }
 }

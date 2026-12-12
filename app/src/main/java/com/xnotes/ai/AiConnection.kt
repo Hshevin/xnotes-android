@@ -392,7 +392,7 @@ class AiConnection(private val openConnection: (String) -> HttpURLConnection = {
                 while (!cancelled) {
                     val count = reader.read(buffer)
                     if (count < 0) break
-                    check(result.length + count <= AiImages.MAX_RESPONSE) { AiText.t(AiMsg.IMAGE_TOO_LARGE) }
+                    check(result.length + count <= AiImageSpec.MAX_RESPONSE) { AiText.t(AiMsg.IMAGE_TOO_LARGE) }
                     result.append(buffer, 0, count)
                 }
             }

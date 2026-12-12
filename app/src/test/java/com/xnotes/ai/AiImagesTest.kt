@@ -27,7 +27,7 @@ class AiImagesTest {
         assertEquals(1, body.getInt("n")); assertEquals("1024x1536", body.getString("size")); assertFalse(body.has("response_format"))
         val dalle = AiImages.request("dall-e-3", "x")
         assertEquals("1024x1792", dalle.getString("size")); assertEquals("b64_json", dalle.getString("response_format"))
-        assertEquals(AiImages.MAX_PROMPT, AiImages.request("gpt-image-1", "y".repeat(9000)).getString("prompt").length)
+        assertEquals(AiImageSpec.MAX_PROMPT, AiImages.request("gpt-image-1", "y".repeat(9000)).getString("prompt").length)
         assertEquals("https://api.openai.com/v1/images/generations", AiImages.endpoint("https://api.openai.com/v1"))
         assertEquals("https://api.openai.com/v1/images/generations", AiImages.endpoint("https://api.openai.com/v1/chat/completions"))
     }
@@ -99,14 +99,14 @@ class AiImagesTest {
 
     @Test fun coverWithPictureIsWrittenThenPaintedOnce() {
         val models = Models(listOf(answer), png)
-        val stages = mutableListOf<AiTemplateGen.Stage>()
+        val stages = mutableListOf<AiTemplateSpec.Stage>()
         val made = runBlocking { AiTemplateGen.generate(config, models, "GUIDE", "松林封面", TemplateKind.COVER, config.imageRoute()) { stages += it } }
         assertEquals(coverJson, made.json); assertEquals("images/cover.png", made.src); assertArrayEquals(png, made.picture!!.bytes)
         val (route, prompt) = models.paints.single()
         assertEquals("gpt-image-1", route.model); assertEquals("ds-key", models.texts.single().first.key); assertEquals("sk-test-0123456789", route.key)
         assertEquals("A misty pine forest at dawn, soft watercolour, no text.", prompt)
         assertTrue(models.texts.single().first.instructions.contains("```prompt"))
-        assertEquals(AiTemplateGen.Stage.Painting, stages.last())
+        assertEquals(AiTemplateSpec.Stage.Painting, stages.last())
     }
 
     @Test fun aJpegPictureRenamesItsSource() {

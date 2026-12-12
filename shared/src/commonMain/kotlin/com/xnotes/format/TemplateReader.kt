@@ -36,10 +36,13 @@ object TemplateReader {
     private const val MAX_NODES = 10_000
     private const val MAX_PATH = 100_000
 
-    fun read(text: String): Template {
+    fun read(text: String): Template = readChecked(text, null)
+
+    /** Inspect raw nodes before the forgiving reader skips unusable ones. */
+    internal fun readChecked(text: String, inspect: ((List<*>) -> Unit)?): Template {
         if (text.length > MAX_BYTES) throw TemplateFormatException("template is larger than 1 MiB")
         val root = try {
-            val p = JsonPull(text)
+            val p = JsonPull(text, strict = inspect != null)
             val v = value(p, 0)
             if (p.peek() != JsonPull.Token.END_DOCUMENT) throw TemplateFormatException("trailing data after the template")
             v
@@ -49,6 +52,7 @@ object TemplateReader {
         val o = root as? Map<*, *> ?: throw TemplateFormatException("not a JSON object")
         if (o["xtemplate"] !is Double) throw TemplateFormatException("missing the xtemplate version")
         val items = o["items"] as? List<*> ?: throw TemplateFormatException("missing items")
+        inspect?.invoke(items)
         return Builder(o).build(items)
     }
 
@@ -62,6 +66,7 @@ object TemplateReader {
                 p.beginObject()
                 while (p.hasNext()) {
                     val k = p.nextName()
+                    if (p.strict && k in m) throw TemplateFormatException("duplicate field: $k")
                     m[k] = value(p, depth + 1)
                 }
                 p.endObject()

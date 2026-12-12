@@ -72,7 +72,7 @@ kotlin {
 // The simulator test executable gets the same resource folder beside it as the iPad application.
 val simulatorTestTemplates by tasks.registering(Sync::class) {
     from(rootProject.file("app/src/main/assets/templates"))
-    include("**/*.xtemplate")
+    include("**/*.xtemplate", "AI.md")
     into(layout.buildDirectory.dir("bin/iosSimulatorArm64/debugTest/templates"))
 }
 

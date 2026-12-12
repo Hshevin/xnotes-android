@@ -349,7 +349,7 @@ private fun AiBannerBox(message: String, palette: ToolbarPalette) {
 }
 
 @Composable
-private fun AiSwitchRow(
+internal fun AiSwitchRow(
     title: String,
     detail: String?,
     checked: Boolean,
@@ -395,7 +395,7 @@ private fun AiSwitchRow(
 }
 
 @Composable
-private fun AiTextFieldBox(
+internal fun AiTextFieldBox(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
@@ -516,42 +516,45 @@ internal fun AiSettingsPreferencesRow(
         Image(XnotesIcons.next, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(hp.textDim))
     }
 
-    if (open) {
-        Dialog(
-            onDismissRequest = { open = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
+    if (open) AiSettingsDialog(controller, palette) { open = false }
+}
+
+@Composable
+internal fun AiSettingsDialog(controller: AiController, palette: ToolbarPalette, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val dialogShape = RoundedCornerShape(HomeSize.sheetCorner)
+        Column(
+            Modifier
+                .widthIn(max = 660.dp)
+                .fillMaxWidth(0.92f)
+                .fillMaxHeight(0.9f)
+                .clip(dialogShape)
+                .background(palette.menu)
+                .border(MenuSize.hairline, palette.border, dialogShape),
         ) {
-            val dialogShape = RoundedCornerShape(HomeSize.sheetCorner)
-            Column(
+            Row(
                 Modifier
-                    .widthIn(max = 660.dp)
-                    .fillMaxWidth(0.92f)
-                    .fillMaxHeight(0.9f)
-                    .clip(dialogShape)
-                    .background(palette.menu)
-                    .border(MenuSize.hairline, palette.border, dialogShape),
+                    .fillMaxWidth()
+                    .height(MinTouchTarget + Space.s8)
+                    .padding(horizontal = Space.s4),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(MinTouchTarget + Space.s8)
-                        .padding(horizontal = Space.s4),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AiIconAction(XnotesIcons.close, text("close"), palette) { open = false }
-                    BasicText(
-                        text("ai_settings"),
-                        Modifier.weight(1f).padding(start = Space.s4).semantics { heading() },
-                        style = TextStyle(color = palette.text, fontSize = TextSize.heading, fontWeight = FontWeight.Bold),
-                    )
-                }
-                AiDivider(palette)
-                AiSettingsPane(
-                    controller = controller,
-                    palette = palette,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                AiIconAction(XnotesIcons.close, text("close"), palette, onClick = onDismiss)
+                BasicText(
+                    text("ai_settings"),
+                    Modifier.weight(1f).padding(start = Space.s4).semantics { heading() },
+                    style = TextStyle(color = palette.text, fontSize = TextSize.heading, fontWeight = FontWeight.Bold),
                 )
             }
+            AiDivider(palette)
+            AiSettingsPane(
+                controller = controller,
+                palette = palette,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
         }
     }
 }

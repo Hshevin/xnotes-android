@@ -510,8 +510,8 @@ internal fun parseAiJson(text: String): Any? {
     return value
 }
 
-internal fun parseAiJsonStrict(text: String): Any? {
-    val parser = JsonPull(text, strict = true)
+internal fun parseAiJsonStrict(text: String, tokenLimit: Int = 1_048_576): Any? {
+    val parser = JsonPull(text, strict = true, tokenLimit = tokenLimit)
     val value = parser.readAiValue()
     if (parser.peek() != JsonPull.Token.END_DOCUMENT) throw JsonPullException("Trailing JSON content")
     return value
