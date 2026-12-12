@@ -51,4 +51,27 @@ class ElasticSliderTest {
         assertTrue(SliderSpringMath.trackExtensionPx(pastRight) in 0f..pastRight)
         assertTrue(SliderSpringMath.trackExtensionPx(pastLeft) in pastLeft..0f)
     }
+
+    @Test fun discreteStepsNeverJitterThumbOrTrackLengthInsideBounds() {
+        val left = 20f
+        val right = 210f // 190px across 19 steps (1..20 width slider) => 10px per step
+        val stepPx = 10f
+        val cap = 18f
+
+        // Dragging anywhere inside the track produces zero end overshoot (track length never jitters).
+        for (px in 20..210) {
+            assertEquals(0f, SliderSpringMath.endOvershootPx(px.toFloat(), left, right, cap), 1e-5f)
+        }
+
+        // Between two adjacent discrete stops (e.g. finger 4.9px past step 3, before snapping to step 4),
+        // quantization difference stays within one step and produces zero thumb overshoot.
+        val settledAtStep3 = 3f / 19f
+        assertEquals(0f, SliderSpringMath.overshootPx(54.9f, settledAtStep3, left, right, cap, stepPx), 1e-5f)
+        assertEquals(0f, SliderSpringMath.overshootPx(45.1f, settledAtStep3, left, right, cap, stepPx), 1e-5f)
+
+        // Dragging past either track end still produces bounded elastic overshoot for both thumb and track.
+        assertTrue(SliderSpringMath.endOvershootPx(5f, left, right, cap) < 0f)
+        assertTrue(SliderSpringMath.endOvershootPx(240f, left, right, cap) > 0f)
+        assertTrue(SliderSpringMath.overshootPx(240f, 1f, left, right, cap, stepPx) > 0f)
+    }
 }

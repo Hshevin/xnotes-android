@@ -112,7 +112,8 @@ private fun TabRow(
     val next = drag?.order ?: strip
     val preview = remember(track, next) { track.preview(next).tabs.associateBy { it.id } }
     val moving = drag?.let { if (it.detach) listOf(it.id) else strip.unitOf(it.id) }.orEmpty()
-    Box(Modifier.fillMaxSize().horizontalScroll(scroll)) {
+    val overscroll = rememberSpringOverscrollEffect(vertical = false, scrollState = scroll)
+    Box(Modifier.fillMaxSize().clipToBounds().horizontalScroll(scroll, overscrollEffect = overscroll)) {
         Box(Modifier.width(with(density) { track.placed.trackW.toDp() }).fillMaxHeight()
             .onGloballyPositioned { state.track = it }
             .tabGestures(window, state, track, LocalHapticFeedback.current, with(density) { Space.s20.toPx() }) { menu = it }) {

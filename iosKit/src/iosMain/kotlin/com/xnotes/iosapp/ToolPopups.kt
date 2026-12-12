@@ -20,8 +20,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.xnotes.core.geometry.Pt
 import com.xnotes.core.model.PageEdge
 import com.xnotes.core.model.PageMargins
 import com.xnotes.core.model.PageNumbering
@@ -42,19 +45,27 @@ import com.xnotes.core.model.PagePattern
 import com.xnotes.core.model.PageStyle
 import com.xnotes.core.model.PageTemplates
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TapeMode
 import com.xnotes.core.model.TapePattern
 import com.xnotes.core.model.resolvedMargins
+import com.xnotes.core.model.resolvedPageColor
+import com.xnotes.core.pal.NightInk
+import com.xnotes.core.pal.Pen
+import com.xnotes.core.pal.Renderer
+import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.MarkupMode
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolConversions
+import com.xnotes.edit.PagedStrokeCapture
 import com.xnotes.iosapp.audio.AudioFiles
 import com.xnotes.iosapp.audio.Recording
 import com.xnotes.iosapp.home.FilePicker
 import com.xnotes.iosapp.ui.icons.StrokeIcons
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.kio.KFiles
+import com.xnotes.platform.ios.CgSurfaceFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,7 +76,15 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** A tool button: arms the tool, and a second tap on an armed tool with settings opens its popup, as on Android. */
 @Composable
@@ -78,22 +97,27 @@ internal fun ToolButton(editor: InkEditor, button: ToolbarButton, palette: Toolb
         Tool.IMAGE -> editor.popup == ToolPopup.IMAGE
         else -> tool == editor.tool
     }
-    Box {
-        ToolbarIcon(
-            button,
-            palette,
-            chosen = chosen,
-            iconOverride = if (tool == Tool.PEN) StrokeIcons.forTool(editor.tools.penStyle) else null,
-        ) {
-            if (tool == Tool.IMAGE) {
-                editor.popup = if (editor.popup == ToolPopup.IMAGE) null else ToolPopup.IMAGE
-            } else if (chosen && popup != null) {
-                editor.popup = if (editor.popup == popup) null else popup
-            } else {
-                editor.select(tool)
+    val iconOverride = if (tool == Tool.PEN) StrokeIcons.forTool(editor.tools.penStyle) else null
+    val bar = LocalBar.current
+    val ghostIcon = iconOverride ?: button.icon
+    GlidePiece(tool.id, ghost = { ToolbarIconGhost(ghostIcon, palette, bar, chosen, enabled = true) }) {
+        Box {
+            ToolbarIcon(
+                button,
+                palette,
+                chosen = chosen,
+                iconOverride = iconOverride,
+            ) {
+                if (tool == Tool.IMAGE) {
+                    editor.popup = if (editor.popup == ToolPopup.IMAGE) null else ToolPopup.IMAGE
+                } else if (chosen && popup != null) {
+                    editor.popup = if (editor.popup == popup) null else popup
+                } else {
+                    editor.select(tool)
+                }
             }
+            if (popup != null && editor.popup == popup) ToolPopupCard(editor, popup, palette)
         }
-        if (popup != null && editor.popup == popup) ToolPopupCard(editor, popup, palette)
     }
 }
 
@@ -108,19 +132,9 @@ internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
         val shownInk = if (chosen && custom != null) custom else baseInk
         val color = Color(shownInk.r, shownInk.g, shownInk.b)
         val label = text("ink_color") + " ${index + 1}"
-        Box {
+        GlidePiece("color-$index", ghost = {
             Box(
-                (if (bar.vertical) Modifier.size(bar.button, ToolbarSize.swatchSlot) else Modifier.size(ToolbarSize.swatchSlot, bar.button))
-                    .colorSource(drag, shownInk)
-                    .clickable(enabled = !editor.active, role = Role.Button) {
-                        if (chosen) {
-                            editor.popup = if (editor.popup == ToolPopup.COLOR) null else ToolPopup.COLOR
-                        } else {
-                            editor.tools.pickColor(index)
-                            editor.pdfInteraction?.recolorSelected(baseInk)
-                        }
-                    }
-                    .semantics { contentDescription = label; selected = chosen },
+                if (bar.vertical) Modifier.size(bar.button, ToolbarSize.swatchSlot) else Modifier.size(ToolbarSize.swatchSlot, bar.button),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -129,7 +143,30 @@ internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
                         .padding(Space.s4).clip(CircleShape).background(color),
                 )
             }
-            if (chosen && editor.popup == ToolPopup.COLOR) ToolPopupCard(editor, ToolPopup.COLOR, palette)
+        }) {
+            Box {
+                Box(
+                    (if (bar.vertical) Modifier.size(bar.button, ToolbarSize.swatchSlot) else Modifier.size(ToolbarSize.swatchSlot, bar.button))
+                        .colorSource(drag, shownInk)
+                        .clickable(enabled = !editor.active, role = Role.Button) {
+                            if (chosen) {
+                                editor.popup = if (editor.popup == ToolPopup.COLOR) null else ToolPopup.COLOR
+                            } else {
+                                editor.tools.pickColor(index)
+                                editor.pdfInteraction?.recolorSelected(baseInk)
+                            }
+                        }
+                        .semantics { contentDescription = label; selected = chosen },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.size(bar.swatch)
+                            .then(if (chosen) Modifier.border(ToolbarSize.swatchRing, color, CircleShape) else Modifier)
+                            .padding(Space.s4).clip(CircleShape).background(color),
+                    )
+                }
+                if (chosen && editor.popup == ToolPopup.COLOR) ToolPopupCard(editor, ToolPopup.COLOR, palette)
+            }
         }
     }
 }
@@ -138,7 +175,7 @@ internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
 private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarPalette) {
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
     val width = when (popup) {
-        ToolPopup.COLOR, ToolPopup.PEN -> 320.dp
+        ToolPopup.COLOR, ToolPopup.PEN, ToolPopup.HIGHLIGHTER, ToolPopup.TAPE -> 320.dp
         ToolPopup.SHAPE -> SHAPE_POPUP_WIDTH
         ToolPopup.TEXT_BOX -> 340.dp
         else -> MenuSize.popupWidth
@@ -170,6 +207,9 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
                         ModeChip("eraser_area", editor.tools.area, palette, style) { editor.tools.setArea(true) }
                     }
                     WidthSlider("eraser_size", editor.tools.width(Tool.ERASER), ToolConversions.widthRange(Tool.ERASER), palette, style) { editor.tools.setWidth(Tool.ERASER, it) }
+                    SwitchRow("caption_scale", editor.tools.eraserScale, !editor.active, palette, style) {
+                        editor.tools.setEraserScale(!editor.tools.eraserScale)
+                    }
                     SwitchRow("eraser_auto_return", editor.tools.eraserAutoReturn, !editor.active, palette, style) {
                         editor.tools.setEraserAutoReturn(!editor.tools.eraserAutoReturn)
                     }
@@ -222,6 +262,11 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
 @Composable
 private fun PenPopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
     val activePen = editor.tools.penStyle
+    val cfg = editor.tools.config(activePen, editor.dark)
+    fun update(change: ToolConfig.() -> ToolConfig) = editor.tools.updateStroke(activePen, change)
+    val hasPressure = activePen == Tool.PEN || activePen == Tool.CALLIGRAPHY || activePen == Tool.SPEED || activePen == Tool.TAPER
+    val hasGlow = activePen != Tool.DASHED
+
     BasicText(text("brush_style"), Modifier.padding(top = Space.s4, bottom = Space.s4), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
     val rows = listOf(
         listOf(Tool.PEN to "brush_regular", Tool.DASHED to "brush_dashed", Tool.CALLIGRAPHY to "brush_calligraphy"),
@@ -233,55 +278,343 @@ private fun PenPopupSection(editor: InkEditor, palette: ToolbarPalette, style: T
                 ModeChip(key, activePen == brush, palette, style) {
                     editor.tools.setPenStyle(brush)
                     editor.select(brush)
+                    editor.popup = ToolPopup.PEN
                 }
             }
         }
     }
-    WidthSlider("tool_width", editor.tools.width(activePen), ToolConversions.widthRange(activePen), palette, style) {
+    StrokePreviewCard(activePen, cfg, editor, palette)
+    ToolColourRow(editor, cfg.colorOverride, palette, style) { picked -> update { copy(colorOverride = picked) } }
+    WidthSlider("tool_width", cfg.baseWidth, ToolConversions.widthRange(activePen), palette, style) {
         editor.tools.setWidth(activePen, it)
     }
-    SwitchRow("pen_shape_snap", editor.tools.shapeSnap, !editor.active, palette, style) {
-        editor.tools.setShapeSnap(!editor.tools.shapeSnap)
+    if (activePen == Tool.DASHED) {
+        PercentSlider(text("caption_dash"), cfg.dashLength, 2, 40, palette, style, unit = "") {
+            update { copy(dashLength = it.toDouble()) }
+        }
+        PercentSlider(text("caption_gap"), cfg.dashGap, 2, 40, palette, style, unit = "") {
+            update { copy(dashGap = it.toDouble()) }
+        }
     }
-    SwitchRow("pen_neon", editor.tools.neon, !editor.active, palette, style) {
-        editor.tools.setNeon(!editor.tools.neon)
+    PopupRule(palette)
+    if (hasPressure) {
+        SwitchRow("caption_pressure", cfg.pressureEnabled, !editor.active, palette, style) {
+            update { copy(pressureEnabled = !cfg.pressureEnabled) }
+        }
+        if (cfg.pressureEnabled) {
+            PercentSlider(
+                label = text("caption_sensitivity"),
+                percent = ToolConversions.minFactorToSensitivity(cfg.pressureMinFactor),
+                min = 0,
+                max = 100,
+                palette = palette,
+                style = style,
+                unit = "",
+            ) { update { copy(pressureMinFactor = ToolConversions.sensitivityToMinFactor(it.toDouble())) } }
+        }
     }
-    SwitchRow("pen_stabilize", editor.tools.stabilize, !editor.active, palette, style) {
-        editor.tools.setStabilize(!editor.tools.stabilize)
-    }
-    SwitchRow("pen_opacity_toggle", editor.tools.opacityEnabled, !editor.active, palette, style) {
-        editor.tools.setOpacityEnabled(!editor.tools.opacityEnabled)
-    }
-    if (editor.tools.opacityEnabled) {
+    if (activePen == Tool.CALLIGRAPHY) {
         PercentSlider(
-            label = text("pen_opacity"),
-            percent = editor.tools.opacity * 100.0,
-            min = (ToolConfig.OPACITY_MIN * 100.0).roundToInt(),
+            label = text("caption_multiplier"),
+            percent = ToolConversions.directionStrengthToMultiplier(cfg.directionStrength),
+            min = 1,
+            max = 5,
+            palette = palette,
+            style = style,
+            unit = "",
+        ) { update { copy(directionStrength = ToolConversions.multiplierToDirectionStrength(it.toDouble())) } }
+    }
+    if (activePen == Tool.SPEED) {
+        PercentSlider(
+            label = text("caption_thinning"),
+            percent = ToolConversions.strengthToSpeed(cfg.speedStrength),
+            min = 0,
             max = 100,
             palette = palette,
             style = style,
-        ) { editor.tools.setOpacity(it / 100.0) }
+            unit = "",
+        ) { update { copy(speedStrength = ToolConversions.speedToStrength(it.toDouble())) } }
+        PercentSlider(
+            label = text("caption_smoothing"),
+            percent = ToolConversions.blurToSmoothing(cfg.speedSmoothing),
+            min = 0,
+            max = 100,
+            palette = palette,
+            style = style,
+            unit = "",
+        ) { update { copy(speedSmoothing = ToolConversions.smoothingToBlur(it.toDouble())) } }
+        PercentSlider(
+            label = text("caption_top_speed"),
+            percent = ToolConversions.dpPerMsToTopSpeed(cfg.speedTop),
+            min = 0,
+            max = 100,
+            palette = palette,
+            style = style,
+            unit = "",
+        ) { update { copy(speedTop = ToolConversions.topSpeedToDpPerMs(it.toDouble())) } }
+    }
+    if (activePen == Tool.TAPER) {
+        PercentSlider(
+            label = text("caption_tip_width"),
+            percent = cfg.taperMinFactor * 100.0,
+            min = 0,
+            max = 100,
+            palette = palette,
+            style = style,
+        ) { update { copy(taperMinFactor = it / 100.0) } }
+    }
+    SwitchRow("caption_stabilization", cfg.stabilize, !editor.active, palette, style) {
+        update { copy(stabilize = !cfg.stabilize) }
+    }
+    if (cfg.stabilize) {
+        PercentSlider(
+            label = text("caption_strength"),
+            percent = ToolConversions.trailToStrength(cfg.stabilizeTrail),
+            min = 0,
+            max = 100,
+            palette = palette,
+            style = style,
+            unit = "",
+        ) { update { copy(stabilizeTrail = ToolConversions.strengthToTrail(it.toDouble())) } }
+        PercentSlider(
+            label = text("caption_crossover"),
+            percent = ToolConversions.dpPerSToCrossover(cfg.stabilizeCrossover),
+            min = 0,
+            max = 100,
+            palette = palette,
+            style = style,
+            unit = "",
+        ) { update { copy(stabilizeCrossover = ToolConversions.crossoverToDpPerS(it.toDouble())) } }
+    }
+    PopupRule(palette)
+    SwitchRow("pen_shape_snap", editor.tools.shapeSnap, !editor.active, palette, style) {
+        editor.tools.setShapeSnap(!editor.tools.shapeSnap)
+    }
+    if (!(hasGlow && cfg.neon)) {
+        SwitchRow("pen_opacity_toggle", cfg.opacityEnabled, !editor.active, palette, style) {
+            update { copy(opacityEnabled = !cfg.opacityEnabled) }
+        }
+        if (cfg.opacityEnabled) {
+            PercentSlider(
+                label = text("pen_opacity"),
+                percent = cfg.opacity * 100.0,
+                min = (ToolConfig.OPACITY_MIN * 100.0).roundToInt(),
+                max = 100,
+                palette = palette,
+                style = style,
+            ) { update { copy(opacity = it / 100.0) } }
+        }
+    }
+    if (hasGlow) {
+        SwitchRow("pen_neon", cfg.neon, !editor.active, palette, style) {
+            update { copy(neon = !cfg.neon) }
+        }
+        if (cfg.neon) {
+            PercentSlider(
+                label = text("caption_glow_intensity"),
+                percent = ToolConversions.neonStrengthToIntensity(cfg.neonStrength),
+                min = 0,
+                max = 100,
+                palette = palette,
+                style = style,
+                unit = "",
+            ) { update { copy(neonStrength = ToolConversions.intensityToNeonStrength(it.toDouble())) } }
+        }
+    }
+    SwitchRow("caption_scale", cfg.scale, !editor.active, palette, style) {
+        update { copy(scale = !cfg.scale) }
     }
 }
 
 @Composable
 private fun HighlighterPopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    WidthSlider("tool_width", editor.tools.width(Tool.HIGHLIGHTER), ToolConversions.widthRange(Tool.HIGHLIGHTER), palette, style) {
+    val cfg = editor.tools.config(Tool.HIGHLIGHTER, editor.dark)
+    fun update(change: ToolConfig.() -> ToolConfig) = editor.tools.updateStroke(Tool.HIGHLIGHTER, change)
+    StrokePreviewCard(Tool.HIGHLIGHTER, cfg, editor, palette)
+    ToolColourRow(editor, cfg.colorOverride, palette, style) { picked -> update { copy(colorOverride = picked) } }
+    WidthSlider("tool_width", cfg.baseWidth, ToolConversions.widthRange(Tool.HIGHLIGHTER), palette, style) {
         editor.tools.setWidth(Tool.HIGHLIGHTER, it)
     }
     PercentSlider(
         label = text("markup_intensity"),
-        percent = editor.tools.highlighterAlpha * 100.0,
+        percent = cfg.highlighterAlpha * 100.0,
         min = 10,
         max = 100,
         palette = palette,
         style = style,
-    ) { editor.tools.setHighlighterAlpha(it / 100.0) }
-    SwitchRow("pen_shape_snap", editor.tools.shapeSnap, !editor.active && !editor.tools.highlighterStraight, palette, style) {
-        editor.tools.setShapeSnap(!editor.tools.shapeSnap)
+    ) { update { copy(highlighterAlpha = it / 100.0) } }
+    PopupRule(palette)
+    SwitchRow("highlighter_straight", cfg.straightLine, !editor.active, palette, style) {
+        update { copy(straightLine = !cfg.straightLine) }
     }
-    SwitchRow("highlighter_straight", editor.tools.highlighterStraight, !editor.active, palette, style) {
-        editor.tools.setHighlighterStraight(!editor.tools.highlighterStraight)
+    if (!cfg.straightLine) {
+        SwitchRow("caption_stabilization", cfg.stabilize, !editor.active, palette, style) {
+            update { copy(stabilize = !cfg.stabilize) }
+        }
+        if (cfg.stabilize) {
+            PercentSlider(
+                label = text("caption_strength"),
+                percent = ToolConversions.trailToStrength(cfg.stabilizeTrail),
+                min = 0,
+                max = 100,
+                palette = palette,
+                style = style,
+                unit = "",
+            ) { update { copy(stabilizeTrail = ToolConversions.strengthToTrail(it.toDouble())) } }
+            PercentSlider(
+                label = text("caption_crossover"),
+                percent = ToolConversions.dpPerSToCrossover(cfg.stabilizeCrossover),
+                min = 0,
+                max = 100,
+                palette = palette,
+                style = style,
+                unit = "",
+            ) { update { copy(stabilizeCrossover = ToolConversions.crossoverToDpPerS(it.toDouble())) } }
+        }
+        SwitchRow("pen_shape_snap", editor.tools.shapeSnap, !editor.active, palette, style) {
+            editor.tools.setShapeSnap(!editor.tools.shapeSnap)
+        }
+    }
+    PopupRule(palette)
+    SwitchRow("caption_inverse", cfg.highlighterInverse, !editor.active, palette, style) {
+        update { copy(highlighterInverse = !cfg.highlighterInverse) }
+    }
+    SwitchRow("caption_scale", cfg.scale, !editor.active, palette, style) {
+        update { copy(scale = !cfg.scale) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ToolColourRow(
+    editor: InkEditor,
+    chosen: Rgba?,
+    palette: ToolbarPalette,
+    style: TextStyle,
+    onPick: (Rgba?) -> Unit,
+) {
+    BasicText(text("caption_colour"), Modifier.padding(top = Space.s6, bottom = Space.s2), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
+    FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.padding(end = Space.s6)) {
+            ModeChip("default_choice", chosen == null, palette, style) { onPick(null) }
+        }
+        SwatchDots(editor, chosen, palette) { onPick(it) }
+    }
+}
+
+@Composable
+private fun StrokePreviewCard(tool: Tool, config: ToolConfig, editor: InkEditor, palette: ToolbarPalette) {
+    val density = LocalDensity.current.density
+    val paper = remember(editor.dark, editor.panels.page, editor.revision) {
+        editor.session.canvas?.background?.paperColor
+            ?: editor.session.note?.let { doc ->
+                val page = editor.panels.page ?: doc.pages.firstOrNull()
+                val isPdf = page?.pdfPage != null
+                page?.resolvedPageColor(doc, if (editor.dark && !isPdf) black else white)
+            }
+            ?: if (editor.dark) black else white
+    }
+    val zoom = remember(editor.zoomPercent) { editor.dropSpace?.zoom ?: 1.0 }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val shape = RoundedCornerShape(Space.s8)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = Space.s6)
+            .height(56.dp)
+            .clip(shape)
+            .background(Color(paper.r, paper.g, paper.b))
+            .border(MenuSize.hairline, palette.border, shape)
+            .onSizeChanged { size = it },
+    ) {
+        if (size.width > 0 && size.height > 0) {
+            val image = remember(tool, config, paper, zoom, size, density, editor.dark) {
+                StrokePreviewRender.render(tool, config, paper, zoom, size.width, size.height, density.toDouble(), editor.dark)
+            }
+            Image(image, text("stroke_preview"), Modifier.fillMaxSize())
+        }
+    }
+}
+
+private object StrokePreviewRender {
+    private const val POINTS = 120
+    private const val FIT = 0.55
+    private const val FAINTEST = 1.5
+    private const val SLOW = 0.05
+    private const val FAST = 0.7
+
+    fun render(tool: Tool, config: ToolConfig, paper: Rgba, zoom: Double, w: Int, h: Int, density: Double, dark: Boolean): ImageBitmap {
+        val surface = CgSurfaceFactory.create(w, h)
+        try {
+            surface.fill(paper)
+            val r = surface.renderer(nightInk = NightInk.enabled(dark, paper))
+            val natural = if (config.scale && zoom.isFinite() && zoom > 0.0) zoom else 1.0
+            val width = config.baseWidth.coerceAtLeast(0.1)
+            val s = min(max(natural, FAINTEST / width), FIT * h / width)
+            r.scale(s, s)
+            val cw = w / s
+            val ch = h / s
+            val dp = density / s
+            val straight = tool == Tool.HIGHLIGHTER && config.straightLine
+            if (tool == Tool.HIGHLIGHTER) paintWords(r, cw, ch, dp, paper)
+            val stroke = Stroke(
+                tool,
+                config.copy(scale = true),
+                samples(tool, config.baseWidth, cw, ch, dp, straight).toMutableList(),
+                speedScale = 1.0 / dp,
+                straight = straight,
+                smoothScale = PagedStrokeCapture.smoothScaleFor(s),
+            )
+            stroke.paint(r)
+            return surface.image().bitmap()
+        } finally {
+            surface.recycle()
+        }
+    }
+
+    private fun samples(tool: Tool, width: Double, cw: Double, ch: Double, dp: Double, straight: Boolean): List<Sample> {
+        val pad = (16 * dp + width / 2).coerceAtMost(cw * 0.25)
+        val left = pad
+        val right = cw - pad
+        val cy = ch / 2
+        if (straight) return listOf(Sample(left, cy, 1.0, 0.0), Sample(right, cy, 1.0, 300.0))
+        val room = (ch / 2 - width / 2 - 5 * dp).coerceAtLeast(0.0)
+        val amp = if (tool == Tool.HIGHLIGHTER) min(room, 1.5 * dp) else min(room, ch * 0.27)
+        val turns = if (tool == Tool.SPEED) 2.2 else 1.2
+        val lightest = if (tool == Tool.SPEED) 0.55 else 0.2
+        val out = ArrayList<Sample>(POINTS)
+        var t = 0.0
+        var px = 0.0
+        var py = 0.0
+        for (i in 0 until POINTS) {
+            val u = i / (POINTS - 1.0)
+            val x = left + u * (right - left)
+            val phase = 2 * PI * turns * u
+            val y = cy + amp * cos(phase) * (1 - 0.2 * u)
+            if (i > 0) {
+                val speed = SLOW + (FAST - SLOW) * abs(sin(phase)).pow(3)
+                t += hypot(x - px, y - py) / dp / speed
+            }
+            val pressure = lightest + (1 - lightest) * (0.5 - 0.5 * cos(2 * PI * u)).pow(0.7)
+            out += Sample(x, y, pressure, t)
+            px = x
+            py = y
+        }
+        return out
+    }
+
+    private fun paintWords(r: Renderer, cw: Double, ch: Double, dp: Double, paper: Rgba) {
+        val ink = (if (paper.luminance() > 0.5) Rgba(0, 0, 0) else Rgba(255, 255, 255)).withAlpha(190)
+        val shares = doubleArrayOf(0.16, 0.26, 0.10, 0.22, 0.14)
+        val pad = 22 * dp
+        val gap = 7 * dp
+        val usable = cw - 2 * pad - gap * (shares.size - 1)
+        var x = pad
+        for (share in shares) {
+            val len = usable * share / shares.sum()
+            r.strokePolyline(listOf(Pt(x, ch / 2), Pt(x + len, ch / 2)), Pen(ink, 2.5 * dp, cosmetic = false))
+            x += len + gap
+        }
     }
 }
 
@@ -292,6 +625,7 @@ private fun TapePopupSection(editor: InkEditor, palette: ToolbarPalette, style: 
         ModeChip("tape_rect", editor.tools.tapeMode == TapeMode.RECTANGLE, palette, style) { editor.tools.setTapeMode(TapeMode.RECTANGLE) }
         ModeChip("tape_freehand", editor.tools.tapeMode == TapeMode.FREEHAND, palette, style) { editor.tools.setTapeMode(TapeMode.FREEHAND) }
     }
+    ToolColourRow(editor, editor.tools.tapeColorOverride, palette, style) { editor.tools.setTapeColorOverride(it) }
     BasicText(text("tape_pattern"), Modifier.padding(top = Space.s4, bottom = Space.s2), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
     Row(Modifier.fillMaxWidth().padding(vertical = Space.s2), horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
         ModeChip("tape_solid", editor.tools.tapePattern == TapePattern.SOLID, palette, style) { editor.tools.setTapePattern(TapePattern.SOLID) }
@@ -304,6 +638,9 @@ private fun TapePopupSection(editor: InkEditor, palette: ToolbarPalette, style: 
     if (editor.tools.tapeMode != TapeMode.RECTANGLE) {
         WidthSlider("tool_width", editor.tools.width(Tool.TAPE), ToolConversions.widthRange(Tool.TAPE), palette, style) {
             editor.tools.setWidth(Tool.TAPE, it)
+        }
+        SwitchRow("caption_scale", editor.tools.tapeScale, !editor.active, palette, style) {
+            editor.tools.setTapeScale(!editor.tools.tapeScale)
         }
     }
     Row(Modifier.fillMaxWidth().padding(top = Space.s8), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
@@ -483,7 +820,7 @@ private fun ChannelSlider(label: String, value: Int, palette: ToolbarPalette, st
 
 @Composable
 private fun PopupRule(palette: ToolbarPalette) {
-    Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
+    Box(Modifier.fillMaxWidth().padding(vertical = Space.s6).height(MenuSize.hairline).background(palette.border))
 }
 
 @Composable
@@ -596,7 +933,10 @@ internal fun PercentSlider(
     val shown = percent.roundToInt().coerceIn(min, max)
     val span = (max - min).coerceAtLeast(1)
     val fraction = ((shown - min).toFloat() / span).coerceIn(0f, 1f)
-    BasicText("$label  $shown$unit", Modifier.padding(top = Space.s8).clearAndSetSemantics {}, style = style)
+    Row(Modifier.fillMaxWidth().padding(top = Space.s8).clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        BasicText(label, style = style)
+        BasicText("$shown$unit", style = style.copy(fontSize = TextSize.body, fontWeight = FontWeight.Medium))
+    }
     ElasticSliderTrack(
         fraction = fraction,
         trackColor = palette.fill,
@@ -625,7 +965,10 @@ private fun WidthSlider(label: String, value: Double, range: ClosedFloatingPoint
     val name = text(label)
     val span = (range.endInclusive - range.start).coerceAtLeast(1e-6)
     val fraction = ((value - range.start) / span).toFloat().coerceIn(0f, 1f)
-    BasicText("$name  $number", Modifier.padding(top = Space.s8).clearAndSetSemantics {}, style = style)
+    Row(Modifier.fillMaxWidth().padding(top = Space.s8).clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        BasicText(name, style = style)
+        BasicText(number, style = style.copy(fontSize = TextSize.body, fontWeight = FontWeight.Medium))
+    }
     ElasticSliderTrack(
         fraction = fraction,
         trackColor = palette.fill,

@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -44,8 +45,10 @@ internal fun FormatBar(surface: TextSurface, palette: ToolbarPalette) {
     var dialog by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().background(palette.menu)) {
         Spacer(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
+            val scroll = rememberScrollState()
+            val overscroll = rememberSpringOverscrollEffect(vertical = false, scrollState = scroll)
+            Row(Modifier.horizontalScroll(scroll, overscrollEffect = overscroll), verticalAlignment = Alignment.CenterVertically) {
                 FormatButtons(surface, palette) { dialog = true }
             }
         }

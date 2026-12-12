@@ -83,6 +83,92 @@ class ToolSettingsTest {
         assertEquals(ToolDefaults.configFor(Tool.LASSO), again.config(Tool.LASSO, dark = false))
     }
 
+    @Test fun perPenCalligraphyPressureMultiplierAndStrokeOptionsPersistIndependently() {
+        val tools = ToolSettings(store)
+        tools.updateStroke(Tool.CALLIGRAPHY) {
+            copy(
+                baseWidth = 9.0,
+                pressureEnabled = false,
+                pressureMinFactor = 0.25,
+                directionStrength = 0.75,
+                stabilize = true,
+                stabilizeTrail = 12.0,
+                stabilizeCrossover = 120.0,
+                neon = true,
+                neonStrength = 0.85,
+                opacityEnabled = true,
+                opacity = 0.65,
+                scale = false,
+                colorOverride = Rgba(12, 34, 56),
+            )
+        }
+        tools.updateStroke(Tool.SPEED) { copy(speedStrength = 0.5, speedSmoothing = 0.8, speedTop = 0.9) }
+        tools.updateStroke(Tool.TAPER) { copy(taperMinFactor = 0.2) }
+        tools.updateStroke(Tool.DASHED) { copy(dashLength = 16.0, dashGap = 6.0) }
+        tools.updateStroke(Tool.HIGHLIGHTER) { copy(highlighterInverse = true, scale = false, stabilize = true) }
+        tools.setEraserScale(false)
+        tools.setTapeScale(false)
+        tools.setTapeColorOverride(Rgba(77, 88, 99))
+
+        val again = ToolSettings(store)
+        val cal = again.config(Tool.CALLIGRAPHY, dark = false)
+        assertEquals(9.0, cal.baseWidth)
+        assertFalse(cal.pressureEnabled)
+        assertEquals(0.25, cal.pressureMinFactor, 1e-9)
+        assertEquals(0.75, cal.directionStrength, 1e-9)
+        assertTrue(cal.stabilize)
+        assertEquals(12.0, cal.stabilizeTrail, 1e-9)
+        assertEquals(120.0, cal.stabilizeCrossover, 1e-9)
+        assertTrue(cal.neon)
+        assertEquals(0.85, cal.neonStrength, 1e-9)
+        assertTrue(cal.opacityEnabled)
+        assertEquals(0.65, cal.opacity, 1e-9)
+        assertFalse(cal.scale)
+        assertEquals(Rgba(12, 34, 56), cal.colorOverride)
+        assertEquals(Rgba(12, 34, 56), cal.rgba)
+
+        // Regular pen remains independent of calligraphy edits.
+        val pen = again.config(Tool.PEN, dark = false)
+        assertTrue(pen.pressureEnabled)
+        assertFalse(pen.stabilize)
+        assertFalse(pen.neon)
+        assertTrue(pen.scale)
+        assertNull(pen.colorOverride)
+
+        val speed = again.config(Tool.SPEED, dark = false)
+        assertEquals(0.5, speed.speedStrength, 1e-9)
+        assertEquals(0.8, speed.speedSmoothing, 1e-9)
+        assertEquals(0.9, speed.speedTop, 1e-9)
+        assertEquals(0.2, again.config(Tool.TAPER, dark = false).taperMinFactor, 1e-9)
+        val dashed = again.config(Tool.DASHED, dark = false)
+        assertEquals(16.0, dashed.dashLength, 1e-9)
+        assertEquals(6.0, dashed.dashGap, 1e-9)
+        val hl = again.config(Tool.HIGHLIGHTER, dark = false)
+        assertTrue(hl.highlighterInverse && hl.stabilize)
+        assertFalse(hl.scale)
+        assertFalse(again.config(Tool.ERASER, dark = false).scale)
+        val tape = again.config(Tool.TAPE, dark = false)
+        assertFalse(tape.scale)
+        assertEquals(Rgba(77, 88, 99), tape.rgba)
+        assertEquals(Rgba(77, 88, 99), tape.colorOverride)
+    }
+
+    @Test fun legacySharedPenKeysMigrateOnRead() {
+        store.setDouble(8.0, "width.calligraphy")
+        store.setBool(true, "penNeon")
+        store.setBool(true, "penStabilize")
+        store.setBool(true, "highlighterStraight")
+        store.setDouble(0.55, "highlighterAlpha")
+
+        val migrated = ToolSettings(store)
+        val cal = migrated.config(Tool.CALLIGRAPHY, dark = false)
+        assertEquals(8.0, cal.baseWidth)
+        assertTrue(cal.neon && cal.stabilize)
+        val hl = migrated.config(Tool.HIGHLIGHTER, dark = false)
+        assertTrue(hl.straightLine)
+        assertEquals(0.55, hl.highlighterAlpha, 1e-9)
+    }
+
     @Test fun aStrokeTakesThePickedInkAndWidthAndThePencilPaletteOpensTheToolsPopup() {
         fs.createDirectories(root / "Documents")
         val path = root / "Documents" / "ink.xnote"

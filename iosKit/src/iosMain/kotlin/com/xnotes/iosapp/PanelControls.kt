@@ -45,8 +45,12 @@ import okio.use
 /** One button for the whole side panel; a canvas shows it as its layers. */
 @Composable
 internal fun PanelActions(editor: InkEditor, palette: ToolbarPalette) {
-    ToolbarIcon(if (editor.session.note == null) ToolbarButton.LAYERS else ToolbarButton.PAGES, palette,
-        chosen = editor.panels.shown != null, enabled = !editor.active) { editor.panels.toggle() }
+    val isCanvas = editor.session.note == null
+    val button = if (isCanvas) ToolbarButton.LAYERS else ToolbarButton.PAGES
+    val key = if (isCanvas) "layers" else "pages"
+    GlideIcon(button, key, palette, chosen = editor.panels.shown != null, enabled = !editor.active) {
+        editor.panels.toggle()
+    }
 }
 
 /** Keep the overlay independent of the drawing surface. Very narrow panes still need room to pan. */

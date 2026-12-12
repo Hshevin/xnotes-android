@@ -1,20 +1,8 @@
 package com.xnotes.iosapp
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import com.xnotes.core.tabs.TabStrip
 import com.xnotes.core.util.DocumentKind
-import com.xnotes.iosapp.ui.theme.*
 import com.xnotes.kio.KFiles
 import com.xnotes.storage.lite.LiteOpen
 import com.xnotes.storage.lite.LiteStore
@@ -44,7 +32,6 @@ internal class DocumentTabs(
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
     private val root: Path = IosStorageLocations.documents,
 ) {
-    val toolbar = TabToolbarPositions()
     private val key = "scene.$scene.tabs"
     private var serial = 0L
     private var files by mutableStateOf(load().associateBy { ++serial })
@@ -205,58 +192,5 @@ internal class DocumentTabs(
         strip = strip.retain { it in files }
         closed = closed.mapNotNull(::moved).filterNot { it.path in owner }.distinctBy { it.path }
         persist()
-    }
-}
-
-/** Keep coordinates only. No view or editor from the outgoing session survives a switch. */
-internal class TabToolbarPositions {
-    val current = mutableMapOf<ToolbarButton, Float>()
-    var previous = emptyMap<ToolbarButton, Float>()
-    fun capture() { previous = current.toMap() }
-}
-
-internal val LocalToolbarMotion = staticCompositionLocalOf<TabToolbarMotion?> { null }
-
-internal class TabToolbarMotion(val positions: TabToolbarPositions) {
-    val before = positions.previous
-    val fraction = Animatable(if (before.isEmpty()) 1f else 0f)
-    var origin = 0f
-
-    fun button(key: ToolbarButton) = Modifier.onGloballyPositioned {
-        positions.current[key] = it.positionInRoot().x
-    }.graphicsLayer {
-        val start = before[key]
-        val end = positions.current[key]
-        if (start == null) alpha = fraction.value
-        else if (end != null) translationX = (start - end) * (1f - fraction.value)
-    }
-}
-
-@Composable
-internal fun TabToolbar(positions: TabToolbarPositions?, palette: ToolbarPalette, content: @Composable () -> Unit) {
-    if (positions == null) return content()
-    val motion = remember(positions) { TabToolbarMotion(positions) }
-    DisposableEffect(positions) {
-        positions.previous = emptyMap()
-        onDispose { positions.current.clear() }
-    }
-    var outgoing by remember(motion) { mutableStateOf(emptyMap<ToolbarButton, Float>()) }
-    LaunchedEffect(motion) {
-        if (motion.before.isEmpty()) return@LaunchedEffect
-        withFrameNanos { }
-        outgoing = motion.before.filterKeys { it !in positions.current }
-        motion.fraction.animateTo(1f, tween(220))
-        outgoing = emptyMap()
-    }
-    Box(Modifier.fillMaxWidth().clipToBounds().onGloballyPositioned { motion.origin = it.positionInRoot().x }) {
-        CompositionLocalProvider(LocalToolbarMotion provides motion, content = content)
-        for ((button, x) in outgoing) {
-            Box(Modifier.size(ToolbarSize.button).align(Alignment.CenterStart).graphicsLayer {
-                translationX = x - motion.origin
-                alpha = 1f - motion.fraction.value
-            }, contentAlignment = Alignment.Center) {
-                Image(button.icon, null, Modifier.size(ToolbarSize.icon), colorFilter = ColorFilter.tint(palette.secondary))
-            }
-        }
     }
 }

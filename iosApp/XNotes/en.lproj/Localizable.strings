@@ -1357,3 +1357,17 @@
 "recording_recovery_kept" = "An unfinished recording was kept. Open Recording recovery to restore or discard it.";
 "recording_recovery_restore" = "Restore recording";
 "recording_recovery_keep" = "Keep for later";
+
+"stroke_preview" = "Stroke preview";
+"caption_pressure" = "Pressure";
+"caption_sensitivity" = "Sensitivity";
+"caption_multiplier" = "Multiplier";
+"caption_thinning" = "Thinning";
+"caption_smoothing" = "Smoothing";
+"caption_top_speed" = "Top speed";
+"caption_tip_width" = "Tip width percentage";
+"caption_stabilization" = "Stabilization";
+"caption_strength" = "Strength";
+"caption_crossover" = "Crossover";
+"caption_scale" = "Scale with zoom";
+"caption_inverse" = "Lighten on dark pages";

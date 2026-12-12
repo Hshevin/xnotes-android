@@ -151,16 +151,30 @@ private fun DocumentsHome(sceneId: String) {
                 }
                 val perPane = window.split && !window.singleBar
                 val look = AppPreferences.toolbarLook
+                val sharedGlide = remember(window) { BarGlide() }
+                val paneGlides = remember(window) { HashMap<Int, BarGlide>() }
+                if (!perPane && window.focused.editor == null) SideEffect { sharedGlide.clear() }
                 ToolbarAround(
                     if (perPane || window.focused.editor == null) ToolbarLook() else look, Modifier.weight(1f).fillMaxWidth(),
-                    bar = { if (!perPane) WorkspaceToolbar(window, window.focused, nameStyle, dark) },
+                    bar = {
+                        if (!perPane) CompositionLocalProvider(LocalBarGlide provides sharedGlide) {
+                            WorkspaceToolbar(window, window.focused, nameStyle, dark)
+                        }
+                    },
                 ) {
                     Box(Modifier.onGloballyPositioned { tabDrag.panes = it.boundsInWindow() }) {
                         PaneLayout(window, palette) { pane ->
                             val editor = pane.editor
+                            val slot = window.panes.indexOf(pane).coerceAtLeast(0)
+                            val paneGlide = paneGlides.getOrPut(slot) { BarGlide() }
+                            if (perPane && editor == null) SideEffect { paneGlide.clear() }
                             ToolbarAround(
                                 if (perPane && editor != null) look else ToolbarLook(), Modifier.fillMaxSize(),
-                                bar = { if (perPane) WorkspaceToolbar(window, pane, nameStyle, dark) },
+                                bar = {
+                                    if (perPane) CompositionLocalProvider(LocalBarGlide provides paneGlide) {
+                                        WorkspaceToolbar(window, pane, nameStyle, dark)
+                                    }
+                                },
                             ) {
                                 Column {
                                     if (editor != null) key(editor) { Viewer(window, pane, editor, dark, nameStyle) }

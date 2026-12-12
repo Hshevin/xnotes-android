@@ -51,9 +51,27 @@ internal object SliderSpringMath {
     }
 
     /**
-     * Computes visual overshoot in px given the raw pointer [xPx] and the settled [clampedFraction]
-     * along `[leftPx, rightPx]`. Handles both dragging past the track ends and hitting a dynamic
-     * model limit (such as paired crop margins or discrete stops).
+     * Visual overshoot strictly past the physical track ends `[leftPx, rightPx]`. Always zero
+     * while the pointer stays within the track so discrete step quantization never jitters the rail.
+     */
+    fun endOvershootPx(
+        xPx: Float,
+        leftPx: Float,
+        rightPx: Float,
+        maxOvershootPx: Float,
+    ): Float {
+        val excess = when {
+            xPx < leftPx -> xPx - leftPx
+            xPx > rightPx -> xPx - rightPx
+            else -> 0f
+        }
+        return rubberBandPx(excess, maxOvershootPx)
+    }
+
+    /**
+     * Computes visual thumb overshoot in px given the raw pointer [xPx] and the settled
+     * [clampedFraction] along `[leftPx, rightPx]`. Handles dragging past the track ends as well as
+     * hitting a dynamic internal limit while ignoring normal discrete-step rounding within [stepPx].
      */
     fun overshootPx(
         xPx: Float,
@@ -61,12 +79,17 @@ internal object SliderSpringMath {
         leftPx: Float,
         rightPx: Float,
         maxOvershootPx: Float,
+        stepPx: Float = 0f,
     ): Float {
+        if (xPx < leftPx) return rubberBandPx(xPx - leftPx, maxOvershootPx)
+        if (xPx > rightPx) return rubberBandPx(xPx - rightPx, maxOvershootPx)
         val settledX = leftPx + (rightPx - leftPx) * clampedFraction.coerceIn(0f, 1f)
-        val excess = when {
-            xPx < leftPx -> xPx - leftPx
-            xPx > rightPx -> xPx - rightPx
-            else -> xPx - settledX
+        val rawExcess = xPx - settledX
+        val excess = if (stepPx > 0f) {
+            val mag = abs(rawExcess)
+            if (mag <= stepPx) 0f else sign(rawExcess) * (mag - stepPx)
+        } else {
+            rawExcess
         }
         return rubberBandPx(excess, maxOvershootPx)
     }
@@ -113,6 +136,7 @@ internal fun ElasticSliderTrack(
 
     val animFraction = remember { Animatable(clamped) }
     val animOvershootPx = remember { Animatable(0f) }
+    val animEndOvershootPx = remember { Animatable(0f) }
     var dragging by remember { mutableStateOf(false) }
     var movedDuringDrag by remember { mutableStateOf(false) }
     var rawPointerX by remember { mutableStateOf<Float?>(null) }
@@ -121,17 +145,21 @@ internal fun ElasticSliderTrack(
 
     // Reactive visual sync: snaps 1:1 while actively dragging (with smooth rubber-band overshoot past limits),
     // and springs naturally back to the resting limit upon release or tap.
-    LaunchedEffect(clamped, dragging, movedDuringDrag, rawPointerX) {
+    LaunchedEffect(clamped, dragging, movedDuringDrag, rawPointerX, rangeInfo.steps) {
         val x = rawPointerX
         if (dragging && x != null) {
-            val overshoot = SliderSpringMath.overshootPx(x, clamped, trackLeftPx, trackRightPx, maxOvershootPx)
+            val stepPx = if (rangeInfo.steps > 0) (trackRightPx - trackLeftPx) / (rangeInfo.steps + 1) else 0f
+            val overshoot = SliderSpringMath.overshootPx(x, clamped, trackLeftPx, trackRightPx, maxOvershootPx, stepPx)
+            val endOvershoot = SliderSpringMath.endOvershootPx(x, trackLeftPx, trackRightPx, maxOvershootPx)
             if (movedDuringDrag) {
                 animFraction.snapTo(clamped)
                 animOvershootPx.snapTo(overshoot)
+                animEndOvershootPx.snapTo(endOvershoot)
             } else {
                 // Initial tap down: glide smoothly to the tapped point instead of teleporting.
                 launch { animFraction.animateTo(clamped, animationSpec = sliderReleaseSpring()) }
                 launch { animOvershootPx.animateTo(overshoot, animationSpec = sliderReleaseSpring()) }
+                launch { animEndOvershootPx.animateTo(endOvershoot, animationSpec = sliderReleaseSpring()) }
             }
         } else {
             launch {
@@ -139,6 +167,13 @@ internal fun ElasticSliderTrack(
                     animOvershootPx.animateTo(0f, animationSpec = sliderReleaseSpring())
                 } else {
                     animOvershootPx.snapTo(0f)
+                }
+            }
+            launch {
+                if (abs(animEndOvershootPx.value) > 0.05f) {
+                    animEndOvershootPx.animateTo(0f, animationSpec = sliderReleaseSpring())
+                } else {
+                    animEndOvershootPx.snapTo(0f)
                 }
             }
             launch {
@@ -205,7 +240,7 @@ internal fun ElasticSliderTrack(
                 val left = knob
                 val right = (size.width - knob).coerceAtLeast(left)
                 val overshoot = animOvershootPx.value
-                val trackExt = SliderSpringMath.trackExtensionPx(overshoot)
+                val trackExt = SliderSpringMath.trackExtensionPx(animEndOvershootPx.value)
                 val railLeft = left + trackExt.coerceAtMost(0f)
                 val railRight = right + trackExt.coerceAtLeast(0f)
                 val baseX = left + (right - left) * animFraction.value.coerceIn(0f, 1f)

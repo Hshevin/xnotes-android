@@ -422,9 +422,9 @@ internal class TapeDrawController(
     }
 
     private fun buildPreviewTape(pts: List<Pt>): TapeItem {
-        val mode = editor.tools.tapeMode
-        val width = editor.tools.width(Tool.TAPE)
-        val shape = when (mode) {
+        val cfg = editor.tools.config(Tool.TAPE, editor.dark)
+        val width = if (cfg.scale) cfg.baseWidth else cfg.baseWidth / space.zoom.coerceAtLeast(1e-6)
+        val shape = when (cfg.tapeMode) {
             TapeMode.RECTANGLE -> {
                 val a = pts.first()
                 val b = pts.last()
@@ -436,7 +436,7 @@ internal class TapeDrawController(
             TapeMode.STRAIGHT -> TapeShape(TapeMode.STRAIGHT, listOf(pts.first(), pts.last()), width)
             TapeMode.FREEHAND -> TapeShape(TapeMode.FREEHAND, pts, width)
         }
-        return TapeItem(shape, editor.tools.ink(editor.dark), editor.tools.tapePattern)
+        return TapeItem(shape, cfg.rgba, cfg.tapePattern)
     }
 
     fun drawOverlay(context: CGContextRef) {

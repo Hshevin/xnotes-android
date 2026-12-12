@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -84,10 +85,13 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
             tray.tick()
         }
     }
-    if (tray.items.isNotEmpty()) Row(
-        Modifier.widthIn(max = maxWidth).horizontalScroll(rememberScrollState()).fillMaxHeight(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    if (tray.items.isNotEmpty()) {
+        val trayScroll = rememberScrollState()
+        val trayOverscroll = rememberSpringOverscrollEffect(vertical = false, scrollState = trayScroll)
+        Row(
+            Modifier.widthIn(max = maxWidth).clipToBounds().horizontalScroll(trayScroll, overscrollEffect = trayOverscroll).fillMaxHeight(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         for (item in tray.items) key(item) {
             val span = when (item) {
                 TrayItem.TIMER -> tray.timer.span
@@ -158,6 +162,7 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
                     }
                 }
             }
+        }
         }
     }
     AddToTray(window, palette)

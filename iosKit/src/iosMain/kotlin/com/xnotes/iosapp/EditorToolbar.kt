@@ -118,42 +118,50 @@ internal fun EditorToolbar(
     val bar = LocalBar.current
     val layout = AppPreferences.run { if (editor.session.canvas != null) canvasToolbar else noteToolbar }
     val sections = layout.sections.map { s -> s.visibleEntries.mapNotNull { e -> e.item.takeIf { it.shownFor(editor) } } }.filter { it.isNotEmpty() }
-    BarLine(
-        hug = AppPreferences.toolbarLook.floating,
-        lead = {
-            ToolbarIcon(ToolbarButton.BACK, palette, onClick = back)
-            if (backToMap != null) BackToMapPill(editor, palette, titleStyle, backToMap)
-            if (filename.isNotEmpty() && !bar.vertical) BasicText(
-                filename, Modifier.widthIn(max = ToolbarSize.maxFilename).padding(end = Space.s12),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
-            )
-            if (!editor.readOnly || editor.session.note != null) PanelActions(editor, palette)
-        },
-        tools = {
-            if (editor.readOnly) {
-                if (!bar.vertical) BasicText(
-                    text("read_only_other_pane"), Modifier.padding(horizontal = Space.s12),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle.copy(color = palette.secondary),
-                )
-            } else sections.dropLast(1).forEach { section ->
-                ToolbarSeparator(palette)
-                section.forEach { ToolbarTool(it, editor, palette) }
-            }
-        },
-        tail = {
-            // The last group is clear of the scrolling tools, so it is in reach on every iPad width.
-            if (!editor.readOnly && sections.isNotEmpty()) {
-                ToolbarSeparator(palette)
-                sections.last().forEach { ToolbarTool(it, editor, palette) }
-            }
-            ToolbarSeparator(palette)
-            if (editor.session.note != null) ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open, enabled = !editor.active) {
-                if (editor.search.open) editor.search.close() else editor.search.show()
-            }
-            SettingsButton(editor, palette)
-            trailing()
-        },
-    )
+    BarGlideHost(bar.vertical) {
+        BarLine(
+            hug = AppPreferences.toolbarLook.floating,
+            lead = {
+                GlideIcon(ToolbarButton.BACK, "back", palette, onClick = back)
+                if (backToMap != null) GlidePiece("back-to-map", ghost = { BackToMapPill(null, palette, titleStyle) {} }) {
+                    BackToMapPill(editor, palette, titleStyle, backToMap)
+                }
+                if (filename.isNotEmpty() && !bar.vertical) GlidePiece("title") {
+                    BasicText(
+                        filename, Modifier.widthIn(max = ToolbarSize.maxFilename).padding(end = Space.s12),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
+                    )
+                }
+                if (!editor.readOnly || editor.session.note != null) PanelActions(editor, palette)
+            },
+            tools = {
+                if (editor.readOnly) {
+                    if (!bar.vertical) BasicText(
+                        text("read_only_other_pane"), Modifier.padding(horizontal = Space.s12),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle.copy(color = palette.secondary),
+                    )
+                } else sections.dropLast(1).forEachIndexed { si, section ->
+                    GlidePiece("sep-$si", ghost = { ToolbarSeparator(palette) }) { ToolbarSeparator(palette) }
+                    section.forEach { ToolbarTool(it, editor, palette) }
+                }
+            },
+            tail = {
+                // The last group is clear of the scrolling tools, so it is in reach on every iPad width.
+                if (!editor.readOnly && sections.isNotEmpty()) {
+                    GlidePiece("sep-tail", ghost = { ToolbarSeparator(palette) }) { ToolbarSeparator(palette) }
+                    sections.last().forEach { ToolbarTool(it, editor, palette) }
+                }
+                GlidePiece("sep-end", ghost = { ToolbarSeparator(palette) }) { ToolbarSeparator(palette) }
+                if (editor.session.note != null) GlideIcon(
+                    ToolbarButton.SEARCH, "search", palette, chosen = editor.search.open, enabled = !editor.active,
+                ) {
+                    if (editor.search.open) editor.search.close() else editor.search.show()
+                }
+                SettingsButton(editor, palette)
+                trailing()
+            },
+        )
+    }
 }
 
 private fun ToolbarItem.shownFor(editor: InkEditor): Boolean = this != ToolbarItem.MARKUP || editor.hasPdf
@@ -177,12 +185,12 @@ internal val ToolbarItem.button: ToolbarButton? get() = when (this) {
 private fun ToolbarTool(item: ToolbarItem, editor: InkEditor, palette: ToolbarPalette) {
     when (item) {
         ToolbarItem.COLORS -> InkSwatches(editor, palette)
-        ToolbarItem.UNDO -> ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
-        ToolbarItem.REDO -> ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
-        ToolbarItem.AI -> ToolbarIcon(ToolbarButton.AI, palette, chosen = editor.aiOpen, enabled = !editor.active) { editor.showAi(!editor.aiOpen) }
+        ToolbarItem.UNDO -> GlideIcon(ToolbarButton.UNDO, item.id, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
+        ToolbarItem.REDO -> GlideIcon(ToolbarButton.REDO, item.id, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
+        ToolbarItem.AI -> GlideIcon(ToolbarButton.AI, item.id, palette, chosen = editor.aiOpen, enabled = !editor.active) { editor.showAi(!editor.aiOpen) }
         ToolbarItem.RULER -> {
             val focused = LocalWorkspace.current?.let { it.focused.editor === editor } ?: true
-            ToolbarIcon(ToolbarButton.RULER, palette, chosen = focused && editor.ruler.visible, enabled = !editor.active) {
+            GlideIcon(ToolbarButton.RULER, item.id, palette, chosen = focused && editor.ruler.visible, enabled = !editor.active) {
                 editor.popup = null
                 editor.ruler.toggle()
             }
@@ -233,6 +241,50 @@ private fun BackToMapPill(editor: InkEditor?, palette: ToolbarPalette, titleStyl
     }
 }
 
+/** Static, session-free drawing of a toolbar icon used while a leaving button fades out. */
+@Composable
+internal fun ToolbarIconGhost(
+    icon: ImageVector,
+    palette: ToolbarPalette,
+    bar: Bar,
+    chosen: Boolean = false,
+    enabled: Boolean = true,
+) {
+    Box(Modifier.size(bar.button), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(bar.circle).drawBehind {
+                if (chosen) drawCircle(palette.selectionBackground)
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(bar.icon),
+                colorFilter = ColorFilter.tint(palette.tint(chosen, enabled)),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun GlideIcon(
+    button: ToolbarButton,
+    key: String,
+    palette: ToolbarPalette,
+    chosen: Boolean? = null,
+    enabled: Boolean = true,
+    iconOverride: ImageVector? = null,
+    onClick: () -> Unit,
+) {
+    val bar = LocalBar.current
+    val icon = iconOverride ?: button.icon
+    val isChosen = chosen == true
+    GlidePiece(key, ghost = { ToolbarIconGhost(icon, palette, bar, isChosen, enabled) }) {
+        ToolbarIcon(button, palette, chosen, enabled, iconOverride, onClick)
+    }
+}
+
 @Composable
 internal fun ToolbarIcon(
     button: ToolbarButton,
@@ -244,10 +296,6 @@ internal fun ToolbarIcon(
 ) {
     val label = text(button.labelKey)
     val bar = LocalBar.current
-    val motion = LocalToolbarMotion.current
-    if (motion != null) DisposableEffect(motion, button) {
-        onDispose { motion.positions.current.remove(button) }
-    }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -257,7 +305,6 @@ internal fun ToolbarIcon(
     )
     Box(
         Modifier.size(bar.button)
-            .then(motion?.button(button) ?: Modifier)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = label

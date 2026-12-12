@@ -70,11 +70,17 @@ class SettingsTransferTest {
             pickColor(3); setCustomColor(Rgba(31, 32, 33))
             setPenStyle(Tool.TAPER); setNeon(true); setOpacityEnabled(true); setOpacity(0.75)
             setStabilize(true); setShapeSnap(false); setHighlighterStraight(true); setHighlighterAlpha(0.44)
-            setArea(true); setEraserAutoReturn(true); setSelectAutoReturn(true); setScribbleErase(false); setEraseMarkups(false)
+            updateStroke(Tool.PEN) { copy(stabilize = true, pressureMinFactor = 0.5, neon = true, neonStrength = 0.7) }
+            updateStroke(Tool.DASHED) { copy(dashLength = 14.0, dashGap = 6.0, scale = false) }
+            updateStroke(Tool.CALLIGRAPHY) { copy(pressureEnabled = false, directionStrength = 0.75, colorOverride = Rgba(11, 22, 33)) }
+            updateStroke(Tool.SPEED) { copy(speedStrength = 0.5, speedSmoothing = 0.75, speedTop = 0.9) }
+            updateStroke(Tool.TAPER) { copy(taperMinFactor = 0.25, stabilizeTrail = 10.0, stabilizeCrossover = 120.0) }
+            updateStroke(Tool.HIGHLIGHTER) { copy(highlighterInverse = true, scale = false, stabilize = true) }
+            setArea(true); setEraserScale(false); setEraserAutoReturn(true); setSelectAutoReturn(true); setScribbleErase(false); setEraseMarkups(false)
             for ((index, pen) in PEN_STYLES.withIndex()) setWidth(pen, 7.0 + index)
             setWidth(Tool.HIGHLIGHTER, 22.0); setWidth(Tool.ERASER, 12.0); setWidth(Tool.TAPE, 50.0)
             setMarkupMode(MarkupMode.UNDERLINE); setMarkupIntensity(0.6)
-            setTapeMode(TapeMode.FREEHAND); setTapePattern(TapePattern.DOTS)
+            setTapeMode(TapeMode.FREEHAND); setTapePattern(TapePattern.DOTS); setTapeScale(false); setTapeColorOverride(Rgba(5, 6, 7))
             setInsertSpaceColor(Rgba(1, 2, 3, 4))
             setShape(ShapeConfig(preset = "rectangle", strokeWidth = 7.0, fill = true, fillColor = Rgba(42, 55, 93),
                 fillAlpha = 0.34, neon = true, neonStrength = 0.8, dashed = true, dashLength = 9.0, dashGap = 11.0,
@@ -193,6 +199,7 @@ class SettingsTransferTest {
             assertEquals(1, colorIndex); assertNull(customColor)
             assertEquals(Tool.SPEED, penStyle); assertEquals(9.0, width(Tool.PEN)); assertEquals(5.0, width(Tool.SPEED))
             assertTrue(neon && area); assertFalse(eraseMarkups); assertEquals(0.35, opacity)
+            assertFalse(strokeConfig(Tool.PEN).neon)
             assertEquals(0.65, highlighterAlpha); assertEquals(MarkupMode.STRIKEOUT, markupMode)
             assertEquals(Rgba(23, 24, 25, 26), shapeConfig.fillColor); assertEquals(Rgba(3, 7, 9), insertSpaceColor)
             assertEquals(TapePattern.GRID, tapePattern); assertEquals(TapeMode.RECTANGLE, tapeMode)
@@ -223,6 +230,7 @@ class SettingsTransferTest {
         assertEquals(60, prefs.minZoom); assertEquals(350, prefs.maxZoom); assertEquals(7, prefs.trashDays)
         assertEquals("undo", prefs.squeezeAction); assertEquals(9, prefs.toolbarColors)
         assertEquals(7.0, tools.width(Tool.PEN)); assertEquals(0.75, tools.opacity)
+        assertEquals(0.75, tools.strokeConfig(Tool.CALLIGRAPHY).directionStrength)
         assertEquals(shape.copy(fill = false), tools.shapeConfig); assertEquals(table, tools.tableDefaults)
         assertEquals(3, tools.colorIndex)
     }

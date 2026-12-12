@@ -81,6 +81,13 @@ private class Values(private val defaults: NSUserDefaults) {
     var shape = tools.shapeConfig
     var box = tools.boxDefaults
     var table = tools.tableDefaults
+    val strokes = STROKE_TOOLS.associateWith { tools.strokeConfig(it) }.toMutableMap()
+    val touchedStrokes = mutableSetOf<Tool>()
+
+    fun editStroke(tool: Tool, change: ToolConfig.() -> ToolConfig) {
+        touchedStrokes += tool
+        strokes[tool] = strokes.getValue(tool).change()
+    }
 
     fun save() {
         if (view != views.defaults) views.defaults = view
@@ -90,6 +97,9 @@ private class Values(private val defaults: NSUserDefaults) {
         if (shape != tools.shapeConfig) tools.setShape(shape)
         if (box != tools.boxDefaults) tools.setBoxDefaults(box)
         if (table != tools.tableDefaults) tools.setTableDefaults(table)
+        for (tool in touchedStrokes) {
+            tools.setStrokeConfig(tool, strokes.getValue(tool))
+        }
     }
 }
 
@@ -164,8 +174,7 @@ private fun Fields.settings() {
     field("canvas_toolbar_layout", { prefs.canvasToolbar.sectionsJson() }, { layout(it, IosPreferencesState.CANVAS_BAR) }) { prefs.canvasToolbar = it }
     int("active_color", InkPalette.light.indices, { tools.colorIndex }) { tools.pickColor(it) }
     field("last_tool", { tools.penStyle.id }, { Tool.fromId(it as? String)?.takeIf { tool -> tool in PEN_STYLES } }) { tools.setPenStyle(it) }
-    val last = Tool.fromId(input["last_tool"] as? String)
-    group("tools") { toolOptions(last?.takeIf { it in PEN_STYLES } ?: Tool.PEN) }
+    group("tools") { toolOptions() }
     group("text_box") { textBox() }
     group("new_table") { newTable() }
     group("ipad") {
@@ -298,26 +307,57 @@ private fun Fields.reading() {
     field("screen", { Rgba.toHex(view.screen) }, ::blend) { view = view.copy(screen = it) }
 }
 
-private fun Fields.toolOptions(selected: Tool) {
-    // iPad shares these four controls across pens. Prefer the active pen, with the ordinary pen as fallback.
-    val source = if (input[selected.id] is ObjectFields) selected else Tool.PEN
+private fun Fields.toolOptions() {
     for (tool in PEN_STYLES) group(tool.id) {
-        width(tool)
-        if (current != null || tool == source) {
-            flag("neon", { tools.neon }) { tools.setNeon(it) }
-            flag("stabilize", { tools.stabilize }) { tools.setStabilize(it) }
-            flag("opacity_enabled", { tools.opacityEnabled }) { tools.setOpacityEnabled(it) }
-            number("opacity", ToolConfig.OPACITY_MIN..1.0, { tools.opacity }) { tools.setOpacity(it) }
+        val get: Values.() -> ToolConfig = { strokes.getValue(tool) }
+        number("base_width", ToolConversions.widthRange(tool), { get().baseWidth }) { editStroke(tool) { copy(baseWidth = it) } }
+        if (tool != Tool.DASHED) {
+            flag("pressure_enabled", { get().pressureEnabled }) { editStroke(tool) { copy(pressureEnabled = it) } }
+            number("pressure_min_factor", 0.1..1.0, { get().pressureMinFactor }) { editStroke(tool) { copy(pressureMinFactor = it) } }
         }
+        if (tool == Tool.CALLIGRAPHY) {
+            number("direction_strength", 0.0..0.95, { get().directionStrength }) { editStroke(tool) { copy(directionStrength = it) } }
+        }
+        if (tool == Tool.SPEED) {
+            number("speed_strength", 0.0..0.92, { get().speedStrength }) { editStroke(tool) { copy(speedStrength = it) } }
+            number("speed_smoothing", 0.0..1.0, { get().speedSmoothing }) { editStroke(tool) { copy(speedSmoothing = it) } }
+            number("speed_top", ToolSettings.SPEED_TOP_RANGE, { get().speedTop }) { editStroke(tool) { copy(speedTop = it) } }
+        }
+        if (tool == Tool.TAPER) {
+            number("taper_min_factor", 0.0..1.0, { get().taperMinFactor }) { editStroke(tool) { copy(taperMinFactor = it) } }
+        }
+        if (tool == Tool.DASHED) {
+            number("dash_length", 2.0..40.0, { get().dashLength }) { editStroke(tool) { copy(dashLength = it) } }
+            number("dash_gap", 2.0..40.0, { get().dashGap }) { editStroke(tool) { copy(dashGap = it) } }
+        }
+        flag("stabilize", { get().stabilize }) { editStroke(tool) { copy(stabilize = it) } }
+        number("stabilize_trail", ToolSettings.STABILIZE_TRAIL_RANGE, { get().stabilizeTrail }) { editStroke(tool) { copy(stabilizeTrail = it) } }
+        number("stabilize_crossover", ToolSettings.STABILIZE_CROSSOVER_RANGE, { get().stabilizeCrossover }) { editStroke(tool) { copy(stabilizeCrossover = it) } }
+        flag("opacity_enabled", { get().opacityEnabled }) { editStroke(tool) { copy(opacityEnabled = it) } }
+        number("opacity", ToolConfig.OPACITY_MIN..1.0, { get().opacity }) { editStroke(tool) { copy(opacity = it) } }
+        if (tool != Tool.DASHED) {
+            flag("neon", { get().neon }) { editStroke(tool) { copy(neon = it) } }
+            number("neon_strength", 0.0..1.0, { get().neonStrength }) { editStroke(tool) { copy(neonStrength = it) } }
+        }
+        flag("scale", { get().scale }) { editStroke(tool) { copy(scale = it) } }
+        color("color_override", { get().colorOverride }) { editStroke(tool) { copy(colorOverride = it) } }
     }
     group("highlighter") {
-        width(Tool.HIGHLIGHTER)
-        flag("straight_line", { tools.highlighterStraight }) { tools.setHighlighterStraight(it) }
-        number("highlighter_alpha", 0.10..1.0, { tools.highlighterAlpha }) { tools.setHighlighterAlpha(it) }
+        val get: Values.() -> ToolConfig = { strokes.getValue(Tool.HIGHLIGHTER) }
+        number("base_width", ToolConversions.widthRange(Tool.HIGHLIGHTER), { get().baseWidth }) { editStroke(Tool.HIGHLIGHTER) { copy(baseWidth = it) } }
+        flag("straight_line", { get().straightLine }) { editStroke(Tool.HIGHLIGHTER) { copy(straightLine = it) } }
+        number("highlighter_alpha", 0.10..1.0, { get().highlighterAlpha }) { editStroke(Tool.HIGHLIGHTER) { copy(highlighterAlpha = it) } }
+        flag("highlighter_inverse", { get().highlighterInverse }) { editStroke(Tool.HIGHLIGHTER) { copy(highlighterInverse = it) } }
+        flag("stabilize", { get().stabilize }) { editStroke(Tool.HIGHLIGHTER) { copy(stabilize = it) } }
+        number("stabilize_trail", ToolSettings.STABILIZE_TRAIL_RANGE, { get().stabilizeTrail }) { editStroke(Tool.HIGHLIGHTER) { copy(stabilizeTrail = it) } }
+        number("stabilize_crossover", ToolSettings.STABILIZE_CROSSOVER_RANGE, { get().stabilizeCrossover }) { editStroke(Tool.HIGHLIGHTER) { copy(stabilizeCrossover = it) } }
+        flag("scale", { get().scale }) { editStroke(Tool.HIGHLIGHTER) { copy(scale = it) } }
+        color("color_override", { get().colorOverride }) { editStroke(Tool.HIGHLIGHTER) { copy(colorOverride = it) } }
     }
     group("eraser") {
         width(Tool.ERASER)
         choice("erase_mode", EraseMode.entries.map { it.id }, { if (tools.area) "area" else "stroke" }) { tools.setArea(it == "area") }
+        flag("scale", { tools.eraserScale }) { tools.setEraserScale(it) }
         flag("switch_back_after_erase", { tools.eraserAutoReturn }) { tools.setEraserAutoReturn(it) }
         flag("erase_markups", { tools.eraseMarkups }) { tools.setEraseMarkups(it) }
         flag("scribble_erase", { tools.scribbleErase }) { tools.setScribbleErase(it) }
@@ -327,6 +367,8 @@ private fun Fields.toolOptions(selected: Tool) {
         width(Tool.TAPE)
         field("tape_mode", { tools.tapeMode.id }, { id -> TapeMode.entries.find { it.id == id } }) { tools.setTapeMode(it) }
         field("tape_pattern", { tools.tapePattern.id }, { id -> TapePattern.entries.find { it.id == id } }) { tools.setTapePattern(it) }
+        flag("scale", { tools.tapeScale }) { tools.setTapeScale(it) }
+        color("color_override", { tools.tapeColorOverride }) { tools.setTapeColorOverride(it) }
     }
     group("markup") {
         field("markup_mode", { tools.markupMode.id }, { id -> MarkupMode.entries.find { it.id == id } }) { tools.setMarkupMode(it) }

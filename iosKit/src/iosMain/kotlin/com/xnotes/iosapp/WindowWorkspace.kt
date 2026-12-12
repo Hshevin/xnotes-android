@@ -129,7 +129,6 @@ internal class WindowWorkspace(
 
     fun focus(pane: WindowPane) {
         if (pane !in panes || pane === focused || disposed) return
-        if (singleBar) tabs.toolbar.capture()
         focused = pane
         pane.path?.let(tabs::focus)
     }
@@ -163,7 +162,6 @@ internal class WindowWorkspace(
     private fun commit(next: List<WindowPane>, focus: WindowPane, strip: TabStrip? = null) {
         check(next.size in 1..2 && focus in next)
         colors.cancelPreview()
-        tabs.toolbar.capture()
         val removed = panes.filterNot { it in next }
         rememberPages(removed)
         strip?.let(tabs::apply)

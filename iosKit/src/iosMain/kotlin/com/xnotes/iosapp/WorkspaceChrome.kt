@@ -127,21 +127,17 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
         val compact = maxWidth < MinTouchTarget * 14
         key(editor) {
             val name = editor.fileName
-            val docked = !look.position.vertical && !look.floating
-            val positions = if (docked && (window.singleBar || !window.split && window.showTabs)) window.tabs.toolbar else null
-            TabToolbar(positions, palette) {
-                EditorToolbar(
-                    filename = if (window.showTabs || compact) "" else if (AppPreferences.showExtensions) name else DocumentKind.stripSuffix(name),
-                    editor = editor,
-                    dark = dark,
-                    titleStyle = titleStyle,
-                    backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
-                    trailing = {
-                        if (window.trayHost === editor) AddToTray(window, palette)
-                        SplitControls(window, pane, palette)
-                    },
-                ) { if (!window.busy) editor.save(back = true) }
-            }
+            EditorToolbar(
+                filename = if (window.showTabs || compact) "" else if (AppPreferences.showExtensions) name else DocumentKind.stripSuffix(name),
+                editor = editor,
+                dark = dark,
+                titleStyle = titleStyle,
+                backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
+                trailing = {
+                    if (window.trayHost === editor) GlidePiece("tray-add") { AddToTray(window, palette) }
+                    GlidePiece("split") { SplitControls(window, pane, palette) }
+                },
+            ) { if (!window.busy) editor.save(back = true) }
         }
     }
 }

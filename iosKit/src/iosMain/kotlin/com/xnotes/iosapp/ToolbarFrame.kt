@@ -21,6 +21,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -108,13 +109,14 @@ internal fun Modifier.barSurface(look: ToolbarLook, palette: ToolbarPalette): Mo
 internal fun BarLine(hug: Boolean, lead: @Composable () -> Unit, tools: @Composable () -> Unit, tail: @Composable () -> Unit) {
     val bar = LocalBar.current
     val scroll = rememberScrollState()
+    val overscroll = rememberSpringOverscrollEffect(bar.vertical, scroll)
     if (bar.vertical) Column(Modifier.width(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxHeight()), horizontalAlignment = Alignment.CenterHorizontally) {
         lead()
-        Column(Modifier.weight(1f, fill = !hug).verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) { tools() }
+        Column(Modifier.weight(1f, fill = !hug).clipToBounds().verticalScroll(scroll, overscrollEffect = overscroll), horizontalAlignment = Alignment.CenterHorizontally) { tools() }
         tail()
     } else Row(Modifier.height(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxWidth()), verticalAlignment = Alignment.CenterVertically) {
         lead()
-        Row(Modifier.weight(1f, fill = !hug).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) { tools() }
+        Row(Modifier.weight(1f, fill = !hug).clipToBounds().horizontalScroll(scroll, overscrollEffect = overscroll), verticalAlignment = Alignment.CenterVertically) { tools() }
         tail()
     }
 }

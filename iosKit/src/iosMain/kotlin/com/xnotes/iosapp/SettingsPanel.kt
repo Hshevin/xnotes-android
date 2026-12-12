@@ -49,25 +49,28 @@ internal fun SettingsButton(editor: InkEditor, palette: ToolbarPalette) {
     var pinned by remember { mutableStateOf(false) }
     val open = editor.popup == ToolPopup.SETTINGS
     fun close() { editor.popup = null; pinned = false }
-    Box {
-        ToolbarIcon(ToolbarButton.SETTINGS, palette, chosen = open, enabled = !editor.active) {
-            if (open) close() else editor.popup = ToolPopup.SETTINGS
-        }
-        if (open) {
-            val shape = RoundedCornerShape(16.dp)
-            Popup(
-                popupPositionProvider = rememberBesideBar(),
-                onDismissRequest = { if (!pinned) close() },
-                properties = PopupProperties(focusable = !pinned, dismissOnClickOutside = !pinned),
-            ) {
-                CompositionLocalProvider(LocalPanelPalette provides palette) {
-                    Column(
-                        Modifier.width(PANEL_WIDTH).heightIn(max = 680.dp).clip(shape).background(palette.menu)
-                            .border(MenuSize.hairline, palette.border, shape)
-                            .verticalScroll(rememberScrollState()).padding(Space.s12),
-                    ) {
-                        if (editor.session.canvas != null) CanvasSettings(editor, ::close)
-                        else NoteSettings(editor, { pinned = it }, ::close)
+    val bar = LocalBar.current
+    GlidePiece("gear", ghost = { ToolbarIconGhost(ToolbarButton.SETTINGS.icon, palette, bar, chosen = open, enabled = !editor.active) }) {
+        Box {
+            ToolbarIcon(ToolbarButton.SETTINGS, palette, chosen = open, enabled = !editor.active) {
+                if (open) close() else editor.popup = ToolPopup.SETTINGS
+            }
+            if (open) {
+                val shape = RoundedCornerShape(16.dp)
+                Popup(
+                    popupPositionProvider = rememberBesideBar(),
+                    onDismissRequest = { if (!pinned) close() },
+                    properties = PopupProperties(focusable = !pinned, dismissOnClickOutside = !pinned),
+                ) {
+                    CompositionLocalProvider(LocalPanelPalette provides palette) {
+                        Column(
+                            Modifier.width(PANEL_WIDTH).heightIn(max = 680.dp).clip(shape).background(palette.menu)
+                                .border(MenuSize.hairline, palette.border, shape)
+                                .verticalScroll(rememberScrollState()).padding(Space.s12),
+                        ) {
+                            if (editor.session.canvas != null) CanvasSettings(editor, ::close)
+                            else NoteSettings(editor, { pinned = it }, ::close)
+                        }
                     }
                 }
             }
