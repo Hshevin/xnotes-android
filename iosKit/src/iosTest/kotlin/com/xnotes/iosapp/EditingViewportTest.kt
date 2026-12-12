@@ -55,7 +55,7 @@ class EditingViewportTest {
 
     @Test fun pairedPagesShareARowAndZoomControlsStayWithinTheLimits() = withEditor(LiteKind.NOTE) { editor ->
         val note = editor.session.note!!
-        repeat(3) { editor.panels.add(false) }
+        repeat(3) { editor.panels.add() }
         assertEquals(listOf(0..1, 2..3), ViewingMode.DOUBLE.rows(4))
         assertEquals(listOf(0..0, 1..2, 3..3), ViewingMode.COVER.rows(4))
         val pairs = PagePlacement(note, mode = ViewingMode.DOUBLE).places
@@ -154,7 +154,7 @@ class EditingViewportTest {
 
     @Test fun tappingBelowFlowFillsToThirdPageAndUndoesOnlyTheFill() = withEditor(LiteKind.NOTE) { editor ->
         val note = editor.session.note!!
-        editor.panels.add(false); editor.panels.add(false)
+        editor.panels.add(); editor.panels.add()
         val host = PagedView(editor, false) { fail("page rendering failed") }
         try {
             val surface = editor.textSurface!!

@@ -47,6 +47,35 @@ class LiteStoreEdgeTest {
     private fun place(name: String) = (docs / name).also { fs.write(it) { write(interopFixture(name)) } }
     private fun bytes(path: Path) = fs.read(path) { readByteArray() }
     private fun opened(path: Path) = assertIs<LiteOpen.Opened>(store.open(path)).session
+
+    @Test fun extractionCancelsBeforePublicationAndRetriesAnOccupiedName() {
+        val source = place(note)
+        val taken = docs / "Section.xnote"
+        fs.write(taken) { writeUtf8("existing") }
+        opened(source).use { session ->
+            val doc = session.note!!
+            val text = FakeTextMeasurer()
+            val cargo = com.xnotes.core.model.PageCargo.pack(doc, listOf(0), text)
+            val extracted = cargo.extract(doc, null, text, 1L)
+            val before = fs.list(privateDir)
+            assertFailsWith<IOException> {
+                session.writeExtract(source, "Section", extracted) {
+                    if (fs.list(privateDir).any { it.name.startsWith("extract-") }) throw IOException("stopped")
+                }
+            }
+            assertEquals(before, fs.list(privateDir))
+            assertEquals(setOf(source, taken), fs.list(docs).toSet())
+            val result = session.writeExtract(source, "Section", extracted) {}
+            assertEquals(docs / "Section_1.xnote", result)
+            opened(result).use { copy ->
+                assertEquals(1, copy.note!!.pages.size)
+                assertNotEquals(session.documentId, copy.documentId)
+            }
+            assertContentEquals(interopFixture(note), bytes(source))
+            assertEquals("existing", bytes(taken).decodeToString())
+        }
+    }
+
     private fun entries(bundle: ByteArray): Map<String, ByteArray> = buildMap {
         bundleReader(Buffer().write(bundle)).use { archive ->
             while (true) {

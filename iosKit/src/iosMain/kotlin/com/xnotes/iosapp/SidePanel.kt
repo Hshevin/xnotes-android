@@ -105,7 +105,10 @@ private fun PagesTab(editor: InkEditor, dark: Boolean, style: TextStyle, palette
     var linking by remember { mutableStateOf<Page?>(null) }
     var deleting by remember { mutableStateOf<Page?>(null) }
     PanelList(rows, Page::uid, current, enabled, palette.text, modifier,
-        if (editor.effectiveReadOnly) null else panels::movePage) { page ->
+        if (editor.effectiveReadOnly) null else { from, to ->
+            val gap = rows.indexOf(to) + if (rows.indexOf(from) < rows.indexOf(to)) 1 else 0
+            panels.pages.move(listOf(from), gap)
+        }) { page ->
         val index = numbers[page] ?: return@PanelList
         val paper = page.paperRect(doc)
         val chosen = page == current
@@ -151,7 +154,7 @@ private fun PagesTab(editor: InkEditor, dark: Boolean, style: TextStyle, palette
         }
     }
     deleting?.let { page ->
-        ConfirmDialog(text("delete_page_title"), text("delete_page_prompt"), text("delete"), { deleting = null; panels.deletePage(page) }) { deleting = null }
+        ConfirmDialog(text("delete_page_title"), text("delete_page_prompt"), text("delete"), { deleting = null; panels.pages.delete(listOf(page)) }) { deleting = null }
     }
 }
 
@@ -160,13 +163,13 @@ private fun PageMenu(editor: InkEditor, page: Page, dismiss: () -> Unit, link: (
     val panels = editor.panels
     HomeMenu(dismiss) {
         if (!editor.effectiveReadOnly) {
-            MenuRow(text("add_page"), XnotesIcons.plus) { dismiss(); panels.add(copy = false, after = page) }
-            MenuRow(text("duplicate"), XnotesIcons.duplicate) { dismiss(); panels.add(copy = true, after = page) }
+            MenuRow(text("add_page"), XnotesIcons.plus) { dismiss(); panels.add(after = page) }
+            MenuRow(text("duplicate"), XnotesIcons.duplicate) { dismiss(); panels.pages.duplicate(listOf(page)) }
         }
         MenuRow(text("map2_copy_page_link"), XnotesIcons.link) { dismiss(); copyOpenPageLink(editor, page, link) }
         if (!editor.effectiveReadOnly) {
-            MenuRow(text("rotate_left"), XnotesIcons.rotateLeft) { dismiss(); panels.turnPage(-1, page) }
-            MenuRow(text("rotate_right"), XnotesIcons.rotateRight) { dismiss(); panels.turnPage(1, page) }
+            MenuRow(text("rotate_left"), XnotesIcons.rotateLeft) { dismiss(); panels.pages.turn(listOf(page), -1) }
+            MenuRow(text("rotate_right"), XnotesIcons.rotateRight) { dismiss(); panels.pages.turn(listOf(page), 1) }
             if (editor.session.note!!.pages.size > 1) MenuRow(text("delete"), XnotesIcons.trash) { dismiss(); delete() }
         }
     }

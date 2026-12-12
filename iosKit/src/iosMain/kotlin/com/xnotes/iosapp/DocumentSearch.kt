@@ -33,6 +33,7 @@ import com.xnotes.core.text.FlowRange
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.PageNumbering
 import com.xnotes.core.pdf.PageText
+import com.xnotes.core.pdf.Outline
 import com.xnotes.core.search.*
 import com.xnotes.core.text.FlowFrame
 import com.xnotes.iosapp.ui.icons.XnotesIcons
@@ -94,6 +95,16 @@ internal class DocumentSearchController(
         currentIndex = 0
         session?.close()
         session = null
+        onHighlightChanged?.invoke()
+    }
+
+    fun pagesChanged() {
+        if (!open) return
+        session?.close()
+        session = null
+        results = null
+        currentIndex = 0
+        if (queryText.isNotBlank()) runSearch(queryText, now = true)
         onHighlightChanged?.invoke()
     }
 
@@ -178,12 +189,12 @@ internal class DocumentSearchController(
         val worker = SearchExecutor { task ->
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.toLong(), 0u)) { task.run() }
         }
+        val noteIndex = Outline.pageMap(doc.pages.map { it.pdfPage })
         val corpus = NoteSearchCorpus(
             doc = doc,
             flowFrame = { flowFrameProvider?.invoke() },
             readPdfText = { pdfIndex ->
-                val notePageIdx = doc.pages.indexOfFirst { it.pdfPage == pdfIndex }
-                if (notePageIdx < 0) null else pdfTextProvider?.invoke(notePageIdx)?.let(SearchText::of)
+                noteIndex[pdfIndex]?.let { pdfTextProvider?.invoke(it)?.let(SearchText::of) }
             },
         )
         return SearchSession(corpus, ui, worker).also { s ->

@@ -14,7 +14,6 @@ import com.xnotes.edit.PageOps
 import com.xnotes.map.MapStateCommand
 import com.xnotes.map.rootsOnLayer
 import com.xnotes.map.withoutSubtrees
-import com.xnotes.platform.ios.CgTextMeasurer
 
 /** The side panel's tabs, in order. A canvas has only its layers. */
 internal enum class Panel { PAGES, CONTENTS, BOOKMARKS, ANNOTATIONS, LAYERS }
@@ -93,6 +92,7 @@ internal class DocumentPanels(private val editor: InkEditor) {
         shown = if (now != null) null else tabs().let { if (last in it) last else it.first() }
     }
 
+    val pages = PageEdits(editor, this)
     var page by mutableStateOf(doc?.pages?.firstOrNull())
     var scrollTo: ((Page) -> Unit)? = null
     var layerPreview by mutableStateOf(LayerPreviewMode.CONTENT)
@@ -103,7 +103,7 @@ internal class DocumentPanels(private val editor: InkEditor) {
         showPage(target)
     }
 
-    private fun showPage(target: Page) { page = target; scrollTo?.invoke(target) }
+    internal fun showPage(target: Page) { page = target; scrollTo?.invoke(target) }
 
     fun toggleBookmark(target: Page) {
         val note = doc ?: return
@@ -139,37 +139,16 @@ internal class DocumentPanels(private val editor: InkEditor) {
         }
     }
 
-    fun add(copy: Boolean, after: Page? = page) {
+    fun add(after: Page? = page) {
         val note = doc ?: return
-        val index = note.pages.indexOf(after)
-        if (index < 0) return
-        val added = editor.editPanel { if (copy) PageOps.duplicate(note, index, CgTextMeasurer) else PageOps.addAfter(note, index) }
-        if (added) showPage(note.pages[index + 1])
-    }
-
-    fun deletePage(target: Page) {
-        val note = doc ?: return
-        val index = note.pages.indexOf(target)
-        if (index < 0 || note.pages.size == 1) return
-        if (editor.editPanel { PageOps.delete(note, index) }) showPage(note.pages[index.coerceAtMost(note.pages.lastIndex)])
-    }
-
-    fun movePage(from: Page, to: Page) {
-        val note = doc ?: return
-        if (from === to || from !in note.pages || to !in note.pages) return
-        if (editor.editPanel { PageOps.move(note, note.pages.indexOf(from), note.pages.indexOf(to)) }) showPage(from)
-    }
-
-    fun turnPage(turns: Int, of: Page? = page) {
-        val note = doc ?: return
-        val q = PageTurn.normalize(turns)
-        if (q == 0) return
-        val target = of?.takeIf(note.pages::contains) ?: note.pages.firstOrNull() ?: return
-        editor.editPanel {
-            val before = PageShape.of(target)
-            PageTurn.turn(target, note, q)
-            ReshapePages(listOf(target), listOf(before), listOf(PageShape.of(target)))
+        val added = editor.editPanel {
+            val index = note.pages.indexOf(after)
+            if (index < 0) return
+            PageOps.addAfter(note, index)
         }
+        if (!added) return
+        showPage(note.pages[note.pages.indexOf(after) + 1])
+        editor.search.pagesChanged()
     }
 
     fun setMargins(allPages: Boolean, next: PageMargins) {

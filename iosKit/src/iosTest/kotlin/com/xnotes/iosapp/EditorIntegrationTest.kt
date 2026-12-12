@@ -43,7 +43,7 @@ class EditorIntegrationTest {
     @Test fun deletingComposingPageRefreshesHitTestingAndInvalidatesOldKeyboardRanges() = withEditor(LiteKind.NOTE) { editor ->
         val note = editor.session.note!!
         val first = note.pages.single()
-        editor.panels.add(false)
+        editor.panels.add()
         editor.select(Tool.TEXT)
         val paged = PagedView(editor, false) { fail("page rendering failed") }
         try {
@@ -53,7 +53,7 @@ class EditorIntegrationTest {
             val keyboard = surface.view
             keyboard.setMarkedText("中", NSMakeRange(1u, 0u))
             val oldRange = assertNotNull(keyboard.markedTextRange())
-            editor.panels.deletePage(first)
+            editor.panels.pages.delete(listOf(first))
             assertEquals(1, note.pages.size); assertNull(surface.target)
             keyboard.insertText("late"); assertEquals("中", note.flow.plainText())
             assertFalse(surface.start(secondPoint, false)); assertTrue(surface.start(origin, false))
@@ -67,8 +67,9 @@ class EditorIntegrationTest {
 
     @Test fun pageReorderRebuildsTheCachedFlowFrameBeforeTheNextTextHit() = withEditor(LiteKind.NOTE) { editor ->
         val note = editor.session.note!!
-        val cover = note.pages.single().apply { cover = true }
-        editor.panels.add(false); val body = note.pages.last()
+        val first = note.pages.single()
+        editor.panels.add()
+        note.flow.paragraphs += com.xnotes.core.text.Paragraph(breakBefore = true, breakToPage = 1)
         editor.select(Tool.TEXT)
         val paged = PagedView(editor, false) { fail("page rendering failed") }
         try {
@@ -76,7 +77,7 @@ class EditorIntegrationTest {
             fun caretPage() = assertNotNull(surface.target).let { assertNotNull(it.caret(it.input.selection.end)).page }
             assertTrue(surface.start(PagePlacement(note).places.last().center, false)); surface.view.insertText("字")
             assertEquals(1, caretPage())
-            editor.panels.movePage(cover, body); assertNull(surface.target)
+            editor.panels.pages.move(listOf(first), note.pages.size); assertNull(surface.target)
             assertTrue(surface.start(origin, false)); assertEquals(0, caretPage())
             editor.replay(true); assertTrue(surface.start(PagePlacement(note).places.last().center, false)); assertEquals(1, caretPage())
         } finally { paged.close() }

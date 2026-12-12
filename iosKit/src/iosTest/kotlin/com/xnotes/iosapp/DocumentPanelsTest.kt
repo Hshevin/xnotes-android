@@ -25,12 +25,12 @@ class DocumentPanelsTest {
             val editor = InkEditor(session, SaveWorker.Inline) {}; val panels = editor.panels
             val note = session.note!!; val original = note.pages.first()
             panels.edit { panels.layers.create("Ink") }
-            panels.add(false); val blank = note.pages[1]
+            panels.add(); val blank = note.pages[1]
             assertSame(blank, panels.page); assertEquals(1, blank.layers.entries.size)
-            panels.focus(original); panels.add(true); val copy = note.pages[1]
+            panels.focus(original); panels.pages.duplicate(listOf(original)); val copy = note.pages[1]
             assertEquals(2, copy.layers.entries.size); assertNotEquals(original.referenceIdentity.id, copy.referenceIdentity.id)
-            panels.movePage(copy, blank); assertEquals(listOf(original, blank, copy), note.pages)
-            panels.deletePage(copy); editor.replay(true); assertSame(copy, note.pages.last())
+            panels.pages.move(listOf(copy), note.pages.size); assertEquals(listOf(original, blank, copy), note.pages)
+            panels.pages.delete(listOf(copy)); editor.replay(true); assertSame(copy, note.pages.last())
             editor.save(); assertNull(editor.warning)
             assertIs<LiteOpen.Opened>(store.open(session.path)).session.use { reopened ->
                 assertEquals(note.pages.map { it.referenceIdentity.id }, reopened.note!!.pages.map { it.referenceIdentity.id })

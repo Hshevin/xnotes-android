@@ -10,13 +10,19 @@ import com.xnotes.core.infinite.isFinite
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pdf.MarkupPainter
+import com.xnotes.core.pdf.Outline
+import com.xnotes.core.pdf.OutlineNode
 import com.xnotes.core.text.FlowPainter
 import com.xnotes.kio.fileIdentity
 import com.xnotes.map.ui.MapPaint
 import com.xnotes.storage.lite.LiteSession
 import kotlinx.cinterop.*
 import okio.Path
+import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreGraphics.*
+import platform.Foundation.CFBridgingRelease
+import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSURL
 import platform.PDFKit.PDFAnnotation
 import platform.PDFKit.PDFDocument
@@ -48,20 +54,54 @@ object PdfExport {
         }
     }
 
+    /** Keep flow layout in the original note, even when exporting disjoint pages. */
+    fun exportPages(
+        doc: Document, indices: List<Int>, out: Path,
+        progress: (Int, Int) -> Unit, cancelled: () -> Boolean,
+    ): Boolean {
+        require(indices.isNotEmpty() && fileIdentity(out) == null)
+        return writePdf(out, cancelled) { context ->
+            if (!paintNote(context, doc, progress, cancelled, indices) || cancelled()) return@writePdf false
+            val sources = indices.map { doc.pages[it].pdfPage }
+            if (sources.any { it != null }) {
+                checkNotNull(IosPdfDocument.open(checkNotNull(doc.pdfFile))).use { pdf ->
+                    val outline = Outline.remap(pdf.outlineForNote(sources)) { it.takeIf { b -> b.pageIndex >= 0 } }
+                    if (outline.isNotEmpty()) writeOutline(context.ref, outline)
+                }
+            }
+            true
+        }
+    }
+
+    private fun writeOutline(context: CGContextRef, roots: List<OutlineNode<PdfBookmark>>) {
+        val title = CFBridgingRelease(CFRetain(kCGPDFOutlineTitle)) as String
+        val destination = CFBridgingRelease(CFRetain(kCGPDFOutlineDestination)) as String
+        val children = CFBridgingRelease(CFRetain(kCGPDFOutlineChildren)) as String
+        fun entry(node: OutlineNode<PdfBookmark>): Map<String, Any> = buildMap {
+            put(title, node.value.title)
+            put(destination, node.value.pageIndex + 1)
+            if (node.kids.isNotEmpty()) put(children, node.kids.map(::entry))
+        }
+        val outline = checkNotNull(CFBridgingRetain(mapOf(children to roots.map(::entry))))
+        try { CGPDFContextSetOutline(context, outline.reinterpret()) } finally { CFRelease(outline) }
+    }
+
     private fun paintNote(
         context: OwnedContext, doc: Document, progress: (Int, Int) -> Unit, cancelled: () -> Boolean,
+        indices: List<Int> = doc.pages.indices.toList(),
     ): Boolean {
         require(doc.pages.isNotEmpty() && doc.dpi > 0)
-        val total = doc.pages.size
+        val total = indices.size
         progress(0, total)
         if (cancelled()) return false
-        val source = if (doc.pages.any { it.pdfPage != null }) {
+        val source = if (indices.any { doc.pages[it].pdfPage != null }) {
             PDFDocument(NSURL.fileURLWithPath(checkNotNull(doc.pdfFile).toString())).also { check(!it.isLocked()) }
         } else null
         CgPageDrawing(doc).use { drawing ->
             val flow = if (doc.flow.isEmpty) null else drawing.layoutFlow(doc.pages, black)
-            doc.pages.forEachIndexed { index, page ->
+            indices.forEachIndexed { done, index ->
                 if (cancelled()) return false
+                val page = doc.pages[index]
                 autoreleasepool {
                     val cover = page.paperRect(doc)
                     context.page(cover, 72.0 / doc.dpi) { renderer ->
@@ -75,7 +115,7 @@ object PdfExport {
                         }) { item -> paintItem(renderer, item) }
                     }
                 }
-                progress(index + 1, total)
+                progress(done + 1, total)
             }
         }
         return true

@@ -1,5 +1,8 @@
 package com.xnotes.storage.lite
 
+import com.xnotes.core.model.Document
+import com.xnotes.edit.PageOps
+import com.xnotes.kio.fileIdentity
 import com.xnotes.core.pal.ImageCodec
 import com.xnotes.core.pal.TextMeasurer
 import com.xnotes.core.pal.asAssetFile
@@ -9,7 +12,6 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.CoreLock
 import com.xnotes.core.util.locked
 import com.xnotes.format.BundleAnchors
-import com.xnotes.core.pal.assetPath
 import com.xnotes.map.source.SourceCatalog
 import com.xnotes.format.BundleMigration
 import com.xnotes.kio.Uuids
@@ -113,6 +115,28 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         openWithAssets { assets ->
             createLiteDocument(this, fs, codec, documents, directory, baseName, kind, pdf, setup, assets, ::inDocuments)
         }
+    }
+
+    internal fun extract(source: Path, raw: String, note: Document, checkActive: () -> Unit): Path {
+        require(inDocuments(source))
+        val directory = requireNotNull(source.parent)
+        val parent = requireNotNull(fileIdentity(directory))
+        val stage = privateDir / "extract-${Uuids.random()}.xnote"
+        try {
+            checkActive()
+            codec.write(LiteBody.Note(note), stage)
+            val catalog = readLiteCatalog(fs, stage)
+            require(catalog.documentId == note.identity.documentId && catalog.kind == SourceCatalog.Kind.NOTE)
+            if (note.hasReferenceAnchors) require(catalog.pageIds == note.pages.map { it.referenceIdentity.id })
+            val taken = fs.list(directory).mapTo(HashSet()) { it.name.lowercase() }
+            return publishNewLiteFile(fs, stage, directory, {
+                checkActive()
+                fileIdentity(directory) == parent && inDocuments(source)
+            }) {
+                PageOps.uniqueName(raw, DocumentKind.NOTE, taken) { error("Missing note name") }
+                    .also { taken.add(it.lowercase()) }
+            }.first
+        } finally { fs.delete(stage) }
     }
 
     fun open(path: Path): LiteOpen = opening {
@@ -220,7 +244,7 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
     internal fun publish(path: Path, base: Stamp, body: LiteBody, original: Decoded,
                          previous: List<StoredAsset>, beforePublish: ((Path) -> Unit)?): Pair<Stamp, List<StoredAsset>> {
         checkSource(path, base)
-        original.checkPdf()
+        original.checkPdf(body)
         val current = codec.stored(body)
         val probe = beforePublish?.let { privateDir / "candidate-${Uuids.random()}" }
         try {
@@ -241,6 +265,6 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
     }
 
     internal fun protect(path: Path, base: Stamp, body: LiteBody, original: Decoded): Protected = recoveryLock.locked {
-        recoveries.write(path, original.documentId, base, { codec.write(body, it) }, original::checkPdf)
+        recoveries.write(path, original.documentId, base, { codec.write(body, it) }, { original.checkPdf(body) })
     }
 }
