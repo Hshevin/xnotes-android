@@ -5,15 +5,18 @@ import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import kotlin.test.*
 
+internal class TestAiSecrets : AiKeyStore {
+    private val values = mutableMapOf<String, String>()
+    override fun get(providerId: String) = values[providerId]
+    override fun set(providerId: String, apiKey: String) { values[providerId] = apiKey }
+    override fun delete(providerId: String) { values.remove(providerId) }
+}
+
 class AiSessionTest {
     private val fs = KFiles.system
     private val dir = KFiles.tempDirectory() / "chat-${Uuids.random()}"
-    private val keys = object : AiKeyStore {
-        private val values = mutableMapOf<String, String>()
-        override fun get(providerId: String) = values[providerId]
-        override fun set(providerId: String, apiKey: String) { values[providerId] = apiKey }
-        override fun delete(providerId: String) { values.remove(providerId) }
-    }
+    private val keys = TestAiSecrets()
+    private val searchKeys = TestAiSecrets()
     private val provider = AiProviderConfig("a", "A", AiApiProtocol.OPENAI_CHAT,
         "https://a.example/v1", listOf("first", "second"), "first")
     private val other = provider.copy(id = "b", name = "B", baseUrl = "https://b.example/v1")
@@ -29,8 +32,9 @@ class AiSessionTest {
     private val calls = mutableListOf<Request>()
     private var days = 7
     private fun controller() = AiController(
-        IosAiStore(fs, dir, keys),
-        chat = ChatStream { p, _, model, _, _, _, _, emit -> Request(p.id, model, emit).also { calls += it } },
+        IosAiStore(fs, dir, keys, searchKeys = searchKeys),
+        chat = AiStream { request, emit -> Request(request.provider.id, request.model, emit).also { calls += it } },
+        worker = kotlinx.coroutines.Dispatchers.Unconfined,
         trashDays = { days },
         dispatchMain = { it() },
     )
@@ -177,6 +181,78 @@ class AiSessionTest {
         assertTrue(ai.send("new question"))
         assertTrue(fs.list(dir).any { fs.read(it) { readUtf8() } == broken })
         assertEquals("new question", ai.store.loadSessions().single().turns.single().text)
+    }
+
+    @Test fun independentSearchSecretNeverBecomesAProviderKeyOrAppearsInExport() {
+        assertFalse(ai.useSearch)
+        ai.toggleSearch()
+        assertFalse(ai.send("question"))
+        assertTrue(calls.isEmpty())
+        assertTrue(ai.saveSearchKey("only-search"))
+        assertTrue(ai.hasSearchKey)
+        assertEquals("only-search", searchKeys.get("deepseek"))
+        assertNull(keys.get("deepseek"))
+        assertFalse(ai.exportConfigJson(includeKeys = true).contains("only-search"))
+        assertTrue(ai.send("question"))
+        calls.single().answer("reply")
+        assertTrue(ai.useSearch)
+        val previous = ai.activeSessionId
+        ai.draft = "not sent"
+        ai.attach(previous, AiAttachment(base64Data = "image"))
+        ai.newSession()
+        assertFalse(ai.useSearch)
+        ai = controller()
+        assertEquals(previous, ai.activeSessionId)
+        assertTrue(ai.useSearch)
+        assertEquals("not sent", ai.draft)
+        assertEquals("image", ai.attachments.single().base64Data)
+        ai.clearAllSettings()
+        assertNull(searchKeys.get("deepseek"))
+    }
+
+    @Test fun cancelledPickerAndDeletedSessionsCannotAdoptLateFiles() {
+        val id = ai.activeSessionId
+        val ticket = ai.pdfTicket(id)
+        ai.chatOpened()
+        ai.chatOpened()
+        ai.draft = "same conversation"
+        ai.chatClosed()
+        assertEquals("same conversation", ai.draft)
+        ai.chatClosed()
+        var released = 0
+        ai.importPdf(id, ticket, dir / "untouched") { released++ }
+        assertEquals(1, released)
+        assertNull(ai.pdf)
+        assertNull(ai.liveError)
+        ai.send("question")
+        val session = ai.activeSessionId
+        val pending = ai.pdfTicket(session)
+        ai.deleteSession(session)
+        ai.restoreSession(session)
+        ai.importPdf(session, pending, dir / "untouched") { released++ }
+        assertEquals(2, released)
+        assertNull(ai.liveError)
+        assertFalse(ai.importing)
+    }
+
+    @Test fun acceptedPdfStaysAvailableForFollowUpsUntilPermanentDeletion() {
+        val source = dir / "paper.pdf"
+        val docx = checkNotNull(platform.Foundation.NSBundle.mainBundle.pathForResource("imports", ofType = null)) + "/mixed.docx"
+        assertTrue(com.xnotes.nativelibs.Docx.convert(docx, source.toString()))
+        val id = ai.activeSessionId
+        ai.importPdf(id, ai.pdfTicket(id), source)
+        val pdf = assertNotNull(ai.pdf)
+        assertTrue(fs.exists(source))
+        assertTrue(ai.send(""))
+        assertNull(ai.pdf)
+        calls.single().answer("reply")
+        ai = controller()
+        assertEquals(pdf, ai.activeSession.turns.first().pdf)
+        ai.deleteSession(id)
+        assertEquals(1, fs.list(dir / "pdfs").size)
+        ai.deleteSession(id, ai.trash.single().trashedAt)
+        assertTrue(fs.list(dir / "pdfs").isEmpty())
+        assertTrue(fs.exists(source))
     }
 
     @Test fun emptyDraftAndLateScreenshotStayOutOfNewChat() {

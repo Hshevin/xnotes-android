@@ -100,10 +100,20 @@ class IosAiStore(
     private val fs: FileSystem,
     private val aiDir: Path,
     val keys: AiKeyStore = KeychainAiKeyStore(),
+    val pdfs: AiPdfFiles = AiPdfFiles(fs, aiDir / "pdfs"),
+    private val searchKeys: AiKeyStore = KeychainAiKeyStore("com.xnotes.ipad.ai.search"),
 ) {
     private val lock = CoreLock()
     private val configFile: Path get() = aiDir / "config.json"
     private val sessionsFile: Path get() = aiDir / "sessions.json"
+
+    fun searchKey(): String = searchKeys.get("deepseek").orEmpty()
+
+    fun setSearchKey(value: String) {
+        val key = value.trim()
+        require(key.none { it.isISOControl() })
+        if (key.isBlank()) searchKeys.delete("deepseek") else searchKeys.set("deepseek", key)
+    }
 
     fun loadSettings(): AiSettings = lock.locked { loadSettingsLocked() }
 
@@ -166,6 +176,7 @@ class IosAiStore(
     }
 
     fun clearAll() = lock.locked {
+        setSearchKey("")
         val current = loadSettingsLocked()
         for (p in current.providers) {
             keys.delete(p.id)
@@ -331,6 +342,23 @@ class IosAiStore(
             )
         }
 
+        private fun AiJsonBuilder.pdf(file: AiPdf) {
+            name("pdf").beginObject().name("name").value(file.name).name("id").value(file.id)
+                .name("pages").value(file.pages).endObject()
+        }
+
+        private fun AiJsonObject.pdf() = objOrNull("pdf")?.let {
+            AiPdf(it.string("id"), it.string("name"), it.intOrNull("pages") ?: 0)
+        }
+
+        private fun AiJsonObject.draft(): AiDraft = objOrNull("draft")?.let { item ->
+            val images = item.arrayOrNull("attachments")?.elements.orEmpty().map {
+                require(it is AiJsonObject)
+                AiAttachment(it.string("mime"), requireNotNull(it.stringOrNull("data")), it.string("label"))
+            }
+            AiDraft(item.string("text"), images, item.pdf(), item.booleanOrNull("search") ?: false)
+        } ?: AiDraft()
+
         fun encodeSessions(sessions: List<AiChatSession>): String {
             val out = AiJsonBuilder().beginObject()
                 .name("version").value(VERSION)
@@ -347,7 +375,14 @@ class IosAiStore(
                     .name("thinkingEffort").value(s.thinkingEffort)
                     .name("trashedAt").value(s.trashedAt)
                     .name("generating").value(s.generating)
-                    .name("turns").beginArray()
+                out.name("draft").beginObject().name("text").value(s.draft.text).name("search").value(s.draft.search)
+                s.draft.pdf?.let { out.pdf(it) }
+                out.name("attachments").beginArray()
+                for (att in s.draft.attachments) {
+                    out.beginObject().name("mime").value(att.mimeType).name("data").value(att.base64Data)
+                        .name("label").value(att.label).endObject()
+                }
+                out.endArray().endObject().name("turns").beginArray()
                 for (t in s.turns) {
                     out.beginObject()
                         .name("id").value(t.id)
@@ -356,6 +391,12 @@ class IosAiStore(
                         .name("reasoning").value(t.reasoning)
                         .name("imageCount").value(t.imageCount)
                         .name("createdAtMs").value(t.createdAtMs)
+                    t.pdf?.let { out.pdf(it) }
+                    out.name("notices").beginArray()
+                    t.notices.forEach { out.value(it.name) }
+                    out.endArray().name("sources").beginArray()
+                    t.sources.forEach { out.value(it) }
+                    out.endArray()
                     t.error?.let { out.name("error").value(it) }
                     t.usage?.let { u ->
                         out.name("usage").beginObject()
@@ -416,6 +457,11 @@ class IosAiStore(
                                     reasoning = tObj.string("reasoning"),
                                     imageCount = (tObj.intOrNull("imageCount") ?: 0).coerceAtLeast(0),
                                     usage = usage,
+                                    pdf = tObj.pdf(),
+                                    notices = tObj.arrayOrNull("notices")?.elements.orEmpty().mapNotNull { code ->
+                                        AiNotice.entries.firstOrNull { it.name == code }
+                                    }.toSet(),
+                                    sources = tObj.arrayOrNull("sources")?.elements.orEmpty().filterIsInstance<String>(),
                                     error = tObj.stringOrNull("error"),
                                     createdAtMs = tObj.longOrNull("createdAtMs") ?: 0L,
                                 )
@@ -434,6 +480,7 @@ class IosAiStore(
                             model = obj.string("model"),
                             thinkingEffort = obj.string("thinkingEffort"),
                             trashedAt = obj.longOrNull("trashedAt") ?: 0L,
+                            draft = obj.draft(),
                             generating = obj.booleanOrNull("generating") ?: false,
                         )
                     )

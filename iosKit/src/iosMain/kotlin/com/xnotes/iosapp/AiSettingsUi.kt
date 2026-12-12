@@ -868,7 +868,28 @@ internal fun AiSettingsPane(
                     )
                 }
 
-                // 4. Personalisation / System prompt
+                AiSettingsGroup(title = text("ai_attachment"), palette = palette) {
+                    AiSwitchRow(text("ai_auto_pdf"), text("ai_auto_pdf_note"), settings.attachPdfByDefault, palette) { on ->
+                        controller.updateSettings { it.copy(attachPdfByDefault = on) }
+                    }
+                }
+                AiSettingsGroup(title = text("ai_web"), note = text("ai_web_note"), palette = palette) {
+                    var searchKey by remember { mutableStateOf("") }
+                    AiTextFieldBox(text("ai_search_key"), searchKey, { searchKey = it }, text(
+                        if (controller.hasSearchKey) "ai_key_saved" else "ai_api_key_hint"
+                    ), palette, secret = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+                        AiActionButton(text("save"), palette, primary = true, enabled = searchKey.isNotBlank()) {
+                            if (controller.saveSearchKey(searchKey)) { searchKey = ""; error = "" }
+                            else error = text("ai_search_key_error")
+                        }
+                        if (controller.hasSearchKey) AiActionButton(text("delete"), palette) {
+                            if (controller.saveSearchKey("")) { searchKey = ""; error = "" }
+                            else error = text("ai_search_key_error")
+                        }
+                    }
+                }
+
                 AiSettingsGroup(
                     title = text("ai_settings_personal"),
                     note = text("ai_instructions_note"),

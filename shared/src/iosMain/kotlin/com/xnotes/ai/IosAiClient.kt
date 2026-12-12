@@ -6,6 +6,7 @@ import com.xnotes.core.util.CoreLock
 import com.xnotes.core.util.locked
 import kotlinx.cinterop.*
 import okio.Buffer
+import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.*
 import platform.darwin.NSObject
 
@@ -13,12 +14,20 @@ data class AiRequestMessage(
     val role: String, // "user" | "assistant"
     val text: String,
     val attachments: List<AiAttachment> = emptyList(),
+    val calls: List<AiToolCall> = emptyList(),
+    val callId: String? = null,
+    val reasoning: String = "",
+    val reasoningItems: List<String> = emptyList(),
 )
 
 sealed interface AiStreamEvent {
     data class TextDelta(val delta: String) : AiStreamEvent
     data class ReasoningDelta(val delta: String) : AiStreamEvent
-    data class Done(val usage: AiUsage?) : AiStreamEvent
+    data class Done(
+        val usage: AiUsage?,
+        val calls: List<AiToolCall> = emptyList(),
+        val reasoningItems: List<String> = emptyList(),
+    ) : AiStreamEvent
     data class Failed(val message: String, val httpStatus: Int? = null) : AiStreamEvent
 }
 
@@ -247,6 +256,7 @@ internal fun buildRequest(
     messages: List<AiRequestMessage>,
     thinkingEffort: String = "",
     maxTokens: Int = provider.maxTokens,
+    tools: Set<AiTool> = emptySet(),
 ): AiPreparedRequest {
     val validated = validateBaseUrl(provider.baseUrl)
     val cleanModel = model.trim()
@@ -279,6 +289,7 @@ internal fun buildRequest(
 
     val body = when (provider.protocol) {
         AiApiProtocol.OPENAI_CHAT -> buildOpenAiChatBody(
+            tools = tools,
             provider = provider,
             host = validated.host,
             model = cleanModel,
@@ -288,6 +299,7 @@ internal fun buildRequest(
             maxTokens = effectiveTokens,
         )
         AiApiProtocol.OPENAI_RESPONSES -> buildOpenAiResponsesBody(
+            tools = tools,
             model = cleanModel,
             systemPrompt = systemPrompt,
             messages = messages,
@@ -313,6 +325,7 @@ internal fun buildRequest(
 }
 
 private fun buildOpenAiChatBody(
+    tools: Set<AiTool>,
     provider: AiProviderConfig,
     host: String,
     model: String,
@@ -334,6 +347,7 @@ private fun buildOpenAiChatBody(
     }
     out.name(tokenField).value(maxTokens)
 
+    out.functions(tools, responses = false)
     out.name("messages").beginArray()
     val sys = systemPrompt.trim()
     if (sys.isNotEmpty()) {
@@ -341,6 +355,7 @@ private fun buildOpenAiChatBody(
     }
     for (msg in messages) {
         out.beginObject().name("role").value(msg.role)
+        out.chatCalls(msg)
         if (msg.attachments.isEmpty()) {
             out.name("content").value(msg.text)
         } else {
@@ -399,6 +414,7 @@ private fun buildOpenAiChatBody(
 }
 
 private fun buildOpenAiResponsesBody(
+    tools: Set<AiTool>,
     model: String,
     systemPrompt: String,
     messages: List<AiRequestMessage>,
@@ -416,8 +432,10 @@ private fun buildOpenAiResponsesBody(
         out.name("instructions").value(sys)
     }
 
+    out.functions(tools, responses = true)
     out.name("input").beginArray()
     for (msg in messages) {
+        if (out.responseCalls(msg)) continue
         if (msg.role == "assistant") {
             out.beginObject()
                 .name("role").value("assistant")
@@ -595,6 +613,7 @@ internal class AiSseParser(
     private var truncated: Boolean = false
     private var finishReason: String? = null
     private var terminated: Boolean = false
+    private val fragments = ToolFragments()
 
     fun feed(chunk: String): List<AiStreamEvent> = feed(chunk.encodeToByteArray())
 
@@ -621,7 +640,7 @@ internal class AiSseParser(
         flushFrame(events)
         if (!terminated) {
             terminated = true
-            events += AiStreamEvent.Done(buildUsage())
+            events += fragments.done(buildUsage())
         }
         return events
     }
@@ -665,7 +684,7 @@ internal class AiSseParser(
         if (trimmedData.isEmpty()) return
         if (trimmedData == "[DONE]") {
             terminated = true
-            out += AiStreamEvent.Done(buildUsage())
+            out += fragments.done(buildUsage())
             return
         }
         val json = parseAiJsonObject(trimmedData) ?: return
@@ -693,6 +712,7 @@ internal class AiSseParser(
             if (reason == "length") truncated = true
         }
         val delta = choice.objOrNull("delta") ?: return
+        delta.arrayOrNull("tool_calls")?.let(fragments::chat)
         val reasoning = delta.stringOrNull("reasoning_content") ?: delta.stringOrNull("reasoning")
         if (!reasoning.isNullOrEmpty()) {
             out += AiStreamEvent.ReasoningDelta(reasoning)
@@ -706,6 +726,7 @@ internal class AiSseParser(
     private fun handleOpenAiResponses(eventName: String?, json: AiJsonObject, out: MutableList<AiStreamEvent>) {
         val type = json.stringOrNull("type") ?: eventName.orEmpty()
         when (type) {
+            "response.output_item.done" -> json.objOrNull("item")?.let(fragments::output)
             "response.output_text.delta" -> {
                 val delta = json.stringOrNull("delta").orEmpty()
                 if (delta.isNotEmpty()) out += AiStreamEvent.TextDelta(delta)
@@ -735,7 +756,7 @@ internal class AiSseParser(
                     !status.isNullOrEmpty() -> finishReason = status
                 }
                 terminated = true
-                out += AiStreamEvent.Done(buildUsage())
+                out += fragments.done(buildUsage())
             }
             "response.failed" -> {
                 val errorObj = json.objOrNull("response")?.objOrNull("error")
@@ -784,7 +805,7 @@ internal class AiSseParser(
             }
             "message_stop" -> {
                 terminated = true
-                out += AiStreamEvent.Done(buildUsage())
+                out += fragments.done(buildUsage())
             }
             "error" -> failFromJson(json, out)
         }
@@ -854,7 +875,11 @@ private object NoopCallHandle : AiCallHandle {
     override fun cancel() = Unit
 }
 
-class IosAiClient {
+class IosAiClient : AiStream {
+    override fun stream(request: AiAsk, onEvent: (AiStreamEvent) -> Unit): AiCallHandle = with(request) {
+        stream(provider, apiKey, model, systemPrompt, messages, thinkingEffort, maxTokens, tools, onEvent)
+    }
+
     fun stream(
         provider: AiProviderConfig,
         apiKey: String,
@@ -863,6 +888,7 @@ class IosAiClient {
         messages: List<AiRequestMessage>,
         thinkingEffort: String = "",
         maxTokens: Int = provider.maxTokens,
+        tools: Set<AiTool> = emptySet(),
         onEvent: (AiStreamEvent) -> Unit,
     ): AiCallHandle {
         val prepared = try {
@@ -874,6 +900,7 @@ class IosAiClient {
                 messages = messages,
                 thinkingEffort = thinkingEffort,
                 maxTokens = maxTokens,
+                tools = tools,
             )
         } catch (failure: Throwable) {
             onEvent(AiStreamEvent.Failed(failure.message ?: "Invalid request"))
@@ -947,13 +974,41 @@ class IosAiClient {
         }
 
         val secrets = listOf(apiKey.trim()).filter { it.isNotEmpty() }
-        val delegate = ModelsDelegate(provider.protocol, secrets, onResult)
+        val delegate = JsonDelegate(secrets, MODELS_BODY_CAP) { result ->
+            onResult(result.mapCatching { parseModelsResponse(provider.protocol, it) })
+        }
         val session = NSURLSession.sessionWithConfiguration(config, delegate, null)
         val task = session.dataTaskWithRequest(request)
         delegate.bind(session, task)
         task.resume()
         return object : AiCallHandle {
             override fun cancel() = delegate.cancel()
+        }
+    }
+
+    internal suspend fun postJson(url: String, key: String, body: String, limit: Int): String {
+        require(key.isNotBlank() && key.none { it.isISOControl() })
+        val request = NSMutableURLRequest.requestWithURL(requireNotNull(NSURL.URLWithString(url))).apply {
+            setHTTPMethod("POST")
+            setValue("Bearer $key", forHTTPHeaderField = "Authorization")
+            setValue("application/json", forHTTPHeaderField = "Content-Type")
+            val bytes = body.encodeToByteArray()
+            setHTTPBody(bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.convert()) })
+        }
+        val config = NSURLSessionConfiguration.ephemeralSessionConfiguration.apply {
+            timeoutIntervalForRequest = 120.0
+            timeoutIntervalForResource = 300.0
+            HTTPCookieStorage = null
+            URLCredentialStorage = null
+            URLCache = null
+        }
+        return suspendCancellableCoroutine { waiting ->
+            val delegate = JsonDelegate(listOf(key), limit) { waiting.resumeWith(it) }
+            val session = NSURLSession.sessionWithConfiguration(config, delegate, null)
+            val task = session.dataTaskWithRequest(request)
+            delegate.bind(session, task)
+            waiting.invokeOnCancellation { delegate.cancel() }
+            task.resume()
         }
     }
 
@@ -1122,10 +1177,10 @@ private class StreamDelegate(
     }
 }
 
-private class ModelsDelegate(
-    private val protocol: AiApiProtocol,
+private class JsonDelegate(
     private val secrets: List<String>,
-    private val onResult: (Result<List<String>>) -> Unit,
+    private val limit: Int,
+    private val onResult: (Result<String>) -> Unit,
 ) : NSObject(), NSURLSessionDataDelegateProtocol {
     private val lock = CoreLock()
     private val bodyBytes = Buffer()
@@ -1185,7 +1240,7 @@ private class ModelsDelegate(
         lock.locked {
             if (cancelled || finished) return
             val status = httpStatus
-            val cap = if (status != null && status in 200..299) MODELS_BODY_CAP.toLong() else ERROR_BODY_CAP.toLong()
+            val cap = if (status != null && status in 200..299) limit.toLong() else ERROR_BODY_CAP.toLong()
             if (status != null && status in 200..299) {
                 if (bodyBytes.size + chunk.size > cap) {
                     finished = true
@@ -1202,12 +1257,12 @@ private class ModelsDelegate(
         }
         if (overflow) {
             invalidateSession()
-            onResult(Result.failure(IllegalStateException("Models response too large")))
+            onResult(Result.failure(IllegalStateException("Response too large")))
         }
     }
 
     override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
-        val result: Result<List<String>>? = lock.locked {
+        val result: Result<String>? = lock.locked {
             if (cancelled || finished) return@locked null
             finished = true
             when {
@@ -1220,8 +1275,7 @@ private class ModelsDelegate(
                     Result.failure(IllegalStateException(parseHttpErrorMessage(httpStatus, body, secrets)))
                 }
                 else -> runCatching {
-                    val body = bodyBytes.readUtf8()
-                    parseModelsResponse(protocol, body)
+                    bodyBytes.readUtf8()
                 }
             }
         }

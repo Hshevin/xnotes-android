@@ -37,6 +37,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xnotes.ai.*
+import com.xnotes.iosapp.home.FixedPagePicker
+import androidx.compose.ui.uikit.LocalUIViewController
+import kotlinx.coroutines.*
+import okio.Path
 import com.xnotes.iosapp.home.HomeState
 import com.xnotes.iosapp.home.LocalHome
 import com.xnotes.iosapp.home.fmt
@@ -68,7 +72,7 @@ private fun decodeAttachmentPreview(base64: String): ImageBitmap? = runCatching 
 
 internal val sharedAiController: AiController by lazy {
     AiController(
-        store = IosAiStore(KFiles.system, IosStorageLocations.`private` / "ai"),
+        store = IosAiStore(KFiles.system, IosStorageLocations.ai),
         client = IosAiClient(),
     )
 }
@@ -78,31 +82,29 @@ internal fun sameAiServer(old: String, next: String): Boolean {
     return origin == IosAiConfigFile.origin(next)
 }
 
-internal fun interface ChatStream {
-    fun stream(
-        provider: AiProviderConfig, apiKey: String, model: String, systemPrompt: String,
-        messages: List<AiRequestMessage>, thinkingEffort: String, maxTokens: Int,
-        onEvent: (AiStreamEvent) -> Unit,
-    ): AiCallHandle
-}
-
 internal class AiController(
     val store: IosAiStore,
     private val client: IosAiClient = IosAiClient(),
-    private val chat: ChatStream = ChatStream(client::stream),
+    private val chat: AiStream = client,
+    private val worker: CoroutineDispatcher = Dispatchers.Default,
+    private val search: SearchTransport = client.searchTransport(),
     private val trashDays: () -> Int = { AppPreferences.trashDays },
     private val dispatchMain: (() -> Unit) -> Unit = { block -> NSOperationQueue.mainQueue.addOperationWithBlock(block) },
 ) {
     var settings by mutableStateOf(store.loadSettings()); private set
     private class Generation {
-        var call: AiCallHandle? = null
+        var call: Job? = null
+        var stage by mutableStateOf(AiStage.ANSWER)
         var text by mutableStateOf("")
         var reasoning by mutableStateOf("")
     }
 
     private val runs = mutableStateMapOf<String, Generation>()
-    private val drafts = mutableStateMapOf<String, String>()
-    private val images = mutableStateMapOf<String, List<AiAttachment>>()
+    private val scope = CoroutineScope(SupervisorJob() + worker)
+    private val imports = mutableStateMapOf<String, Job>()
+    private val tickets = mutableMapOf<String, Any>()
+    private var chatViews = 0
+    private var draftWrite: Job? = null
     private val errors = mutableStateMapOf<String, String>()
     private var history by mutableStateOf(store.loadSessions())
     private var blank by mutableStateOf(emptySession())
@@ -121,10 +123,52 @@ internal class AiController(
         else -> null
     }
     val liveError get() = errors[activeSessionId]
+    val liveStage get() = runs[activeSessionId]?.stage ?: AiStage.ANSWER
     var draft: String
-        get() = drafts[activeSessionId].orEmpty()
-        set(value) { drafts[activeSessionId] = value }
-    val attachments get() = images[activeSessionId].orEmpty()
+        get() = activeSession.draft.text
+        set(value) {
+            changeDraft(activeSessionId, debounce = true) { it.copy(text = value.take(16_000)) }
+        }
+    val attachments get() = activeSession.draft.attachments
+    val pdf get() = activeSession.draft.pdf
+    val importing get() = activeSessionId in imports
+    val useSearch get() = activeSession.draft.search
+    var hasSearchKey by mutableStateOf(runCatching { store.searchKey().isNotBlank() }.getOrDefault(false))
+        private set
+
+    fun saveSearchKey(value: String): Boolean = runCatching {
+        store.setSearchKey(value)
+        hasSearchKey = value.isNotBlank()
+    }.isSuccess
+
+    fun toggleSearch() {
+        changeDraft(activeSessionId) { it.copy(search = !it.search) }
+        errors.remove(activeSessionId)
+    }
+
+    private fun changeDraft(id: String, debounce: Boolean = false, action: (AiDraft) -> AiDraft) {
+        if (id == blank.id) {
+            blank = blank.copy(draft = action(blank.draft))
+            return
+        }
+        val target = sessions.firstOrNull { it.id == id } ?: return
+        val updated = target.copy(draft = action(target.draft))
+        if (!debounce) {
+            updateSession(updated, keepInMemory = true)
+        } else {
+            history = history.map { if (it.id == id) updated else it }
+            draftWrite?.cancel()
+            draftWrite = scope.launch {
+                delay(300)
+                dispatchMain { persist(history, keepInMemory = true) }
+            }
+        }
+    }
+
+    fun chatOpened() { chatViews++ }
+    fun chatClosed() {
+        if (--chatViews == 0) discardEmptyDraft()
+    }
 
     init {
         val restored = history.filter { it.turns.isNotEmpty() }.map { session ->
@@ -135,6 +179,7 @@ internal class AiController(
         }
         if (restored != history) persist(restored, keepInMemory = true)
         purgeExpired()
+        if (!store.damagedHistory) store.pdfs.prune(history.flatMap { it.files() }.mapTo(mutableSetOf()) { it.id })
     }
 
     var testing by mutableStateOf(false); private set
@@ -252,6 +297,7 @@ internal class AiController(
 
     fun clearAllSettings() {
         store.clearAll()
+        hasSearchKey = false
         settings = store.loadSettings()
         testMessage = null
         errors.clear()
@@ -301,9 +347,16 @@ internal class AiController(
         return AiChatSession(Uuids.random(), text("ai_new_chat"), now, now)
     }
 
+    private fun AiChatSession.files() = turns.mapNotNull { it.pdf } + listOfNotNull(draft.pdf)
+
+    private fun invalidatePicker(id: String) {
+        tickets.remove(id)
+        imports.remove(id)?.cancel()
+    }
+
     private fun clearDraft(id: String) {
-        drafts.remove(id)
-        images.remove(id)
+        invalidatePicker(id)
+        if (id == blank.id) blank.draft.pdf?.let(store.pdfs::discard)
         errors.remove(id)
     }
 
@@ -329,11 +382,59 @@ internal class AiController(
     }
 
     fun attach(id: String, attachment: AiAttachment) {
-        if (id == activeSessionId) images[id] = attachments + attachment
+        changeDraft(id) { it.copy(attachments = it.attachments + attachment) }
     }
 
     fun removeAttachment(index: Int) {
-        images[activeSessionId] = attachments.filterIndexed { i, _ -> i != index }
+        changeDraft(activeSessionId) { it.copy(attachments = it.attachments.filterIndexed { i, _ -> i != index }) }
+    }
+
+    fun removePdf() {
+        invalidatePicker(activeSessionId)
+        val old = pdf
+        changeDraft(activeSessionId) { it.copy(pdf = null) }
+        if (!writeFailed) old?.let(store.pdfs::discard)
+        errors.remove(activeSessionId)
+    }
+
+    fun pdfTicket(id: String): Any = Any().also { tickets[id] = it }
+
+    /** A picker may outlive its original draft, window, or the note supplying its PDF. */
+    fun importPdf(id: String, ticket: Any, file: Path, label: String = file.name, release: () -> Unit = {}) {
+        if (tickets[id] !== ticket || id != blank.id && sessions.none { it.id == id }) { release(); return }
+        imports.remove(id)?.cancel()
+        errors.remove(id)
+        var prepared: Result<AiPdf>? = null
+        val owner = scope.launch(start = CoroutineStart.LAZY) {
+            prepared = runCatching { store.pdfs.snapshot(file, label) }
+        }
+        owner.invokeOnCompletion { cause ->
+            dispatchMain {
+                val result = prepared ?: Result.failure(cause ?: CancellationException())
+                release()
+                if (imports[id] !== owner || tickets[id] !== ticket) {
+                    result.getOrNull()?.let(store.pdfs::discard)
+                    if (imports[id] === owner) imports.remove(id)
+                    return@dispatchMain
+                }
+                tickets.remove(id)
+                imports.remove(id)
+                result.onSuccess { pdf ->
+                    var previous: AiPdf? = null
+                    changeDraft(id) { previous = it.pdf; it.copy(pdf = pdf) }
+                    if (!writeFailed) previous?.let(store.pdfs::discard)
+                }.onFailure { errors[id] = text("ai_pdf_failed") }
+            }
+        }
+        imports[id] = owner
+        owner.start()
+    }
+
+    fun attachDocument(editor: InkEditor) {
+        val file = editor.session.note?.pdfFile ?: return
+        if (!editor.tryAttachSurface()) return
+        val id = activeSessionId
+        importPdf(id, pdfTicket(id), file, editor.session.path.name.substringBeforeLast('.') + ".pdf", editor::releaseSurface)
     }
 
     fun purgeExpired() {
@@ -341,7 +442,10 @@ internal class AiController(
         if (days < 0) return
         val cutoff = nowMs() - days * 86_400_000L
         val kept = history.filter { it.trashedAt == 0L || it.trashedAt > cutoff }
-        if (kept.size != history.size) persist(kept)
+        if (kept.size != history.size) {
+            val removed = history.filterNot { it in kept }
+            if (persist(kept)) removed.flatMap { it.files() }.forEach(store.pdfs::discard)
+        }
     }
 
     fun deleteSession(id: String, expectedTrashedAt: Long = 0L) {
@@ -354,6 +458,7 @@ internal class AiController(
         }
         if (!persist(next)) return
         runs.remove(id)?.call?.cancel()
+        if (next.none { it.id == id }) current.files().forEach(store.pdfs::discard)
         clearDraft(id)
         if (activeSessionId == id) activeSessionId = sessions.firstOrNull()?.id ?: blank.id
     }
@@ -388,9 +493,9 @@ internal class AiController(
     }
 
     fun send(prompt: String, attachments: List<AiAttachment> = emptyList()): Boolean {
-        if (streaming) return false
+        if (streaming || importing) return false
         val trimmed = prompt.trim()
-        if (trimmed.isEmpty() && attachments.isEmpty()) return false
+        if (trimmed.isEmpty() && attachments.isEmpty() && pdf == null) return false
         val session = activeSession
         val id = session.id
         val provider = chatProvider
@@ -405,41 +510,68 @@ internal class AiController(
             return false
         }
         val now = nowMs()
-        val question = AiTurn(Uuids.random(), "user", trimmed, imageCount = attachments.size, createdAtMs = now)
+        val searchKey = if (useSearch) runCatching { store.searchKey() }.getOrNull() else null
+        if (useSearch && searchKey.isNullOrBlank()) {
+            errors[id] = text("ai_search_needs_key")
+            return false
+        }
+        val question = AiTurn(Uuids.random(), "user", trimmed, imageCount = attachments.size,
+            createdAtMs = now, pdf = pdf)
         val updated = session.copy(
             providerId = provider.id, endpoint = provider.baseUrl.trimEnd('/'), model = model,
             thinkingEffort = chatEffort, generating = true,
             title = if (session.turns.isEmpty() && trimmed.isNotEmpty()) trimmed.replace('\n', ' ').take(28) else session.title,
-            updatedAtMs = now, turns = session.turns + question,
+            updatedAtMs = now, turns = session.turns + question, draft = AiDraft(search = useSearch),
         )
         if (!updateSession(updated)) return false
         if (id == blank.id) blank = emptySession()
-        clearDraft(id)
+        invalidatePicker(id)
+        errors.remove(id)
         val messages = buildList {
             for (turn in session.turns) {
                 if (turn.error == null && (turn.text.isNotEmpty() || turn.role == "user")) {
-                    add(AiRequestMessage(role = turn.role, text = turn.text))
+                    add(AiRequestMessage(role = turn.role, text = turn.text +
+                        (turn.pdf?.let { file -> "\nPDF: ${file.id}" } ?: "")))
                 }
             }
             add(AiRequestMessage(role = "user", text = trimmed, attachments = attachments))
         }
         val run = Generation()
         runs[id] = run
-        run.call = chat.stream(
-            provider = provider, apiKey = key, model = model, systemPrompt = settings.systemPrompt,
-            messages = messages, thinkingEffort = updated.thinkingEffort,
-            maxTokens = settings.maxTokens.takeIf { it > 0 } ?: provider.maxTokens,
-        ) { event ->
+        val request = AiAsk(provider, key, model, settings.systemPrompt, messages, updated.thinkingEffort,
+            settings.maxTokens.takeIf { it > 0 } ?: provider.maxTokens)
+        val permittedFiles = updated.turns.filter { it.role == "user" }.mapNotNull { it.pdf }
+        run.call = scope.launch {
+            val result = try {
+                AiAnswerer(chat, store.pdfs, search).answer(request, permittedFiles, searchKey, stage = { stage ->
+                    dispatchMain {
+                        if (runs[id] !== run) return@dispatchMain
+                        run.stage = stage
+                        run.text = ""
+                        run.reasoning = ""
+                    }
+                }) { event ->
+                    dispatchMain {
+                        if (runs[id] !== run) return@dispatchMain
+                        if (event is AiStreamEvent.TextDelta) run.text += event.delta
+                        if (event is AiStreamEvent.ReasoningDelta) run.reasoning += event.delta
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                dispatchMain {
+                    if (runs[id] !== run) return@dispatchMain
+                    val failure = e as? AiRequestError
+                    finish(id, AiTurn(Uuids.random(), "assistant", run.text, reasoning = run.reasoning,
+                        error = humanizeError(failure?.status, failure?.message.orEmpty()), createdAtMs = nowMs()))
+                }
+                return@launch
+            }
             dispatchMain {
                 if (runs[id] !== run) return@dispatchMain
-                when (event) {
-                    is AiStreamEvent.TextDelta -> run.text += event.delta
-                    is AiStreamEvent.ReasoningDelta -> run.reasoning += event.delta
-                    is AiStreamEvent.Done -> finish(id, AiTurn(Uuids.random(), "assistant", run.text,
-                        reasoning = run.reasoning, usage = event.usage, createdAtMs = nowMs()))
-                    is AiStreamEvent.Failed -> finish(id, AiTurn(Uuids.random(), "assistant", run.text,
-                        reasoning = run.reasoning, error = humanizeError(event.httpStatus, event.message), createdAtMs = nowMs()))
-                }
+                finish(id, AiTurn(Uuids.random(), "assistant", result.reply.text,
+                    reasoning = result.reply.reasoning, usage = result.reply.terminal.usage, createdAtMs = nowMs(),
+                    notices = result.notices, sources = result.sources))
             }
         }
         return true
@@ -484,61 +616,69 @@ internal fun HomeAiPane(
 ) {
     val palette = ToolbarPalette.forTheme(dark)
     val hp = LocalHome.current
+    var showList by remember { mutableStateOf(false) }
     LaunchedEffect(AppPreferences.trashDays) { controller.purgeExpired() }
-    DisposableEffect(controller) { onDispose { controller.discardEmptyDraft() } }
+    DisposableEffect(controller) { controller.chatOpened(); onDispose { controller.chatClosed() } }
     var showSettings by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().background(hp.backdrop)) {
-        // Uniform 56 dp header bar matching Android AskAi
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(HomeSize.header)
-                .padding(horizontal = Space.s12),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s4),
-        ) {
-            BasicText(
-                text(if (showSettings) "ai_settings" else "ai_label"),
-                Modifier.weight(1f).padding(start = Space.s4).semantics { heading() },
-                style = TextStyle(color = hp.text, fontSize = TextSize.heading, fontWeight = FontWeight.SemiBold),
-            )
-            if (!showSettings) {
-                AiIconAction(XnotesIcons.edit, text("ai_new_chat"), palette) {
-                    controller.newSession()
+    BoxWithConstraints(Modifier.fillMaxSize().background(hp.backdrop)) {
+        val compact = maxWidth < 640.dp
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(HomeSize.header)
+                    .padding(horizontal = Space.s12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s4),
+            ) {
+                if (compact && !showSettings) AiIconAction(XnotesIcons.sidebar, text("ai_sessions"), palette, showList) {
+                    showList = !showList
                 }
+                BasicText(
+                    text(if (showSettings) "ai_settings" else "ai_label"),
+                    Modifier.weight(1f).padding(start = Space.s4).semantics { heading() },
+                    style = TextStyle(color = hp.text, fontSize = TextSize.heading, fontWeight = FontWeight.SemiBold),
+                )
+                if (!showSettings) {
+                    AiIconAction(XnotesIcons.edit, text("ai_new_chat"), palette) {
+                        controller.newSession()
+                        showList = false
+                    }
+                }
+                AiIconAction(
+                    icon = if (showSettings) XnotesIcons.close else XnotesIcons.sliders,
+                    label = text(if (showSettings) "ai_back_to_chat" else "ai_settings"),
+                    palette = palette,
+                    chosen = showSettings,
+                ) { showSettings = !showSettings }
             }
-            AiIconAction(
-                icon = if (showSettings) XnotesIcons.close else XnotesIcons.sliders,
-                label = text(if (showSettings) "ai_back_to_chat" else "ai_settings"),
-                palette = palette,
-                chosen = showSettings,
-            ) { showSettings = !showSettings }
-        }
-        Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
+            Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
 
-        if (showSettings) {
-            AiSettingsPane(
-                controller = controller,
-                palette = palette,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-        } else {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                AiSessionList(
+            if (showSettings) {
+                AiSettingsPane(
                     controller = controller,
                     palette = palette,
-                    modifier = Modifier.width(240.dp).fillMaxHeight(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
-                Box(Modifier.width(MenuSize.hairline).fillMaxHeight().background(palette.border))
-                AiChatArea(
-                    controller = controller,
-                    palette = palette,
-                    onAttachPage = null,
-                    onOpenSettings = { showSettings = true },
-                    onCopyNotice = { state.say(text("copied")) },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
+            } else {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    if (!compact || showList) AiSessionList(
+                        controller = controller,
+                        palette = palette,
+                        modifier = (if (compact) Modifier.fillMaxWidth() else Modifier.width(240.dp)).fillMaxHeight(),
+                        onSelected = { showList = false },
+                    )
+                    if (!compact) Box(Modifier.width(MenuSize.hairline).fillMaxHeight().background(palette.border))
+                    if (!compact || !showList) AiChatArea(
+                        controller = controller,
+                        palette = palette,
+                        onAttachPage = null,
+                        onOpenSettings = { showSettings = true },
+                        onCopyNotice = { state.say(text("copied")) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
             }
         }
     }
@@ -556,13 +696,18 @@ internal fun EditorAiOverlay(
     val palette = ToolbarPalette.forTheme(dark)
     var showSettings by remember { mutableStateOf(false) }
     DisposableEffect(editor, controller) {
+        controller.chatOpened()
         onDispose {
             editor.screenshotSession = null
-            controller.discardEmptyDraft()
+            controller.chatClosed()
         }
     }
 
     val shape = RoundedCornerShape(Space.s12)
+    LaunchedEffect(editor, controller.activeSessionId) {
+        if (editor.hasPdf && controller.settings.attachPdfByDefault && controller.activeSession.turns.isEmpty() &&
+            controller.pdf == null && !controller.importing) controller.attachDocument(editor)
+    }
     val collapsed = editor.aiCollapsed
     Column(
         modifier
@@ -658,6 +803,7 @@ internal fun EditorAiOverlay(
                 },
                 attachPageLabelKey = if (editor.session.canvas != null) "ai_attach_view" else "ai_attach_page",
                 inDocument = true,
+                editor = editor,
                 onOpenSettings = { showSettings = true },
                 onCopyNotice = { editor.notice = text("copied") },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -668,6 +814,7 @@ internal fun EditorAiOverlay(
 
 @Composable
 private fun AiSessionList(
+    onSelected: () -> Unit,
     controller: AiController,
     palette: ToolbarPalette,
     modifier: Modifier = Modifier,
@@ -713,7 +860,7 @@ private fun AiSessionList(
                     .heightIn(min = MinTouchTarget)
                     .clip(shape)
                     .background(if (chosen) palette.selectionBackground else Color.Transparent)
-                    .clickable(enabled = !showTrash, role = Role.Button) { controller.selectSession(session.id) }
+                    .clickable(enabled = !showTrash, role = Role.Button) { controller.selectSession(session.id); onSelected() }
                     .semantics { selected = chosen }
                     .padding(start = Space.s12, end = Space.s4),
                 verticalAlignment = Alignment.CenterVertically,
@@ -732,6 +879,7 @@ private fun AiSessionList(
                 if (showTrash) {
                     AiCompactPill(text("restore"), palette) {
                         controller.restoreSession(session.id)
+                        onSelected()
                         showTrash = false
                     }
                 }
@@ -761,6 +909,7 @@ private fun AiChatArea(
     onAttachPage: (() -> Unit)?,
     attachPageLabelKey: String = "ai_attach_page",
     inDocument: Boolean = false,
+    editor: InkEditor? = null,
     onOpenSettings: () -> Unit,
     onCopyNotice: () -> Unit,
     modifier: Modifier = Modifier,
@@ -771,6 +920,33 @@ private fun AiChatArea(
     val listState = rememberLazyListState()
     val draft = controller.draft
     val attachments = controller.attachments
+    var attachmentMenu by remember(controller.activeSessionId) { mutableStateOf(false) }
+    val ui = LocalUIViewController.current
+    val picker = remember { FixedPagePicker() }
+    DisposableEffect(picker) { onDispose { picker.dispose() } }
+    val hasPdf = editor?.hasPdf == true
+    if (attachmentMenu) {
+        AiChoiceDialog(text("ai_attachment"), palette, { attachmentMenu = false }) {
+            if (onAttachPage != null) AiSelectListRow(text(attachPageLabelKey), false, palette) {
+                attachmentMenu = false
+                onAttachPage()
+            }
+            if (hasPdf && editor != null) AiSelectListRow(text("ai_attach_document"), false, palette) {
+                attachmentMenu = false
+                controller.attachDocument(editor)
+            }
+            AiSelectListRow(text("ai_choose_pdf"), false, palette) {
+                attachmentMenu = false
+                val id = controller.activeSessionId
+                val ticket = controller.pdfTicket(id)
+                picker.pick(ui, pdfOnly = true) { files ->
+                    controller.importPdf(id, ticket, files.first()) {
+                        files.forEach { runCatching { KFiles.system.delete(it) } }
+                    }
+                }
+            }
+        }
+    }
     var modelMenuOpen by remember(controller.activeSessionId) { mutableStateOf(false) }
 
     LaunchedEffect(controller.activeSessionId, turns.size, controller.liveText.length) {
@@ -832,7 +1008,7 @@ private fun AiChatArea(
                             turn = AiTurn(
                                 id = "live",
                                 role = "assistant",
-                                text = controller.liveText.ifEmpty { text("ai_thinking_now") },
+                                text = controller.liveText.ifEmpty { text("ai_stage_" + controller.liveStage.name.lowercase()) },
                                 reasoning = controller.liveReasoning,
                             ),
                             palette = palette,
@@ -858,7 +1034,16 @@ private fun AiChatArea(
             }
         }
 
-        // Pending image attachments row
+        if (controller.importing || controller.pdf != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.s12), verticalAlignment = Alignment.CenterVertically) {
+                val label = if (controller.importing) text("ai_preparing_pdf") else controller.pdf?.let {
+                    fmt("ai_pdf_name", it.name, it.pages)
+                }.orEmpty()
+                BasicText(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = palette.text, fontSize = TextSize.body))
+                AiIconAction(XnotesIcons.close, text("ai_remove_pdf"), palette) { controller.removePdf() }
+            }
+        }
         if (attachments.isNotEmpty()) {
             Row(
                 Modifier
@@ -893,7 +1078,7 @@ private fun AiChatArea(
                             style = TextStyle(color = palette.text, fontSize = TextSize.label),
                         )
                         Box(
-                            Modifier.size(32.dp).clickable(role = Role.Button) { controller.removeAttachment(idx) },
+                            Modifier.size(MinTouchTarget).clickable(role = Role.Button) { controller.removeAttachment(idx) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
@@ -947,13 +1132,12 @@ private fun AiChatArea(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s4),
             ) {
-                if (onAttachPage != null) {
-                    AiCompactPill(
-                        label = text(attachPageLabelKey),
-                        palette = palette,
-                        leading = XnotesIcons.paperclip,
-                        onClick = onAttachPage,
-                    )
+                AiIconAction(XnotesIcons.paperclip, text("ai_attachment"), palette, enabled = !controller.importing) {
+                    attachmentMenu = true
+                }
+                AiIconAction(XnotesIcons.globe, text("ai_web"), palette, chosen = controller.useSearch) {
+                    if (!controller.useSearch && !controller.hasSearchKey) onOpenSettings()
+                    else controller.toggleSearch()
                 }
                 val modelLabel = if (provider == null) text("ai_choose_model") else listOfNotNull(
                     provider.label.takeIf { controller.settings.providers.size > 1 },
@@ -968,7 +1152,8 @@ private fun AiChatArea(
                         onClick = { modelMenuOpen = true },
                     )
                 }
-                val canSend = !controller.streaming && (draft.isNotBlank() || attachments.isNotEmpty())
+                val canSend = !controller.streaming && !controller.importing &&
+                    (draft.isNotBlank() || attachments.isNotEmpty() || controller.pdf != null)
                 AiSendCircleButton(
                     busy = controller.streaming,
                     enabled = controller.streaming || canSend,
@@ -1148,6 +1333,10 @@ private fun AiTurnBubble(
                 .padding(Space.s12),
             verticalArrangement = Arrangement.spacedBy(Space.s6),
         ) {
+            turn.pdf?.let { file ->
+                BasicText(fmt("ai_pdf_name", file.name, file.pages),
+                    style = TextStyle(color = palette.selectionForeground, fontSize = TextSize.label))
+            }
             if (isUser && turn.imageCount > 0) {
                 BasicText(
                     if (turn.imageCount == 1) text("ai_images_attached_one") else fmt("ai_images_attached", turn.imageCount),
@@ -1187,6 +1376,20 @@ private fun AiTurnBubble(
                 )
             }
             if (!isUser && !isLive) {
+                for (notice in turn.notices) {
+                    BasicText(text("ai_note_" + notice.name.lowercase()),
+                        style = TextStyle(color = palette.secondary, fontSize = TextSize.label))
+                }
+                if (turn.sources.isNotEmpty()) {
+                    var sourcesOpen by remember(turn.id) { mutableStateOf(false) }
+                    AiCompactPill(fmt("ai_sources", turn.sources.size), palette, active = sourcesOpen) { sourcesOpen = !sourcesOpen }
+                    if (sourcesOpen) for (source in turn.sources) {
+                        BasicText(source, Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clickable {
+                            UIPasteboard.generalPasteboard.string = source
+                            onCopyNotice()
+                        }.padding(vertical = Space.s8), style = TextStyle(color = palette.text, fontSize = TextSize.label))
+                    }
+                }
                 val usage = turn.usage
                 if (usage?.truncated == true) {
                     BasicText(

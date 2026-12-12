@@ -111,7 +111,7 @@ class IosAiTest {
     @Test
     fun storeSettingsSessionsDeleteProviderAndNoKeyLeak() = withTempDir { dir ->
         val keys = MemoryKeyStore()
-        val store = IosAiStore(KFiles.system, dir, keys)
+        val store = IosAiStore(KFiles.system, dir, keys, searchKeys = MemoryKeyStore())
 
         assertEquals(AiSettings(), store.loadSettings())
         assertTrue(store.loadSessions().isEmpty())
@@ -215,7 +215,7 @@ class IosAiTest {
 
     @Test
     fun storeCorruptedFilesFallBackSafely() = withTempDir { dir ->
-        val store = IosAiStore(KFiles.system, dir, MemoryKeyStore())
+        val store = IosAiStore(KFiles.system, dir, MemoryKeyStore(), searchKeys = MemoryKeyStore())
 
         // Broken JSON
         KFiles.system.write(dir / "config.json") { writeUtf8("{not valid json") }
@@ -775,7 +775,7 @@ class IosAiTest {
     @Test
     fun storeRoundTripsNewFieldsBackwardCompatAndClearAll() = withTempDir { dir ->
         val keys = MemoryKeyStore()
-        val store = IosAiStore(KFiles.system, dir, keys)
+        val store = IosAiStore(KFiles.system, dir, keys, searchKeys = MemoryKeyStore())
 
         // Backward compatibility with legacy minimal v1 config.json
         val legacyJson = """

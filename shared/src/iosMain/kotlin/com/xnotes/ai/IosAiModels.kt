@@ -133,6 +133,16 @@ data class AiAttachment(
     val label: String = "",
 )
 
+data class AiDraft(
+    val text: String = "",
+    val attachments: List<AiAttachment> = emptyList(),
+    val pdf: AiPdf? = null,
+    val search: Boolean = false,
+)
+
+enum class AiNotice { SEARCH_UNAVAILABLE, SEARCH_FAILED, TEXT_ONLY, DEFAULT_THINKING, PDF_LIMIT }
+enum class AiStage { ANSWER, PDF_READ, PDF_SEARCH, PDF_VIEW, WEB_SEARCH, WEB_FETCH }
+
 data class AiTurn(
     val id: String,
     val role: String, // "user" | "assistant"
@@ -142,6 +152,9 @@ data class AiTurn(
     val usage: AiUsage? = null,
     val error: String? = null,
     val createdAtMs: Long = 0L,
+    val pdf: AiPdf? = null,
+    val notices: Set<AiNotice> = emptySet(),
+    val sources: List<String> = emptyList(),
 )
 
 data class AiChatSession(
@@ -156,6 +169,7 @@ data class AiChatSession(
     val thinkingEffort: String = "",
     val trashedAt: Long = 0L,
     val generating: Boolean = false,
+    val draft: AiDraft = AiDraft(),
 )
 
 object IosAiDefaults {

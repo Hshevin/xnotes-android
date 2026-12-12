@@ -11,11 +11,14 @@ import platform.Foundation.*
 object IosStorageLocations {
     val documents: Path by lazy { directory(NSDocumentDirectory) }
     val `private`: Path by lazy { create(directory(NSApplicationSupportDirectory) / "XNotes") }
-    val noBackup: Path by lazy {
-        val path = create(`private` / "NoBackup")
+    val noBackup: Path by lazy { excluded("NoBackup") }
+    val ai: Path by lazy { excluded("ai") }
+
+    private fun excluded(name: String): Path {
+        val path = create(`private` / name)
         val url = NSURL.fileURLWithPath(path.toString(), isDirectory = true)
         check(url.setResourceValue(NSNumber.numberWithBool(true), NSURLIsExcludedFromBackupKey, null))
-        path
+        return path
     }
     val cache: Path by lazy { create(directory(NSCachesDirectory) / "XNotes") }
 

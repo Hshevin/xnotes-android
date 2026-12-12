@@ -268,7 +268,7 @@ private fun RowScope.CreateActions(state: HomeState) {
     val importer = rememberImporter(state)
     creates.filter { it.naming != Naming.FOLDER }.forEach { c ->
         PrimaryButton(c.icon, text(c.menu)) {
-            if (c.naming == null) { if (!creator.busy) creator.picker.pick(controller, importer) } else { creator.error = null; creator.naming = c.naming }
+            if (c.naming == null) { if (!creator.busy) creator.picker.pick(controller, done = importer) } else { creator.error = null; creator.naming = c.naming }
         }
     }
 }
@@ -325,7 +325,7 @@ private fun NewButton(state: HomeState, modifier: Modifier) {
             creates.forEach { c ->
                 MenuRow(text(c.menu), c.icon, height = HomeSize.menuRow) {
                     menu = false
-                    if (c.naming == null) { if (!creator.busy) creator.picker.pick(controller, importer) } else { creator.error = null; creator.naming = c.naming }
+                    if (c.naming == null) { if (!creator.busy) creator.picker.pick(controller, done = importer) } else { creator.error = null; creator.naming = c.naming }
                 }
             }
         }

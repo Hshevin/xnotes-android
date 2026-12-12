@@ -185,7 +185,7 @@ class Wave7FeaturesTest {
             override fun delete(providerId: String) { map.remove(providerId) }
         }
         val aiDir = root / "ai-test"
-        val aiStore = IosAiStore(fs, aiDir, memKeys)
+        val aiStore = IosAiStore(fs, aiDir, memKeys, searchKeys = TestAiSecrets())
         val ctrl = AiController(aiStore, IosAiClient(), dispatchMain = { it() })
 
         assertNull(ctrl.settings.activeProvider())
@@ -223,7 +223,7 @@ class Wave7FeaturesTest {
             override fun delete(providerId: String) { map.remove(providerId) }
         }
         val aiDir = root / "ai-config-io"
-        val aiStore = IosAiStore(fs, aiDir, memKeys)
+        val aiStore = IosAiStore(fs, aiDir, memKeys, searchKeys = TestAiSecrets())
         val ctrl = AiController(aiStore, IosAiClient(), dispatchMain = { it() })
 
         val openai = AiProviderPresets.presets().first { it.id == "preset-openai" }

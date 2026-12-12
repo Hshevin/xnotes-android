@@ -16,11 +16,11 @@ internal class FixedPagePicker {
     private var pending: Delegate? = null
     fun dispose() { pending = null }
 
-    fun pick(from: UIViewController, done: (List<Path>) -> Unit) {
+    fun pick(from: UIViewController, pdfOnly: Boolean = false, done: (List<Path>) -> Unit) {
         if (from.presentedViewController != null || from.view.window == null) return
         val word = UTType.typeWithIdentifier("org.openxmlformats.wordprocessingml.document")
-        val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOfNotNull(UTTypePDF, word), asCopy = true)
-        picker.allowsMultipleSelection = true
+        val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOfNotNull(UTTypePDF, word.takeUnless { pdfOnly }), asCopy = true)
+        picker.allowsMultipleSelection = !pdfOnly
         val delegate = Delegate { paths -> pending = null; if (paths.isNotEmpty()) done(paths) }
         pending = delegate
         picker.delegate = delegate
