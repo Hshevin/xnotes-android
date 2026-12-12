@@ -24,6 +24,16 @@ internal val white = Rgba(255, 255, 255)
 internal fun pageNightInk(dark: Boolean, paper: Rgba, pdf: Boolean, filter: IosPdfColorFilter): Boolean =
     if (pdf) filter.lightensBlack else NightInk.enabled(dark, paper)
 
+// FlowPainter passes literal run colors. Apply the same inversion to prose and equations in
+// the page flow and in text boxes, including thumbnails and zoom tiles.
+private fun Renderer.pageInk(night: Boolean): Renderer = if (!night) this else object : Renderer by NightInkRenderer(this) {
+    override fun drawTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) =
+        this@pageInk.drawTextRun(text, x, baseline, font, NightInk.color(color))
+
+    override fun drawMath(latex: String, x: Double, baseline: Double, sizePt: Double, color: Rgba, display: Boolean) =
+        this@pageInk.drawMath(latex, x, baseline, sizePt, NightInk.color(color), display)
+}
+
 /** Render the new-note form's selected sheet with the same paper and templates as an opened note. */
 fun previewNotePage(setup: LiteNoteSetup, catalog: TemplateCatalog, cover: Boolean, edge: Int, dark: Boolean): UIImage {
     val doc = setup.newDocument { _, _ -> }
@@ -124,7 +134,7 @@ internal class PageImages(
             val raw = surface.renderer()
             val filter = filterProvider()
             val night = pageNightInk(dark, paper, page.pdfPage != null, filter)
-            val renderer = if (night) NightInkRenderer(raw) else raw
+            val renderer = raw.pageInk(night)
             renderer.scale(scale, scale)
             renderer.translate(-cover.x, -cover.y)
             val items = if (upper == null) page.visibleItems else {
@@ -152,11 +162,7 @@ internal class PageImages(
             PageLayers.paint(items, {
                 if (doc.flow.isEmpty) return@paint
                 val text = flowLocked(night)
-                val flowRenderer = if (!night) renderer else object : Renderer by renderer {
-                    override fun drawTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) =
-                        renderer.drawTextRun(text, x, baseline, font, NightInk.color(color))
-                }
-                FlowPainter.paintPage(flowRenderer, text, index, cover)
+                FlowPainter.paintPage(renderer, text, index, cover)
             }) { it.paint(renderer) }
             surface.image()
         } finally { surface.recycle() }
@@ -177,7 +183,7 @@ internal class PageImages(
             val raw = surface.renderer()
             val filter = filterProvider()
             val night = pageNightInk(dark, paper, page.pdfPage != null, filter)
-            val renderer = if (night) NightInkRenderer(raw) else raw
+            val renderer = raw.pageInk(night)
             renderer.scale(spec.pixelWidth / clip.w, spec.pixelHeight / clip.h)
             renderer.translate(-clip.x, -clip.y)
             paintPaperStrips(raw, page.paperStrips(doc, paper))
@@ -214,11 +220,7 @@ internal class PageImages(
             PageLayers.paint(items, {
                 if (doc.flow.isEmpty) return@paint
                 val text = flowLocked(night)
-                val flowRenderer = if (!night) renderer else object : Renderer by renderer {
-                    override fun drawTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) =
-                        renderer.drawTextRun(text, x, baseline, font, NightInk.color(color))
-                }
-                FlowPainter.paintPage(flowRenderer, text, index, cover)
+                FlowPainter.paintPage(renderer, text, index, cover)
             }) { it.paint(renderer) }
             surface.image()
         } finally { surface.recycle() }

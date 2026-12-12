@@ -25,7 +25,6 @@ import com.xnotes.core.history.TransformItems
 import com.xnotes.core.infinite.AddCanvasItem
 import com.xnotes.core.infinite.OnCanvas
 import com.xnotes.core.model.*
-import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
@@ -127,22 +126,12 @@ internal class ShapeDrawController(
     }
 
     private fun buildPreviewShape(start: Pt, end: Pt): ShapeItem {
-        val kind = editor.tools.shapeKind
-        val ink = editor.tools.ink(editor.dark)
-        val fill = if (editor.tools.shapeFilled && kind != ShapeKind.LINE && kind != ShapeKind.ARROW) ink.withAlpha(64) else null
-        val item = ShapeItem(
-            shape = kind,
-            start = start,
-            end = end,
-            strokeRgba = ink,
-            strokeWidth = editor.tools.shapeWidth,
-            fillRgba = fill,
-            neon = editor.tools.neon,
-            dashed = editor.tools.shapeDashed,
-        )
-        val (first, last) = com.xnotes.canvas.ResizeMath.drawnFrame(item, start, end, perfect = false, fromCentre = editor.tools.fromCentre)
+        val config = editor.tools.shapeConfig
+        val item = config.startShape(start, editor.tools.ink(editor.dark), config.strokeWidth)
+        val (first, last) = com.xnotes.canvas.ResizeMath.drawnFrame(item, start, end, config.perfect, config.fromCentre)
         item.start = first
         item.end = last
+        config.followDrag(item)
         return item
     }
 

@@ -17,6 +17,9 @@ kotlin {
         implementation(project(":shared"))
         implementation(project(":nativelibs"))
         implementation(compose.foundation)
+        implementation(libs.latex.base)
+        implementation(libs.latex.parser)
+        implementation(libs.latex.renderer)
     }
     sourceSets.commonTest.dependencies { implementation(kotlin("test")) }
 }

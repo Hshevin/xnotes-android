@@ -22,7 +22,7 @@ class CgPageDrawing(private val doc: Document, private val catalog: TemplateCata
     private val layout = TemplateLayoutCache(TemplateEval(CgTemplateGlyphs))
     private val templates = mutableMapOf<String, Template>()
     private val pictures = mutableMapOf<Pair<String, String>, ImageData>()
-    private val textLayout = FlowLayout(CgTextMeasurer)
+    private val textLayout = FlowLayout(CgTextMeasurer, CgTextMeasurer.math)
     val slotHeight get() = textLayout.defaultSlotHeight(doc.flow)
 
     fun layoutFlow(pages: List<Page>, ink: Rgba): FlowFrame {

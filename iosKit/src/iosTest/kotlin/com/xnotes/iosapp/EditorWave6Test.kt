@@ -8,7 +8,10 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.model.*
+import com.xnotes.core.shapes.Head
 import com.xnotes.core.shapes.ShapeKind
+import com.xnotes.core.shapes.ShapePresets
+import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.search.*
 import com.xnotes.core.tools.Tool
 import com.xnotes.format.CanvasCodec
@@ -75,8 +78,12 @@ class EditorWave6Test {
             s.setOpacityEnabled(true)
             s.setOpacity(0.65)
             s.setCustomColor(Rgba(42, 128, 210))
-            s.setShapeKind(ShapeKind.ARROW)
-            s.setShapeFilled(true)
+            val shape = ShapeConfig(
+                preset = "conn_elbow_arrow", strokeWidth = 4.0, fill = true, fillAlpha = 0.5, fillColor = Rgba(1, 2, 3), neon = true, neonStrength = 0.3,
+                dashed = true, dashLength = 12.0, dashGap = 5.0, perfect = true, fromCentre = true, n = 7,
+                headStart = Head.OPEN, headEnd = Head.FILLED, shapePage = 2, connectorPage = 1,
+            )
+            s.setShape(shape)
             s.setTapeMode(TapeMode.RECTANGLE)
             s.setTapePattern(TapePattern.GRID)
 
@@ -87,8 +94,7 @@ class EditorWave6Test {
             assertTrue(again.opacityEnabled)
             assertEquals(0.65, again.opacity, 0.01)
             assertEquals(Rgba(42, 128, 210), again.ink(dark = false))
-            assertEquals(ShapeKind.ARROW, again.shapeKind)
-            assertTrue(again.shapeFilled)
+            assertEquals(shape, again.shapeConfig)
             assertEquals(TapeMode.RECTANGLE, again.tapeMode)
             assertEquals(TapePattern.GRID, again.tapePattern)
 
@@ -128,12 +134,10 @@ class EditorWave6Test {
     @Test fun centredShapeCommitsSymmetricallyAndLinesStillUseEndpoints() {
         val editor = openNote(1)
         val shapes = ShapeDrawController(editor, pageSpace(1)) {}
-        val before = editor.tools.fromCentre
-        val kind = editor.tools.shapeKind
+        val before = editor.tools.shapeConfig
         try {
-            editor.tools.setFromCentre(true)
             for (type in listOf(ShapeKind.RECTANGLE, ShapeKind.LINE)) {
-                editor.tools.setShapeKind(type)
+                editor.tools.setShape(ShapeConfig(preset = ShapePresets.forKind(type).key, fromCentre = true))
                 assertTrue(shapes.begin(Pt(200.0, 200.0)) {})
                 shapes.move(Pt(260.0, 280.0))
                 shapes.finish(false)
@@ -142,8 +146,7 @@ class EditorWave6Test {
                 assertEquals(Pt(260.0, 280.0), item.end)
             }
         } finally {
-            editor.tools.setFromCentre(before)
-            editor.tools.setShapeKind(kind)
+            editor.tools.setShape(before)
         }
     }
 
@@ -151,7 +154,7 @@ class EditorWave6Test {
         val editor = openNote(1)
         val space = pageSpace(1)
         val shapes = ShapeDrawController(editor, space) {}
-        editor.tools.setShapeKind(ShapeKind.RECTANGLE)
+        editor.tools.setShape(ShapeConfig())
         assertTrue(shapes.begin(Pt(20.0, 20.0)) {})
         shapes.move(Pt(140.0, 120.0))
         shapes.finish(cancelled = false)

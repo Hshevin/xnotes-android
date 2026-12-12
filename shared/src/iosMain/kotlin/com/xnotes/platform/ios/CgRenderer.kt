@@ -275,6 +275,7 @@ internal class CgRenderer(private val surface: CgSurface?, private val context: 
         CgTextMeasurer.draw(cg, text, x, baseline, 0.0, font, inkColor(color), TextFlags(wordWrap = false))
 
     override fun drawMath(latex: String, x: Double, baseline: Double, sizePt: Double, color: Rgba, display: Boolean): Boolean {
+        if (CgMath.engine?.draw(cg, latex, x, baseline, sizePt, inkColor(color), display) == true) return true
         drawTextRun(latex, x, baseline, FontSpec(sizePt), color)
         return true
     }

@@ -33,7 +33,7 @@ import com.xnotes.core.infinite.MeshedItem
 import com.xnotes.core.infinite.Minimap
 import com.xnotes.core.infinite.OnCanvas
 import com.xnotes.core.infinite.OverlayTessellator
-import com.xnotes.core.infinite.ReplaceCanvasItems
+import com.xnotes.edit.SelectionCommands
 import com.xnotes.core.infinite.StrokeTessellator
 import com.xnotes.core.infinite.EraseSession
 import com.xnotes.core.infinite.InfiniteDocument
@@ -1265,12 +1265,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     /** Restack the selection. On a flat canvas that is purely a reorder of the item list. */
     override fun arrange(how: com.xnotes.core.model.Arrange) {
         if (selection.isEmpty) return
-        val before = document.items.toList()
-        val picked = HashSet(selection.items)
-        val after = com.xnotes.core.model.arrangeOrder(before, { it in picked }, how) { it.paintBounds() }
-        if (!com.xnotes.core.infinite.sameOrder(before, after)) {
-            document.replaceAll(after)
-            history.push(ReplaceCanvasItems(document, before, after))
+        SelectionCommands.arrange(document, selection.items, how)?.let { command ->
+            history.push(command.also { it.redo() })
             markDirty()
             refresh()
             publishOverlay()
@@ -1566,16 +1562,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         }
         restyleBaseline = if (preview) baseline else null
         if (color != null || width != null) {
-            for (item in selection.items) {
-                val current = DrawStyle.of(item) ?: continue
-                DrawStyle(color ?: current.color, width ?: current.width).applyTo(item)
-            }
+            for (item in selection.items) SelectionCommands.restyle(item, color, width)
             document.itemsChanged(selection.items)
         }
         if (!preview) {
-            val entries = baseline.mapNotNull { (item, before) ->
-                DrawStyle.of(item)?.takeIf { it != before }?.let { RestyleItems.Entry(item, before, it) }
-            }
+            val entries = SelectionCommands.restyled(baseline)
             if (entries.isNotEmpty()) {
                 history.push(OnCanvas(document, RestyleItems(entries), entries.map { it.item }))
             }

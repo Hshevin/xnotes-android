@@ -45,7 +45,6 @@ import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.TapeMode
 import com.xnotes.core.model.TapePattern
 import com.xnotes.core.model.resolvedMargins
-import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.MarkupMode
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
@@ -132,6 +131,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
     val edge = with(LocalDensity.current) { MenuSize.edge.roundToPx() }
     val width = when (popup) {
         ToolPopup.COLOR, ToolPopup.PEN -> 320.dp
+        ToolPopup.SHAPE -> SHAPE_POPUP_WIDTH
         else -> MenuSize.popupWidth
     }
     Popup(
@@ -178,7 +178,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
                     }
                 }
                 ToolPopup.TEXT_BOX -> TextBoxPopupSection(editor, palette, style)
-                ToolPopup.SHAPE -> ShapePopupSection(editor, palette, style)
+                ToolPopup.SHAPE -> ShapePopupSection(editor, palette)
                 ToolPopup.TAPE -> TapePopupSection(editor, palette, style)
                 ToolPopup.IMAGE -> ImagePopupSection(editor, palette, style)
                 ToolPopup.COLOR -> ColorPickerPopupSection(editor, palette, style)
@@ -272,35 +272,6 @@ private fun HighlighterPopupSection(editor: InkEditor, palette: ToolbarPalette, 
     }
     SwitchRow("highlighter_straight", editor.tools.highlighterStraight, !editor.active, palette, style) {
         editor.tools.setHighlighterStraight(!editor.tools.highlighterStraight)
-    }
-}
-
-@Composable
-private fun ShapePopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    val rows = listOf(
-        listOf(ShapeKind.LINE to "shape_line", ShapeKind.ARROW to "shape_arrow", ShapeKind.RECTANGLE to "shape_rect"),
-        listOf(ShapeKind.ELLIPSE to "shape_ellipse", ShapeKind.CIRCLE to "shape_circle", ShapeKind.TRIANGLE to "shape_triangle"),
-    )
-    for (row in rows) {
-        Row(Modifier.fillMaxWidth().padding(vertical = Space.s2), horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
-            for ((kind, key) in row) {
-                ModeChip(key, editor.tools.shapeKind == kind, palette, style) { editor.tools.setShapeKind(kind) }
-            }
-        }
-    }
-    WidthSlider("tool_width", editor.tools.shapeWidth, ToolConversions.widthRange(Tool.PEN), palette, style) {
-        editor.tools.setShapeWidth(it)
-    }
-    if (editor.tools.shapeKind != ShapeKind.LINE && editor.tools.shapeKind != ShapeKind.ARROW) {
-        SwitchRow("shape_from_centre", editor.tools.fromCentre, !editor.active, palette, style) {
-            editor.tools.setFromCentre(!editor.tools.fromCentre)
-        }
-        SwitchRow("shape_filled", editor.tools.shapeFilled, !editor.active, palette, style) {
-            editor.tools.setShapeFilled(!editor.tools.shapeFilled)
-        }
-    }
-    SwitchRow("shape_dashed", editor.tools.shapeDashed, !editor.active, palette, style) {
-        editor.tools.setShapeDashed(!editor.tools.shapeDashed)
     }
 }
 

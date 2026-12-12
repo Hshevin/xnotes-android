@@ -197,6 +197,64 @@ internal object XnotesIcons {
     val strikethrough = icon("M16 4H9a3 3 0 0 0-2.83 4", "M14 12a4 4 0 0 1 0 8H6", "M4 12h16")
     val squiggly = icon("M6 4v6a6 6 0 0 0 12 0V4", "M4 20q2-2.5 4 0t4 0t4 0t4 0")
     val note = icon("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
+    val alignCenter = icon("M17 12H7", "M19 18H5", "M21 6H3")
+
+    val alignJustify = icon("M3 12h18", "M3 18h18", "M3 6h18")
+
+    val alignLeft = icon("M15 12H3", "M17 18H3", "M21 6H3")
+
+    val alignRight = icon("M21 12H9", "M21 18H7", "M21 6H3")
+
+    val flipHorizontal = icon("M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3", "M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3", "M12 20v2", "M12 14v2", "M12 8v2", "M12 2v2")
+
+    val flipVertical = icon("M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3", "M21 16v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3", "M4 12H2", "M10 12H8", "M16 12h-2", "M22 12h-2")
+
+    val fontFace = icon("M12 4v16", "M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2", "M9 20h6")
+
+    val front = icon(
+        "M12 2.5 22 7.5 12 12.5 2 7.5Z",
+        "M22 12.5 12 17.5 2 12.5",
+        "M22 17.5 12 22.5 2 17.5",
+    )
+    val group = icon(
+        "M3 7V5c0-1.1.9-2 2-2h2", "M17 3h2c1.1 0 2 .9 2 2v2", "M21 17v2c0 1.1-.9 2-2 2h-2", "M7 21H5c-1.1 0-2-.9-2-2v-2",
+        roundRect(7.0, 7.0, 7.0, 5.0, 1.0), roundRect(10.0, 12.0, 7.0, 5.0, 1.0),
+    )
+
+    val ungroup = icon(roundRect(5.0, 4.0, 8.0, 6.0, 1.0), roundRect(11.0, 14.0, 8.0, 6.0, 1.0))
+
+    val indentDecrease = icon("M21 12H11", "M21 18H11", "M21 6H11", "M7 8 3 12 7 16")
+
+    val indentIncrease = icon("M21 12H11", "M21 18H11", "M21 6H11", "M3 8 7 12 3 16")
+
+    val magicWand = icon(
+        "m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72Z",
+        "M14 7 17 10", "M5 6v4", "M19 14v4", "M10 2v2", "M7 8H3", "M21 16h-4", "M11 3H9",
+    )
+
+    val tableEdit = icon(rect(4.0, 4.0, 12.0, 12.0), "M4 10h12", "M10 4v12", "M20 4v12", "M4 20h12")
+
+    /** A sheet standing and the same sheet lying down: a page's size and which way round it is. */
+    val pageSize = icon(roundRect(6.0, 2.0, 12.0, 20.0, 2.0), roundRect(2.0, 6.0, 20.0, 12.0, 2.0))
+
+    /** A page with an arrow leaving it: pages taken out into a note of their own. */
+    val extract = icon(
+        "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7", "M14 3v4a1 1 0 0 0 1 1h4", "M14 3l5 5v4",
+        "M15 18h7", "M19 15l3 3-3 3",
+    )
+
+    /** A half turn: two arrows chasing each other round. */
+    val rotateHalf = icon(
+        "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5",
+        "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16", "M8 16H3v5",
+    )
+
+    /** Six dots in two columns: a handle to drag a row by. */
+    val grip = icon(
+        circle(9.0, 5.0, 1.0), circle(9.0, 12.0, 1.0), circle(9.0, 19.0, 1.0),
+        circle(15.0, 5.0, 1.0), circle(15.0, 12.0, 1.0), circle(15.0, 19.0, 1.0),
+    )
+
     val link = icon(
         "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
         "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",

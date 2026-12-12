@@ -4,10 +4,13 @@ import androidx.compose.runtime.*
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.TapeMode
 import com.xnotes.core.model.TapePattern
-import com.xnotes.core.shapes.ShapeKind
+import com.xnotes.core.shapes.ConnectorPresets
+import com.xnotes.core.shapes.Head
+import com.xnotes.core.shapes.ShapePresets
 import com.xnotes.core.tools.EraseMode
 import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.MarkupMode
+import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolConversions
@@ -79,15 +82,7 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     var insertSpaceColor by mutableStateOf(
         store.stringForKey(INSERT_SPACE_COLOR_KEY)?.toIntOrNull()?.let(Rgba::fromArgb),
     ); private set
-    var shapeKind by mutableStateOf(
-        ShapeKind.fromId(store.stringForKey(SHAPE_KIND_KEY))?.takeIf { it in ShapeKind.DRAW_TOOL_KINDS } ?: ShapeKind.RECTANGLE,
-    ); private set
-    var shapeWidth by mutableDoubleStateOf(
-        ToolConversions.snapWidth(Tool.PEN, store.objectForKey(SHAPE_WIDTH_KEY)?.let { store.doubleForKey(SHAPE_WIDTH_KEY) } ?: 3.0),
-    ); private set
-    var fromCentre by mutableStateOf(store.boolForKey(FROM_CENTRE_KEY)); private set
-    var shapeFilled by mutableStateOf(store.boolForKey(SHAPE_FILLED_KEY)); private set
-    var shapeDashed by mutableStateOf(store.boolForKey(SHAPE_DASHED_KEY)); private set
+    var shapeConfig by mutableStateOf(readShape(store.dictionaryForKey(SHAPE_KEY).orEmpty())); private set
     var tapeMode by mutableStateOf(TapeMode.fromId(store.stringForKey(TAPE_MODE_KEY))); private set
     var tapePattern by mutableStateOf(
         store.stringForKey(TAPE_PATTERN_KEY)?.let(TapePattern::fromId) ?: ToolDefaults.configFor(Tool.TAPE).tapePattern,
@@ -139,12 +134,8 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         insertSpaceColor = color
         if (color == null) store.removeObjectForKey(INSERT_SPACE_COLOR_KEY) else store.setObject(color.toArgb().toString(), INSERT_SPACE_COLOR_KEY)
     }
-    fun setShapeKind(kind: ShapeKind) { if (kind in ShapeKind.DRAW_TOOL_KINDS) { shapeKind = kind; store.setObject(kind.id, SHAPE_KIND_KEY) } }
-    fun setShapeWidth(value: Double) { val snapped = ToolConversions.snapWidth(Tool.PEN, value); shapeWidth = snapped; store.setDouble(snapped, SHAPE_WIDTH_KEY) }
-    fun setFromCentre(on: Boolean) { fromCentre = on; store.setBool(on, FROM_CENTRE_KEY) }
+    fun setShape(next: ShapeConfig) { shapeConfig = next; store.setObject(writeShape(next), SHAPE_KEY) }
     fun canSnap(tool: Tool) = shapeSnap && (tool in PEN_STYLES || tool == Tool.HIGHLIGHTER && !highlighterStraight)
-    fun setShapeFilled(on: Boolean) { shapeFilled = on; store.setBool(on, SHAPE_FILLED_KEY) }
-    fun setShapeDashed(on: Boolean) { shapeDashed = on; store.setBool(on, SHAPE_DASHED_KEY) }
     fun setTapeMode(mode: TapeMode) { tapeMode = mode; store.setObject(mode.id, TAPE_MODE_KEY) }
     fun setTapePattern(pattern: TapePattern) { tapePattern = pattern; store.setObject(pattern.id, TAPE_PATTERN_KEY) }
 
@@ -196,14 +187,41 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         private const val MARKUP_MODE_KEY = "markupMode"
         private const val MARKUP_INTENSITY_KEY = "markupIntensity"
         private const val INSERT_SPACE_COLOR_KEY = "insertSpaceColor"
-        private const val SHAPE_KIND_KEY = "shapeKind"
-        private const val SHAPE_WIDTH_KEY = "shapeWidth"
-        private const val FROM_CENTRE_KEY = "shapeFromCentre"
-        private const val SHAPE_FILLED_KEY = "shapeFilled"
-        private const val SHAPE_DASHED_KEY = "shapeDashed"
+        private const val SHAPE_KEY = "shapeStyle"
         private const val TAPE_MODE_KEY = "tapeMode"
         private const val TAPE_PATTERN_KEY = "tapePattern"
         private fun widthKey(tool: Tool) = "width." + tool.id
+
+        // Property lists hand Booleans back as numbers, so they are kept as numbers.
+        private fun Boolean.toInt() = if (this) 1 else 0
+
+        private fun writeShape(c: ShapeConfig): Map<Any?, *> = buildMap {
+            put("preset", c.preset); put("width", c.strokeWidth); put("perfect", c.perfect.toInt()); put("fromCentre", c.fromCentre.toInt())
+            put("fill", c.fill.toInt()); put("fillAlpha", c.fillAlpha); c.fillColor?.let { put("fillColor", it.toArgb().toString()) }
+            put("neon", c.neon.toInt()); put("neonStrength", c.neonStrength)
+            put("dashed", c.dashed.toInt()); put("dashLength", c.dashLength); put("dashGap", c.dashGap)
+            put("n", c.n); put("headStart", c.headStart.id); put("headEnd", c.headEnd.id)
+            put("shapePage", c.shapePage); put("connectorPage", c.connectorPage)
+        }
+
+        private fun readShape(saved: Map<Any?, *>): ShapeConfig {
+            val d = ShapeConfig()
+            fun number(key: String, default: Double) = (saved[key] as? Number)?.toDouble() ?: default
+            fun flag(key: String) = number(key, 0.0) != 0.0
+            return ShapeConfig(
+                preset = (saved["preset"] as? String)?.takeIf { ShapePresets.byKey(it) != null || ConnectorPresets.byKey(it) != null } ?: d.preset,
+                strokeWidth = number("width", d.strokeWidth), perfect = flag("perfect"), fromCentre = flag("fromCentre"),
+                fill = flag("fill"),
+                fillAlpha = number("fillAlpha", d.fillAlpha).coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX),
+                fillColor = (saved["fillColor"] as? String)?.toIntOrNull()?.let(Rgba::fromArgb),
+                neon = flag("neon"), neonStrength = number("neonStrength", d.neonStrength),
+                dashed = flag("dashed"), dashLength = number("dashLength", d.dashLength), dashGap = number("dashGap", d.dashGap),
+                n = number("n", 0.0).toInt(),
+                headStart = Head.fromId(saved["headStart"] as? String), headEnd = Head.fromId(saved["headEnd"] as? String),
+                shapePage = number("shapePage", 0.0).toInt(), connectorPage = number("connectorPage", 0.0).toInt(),
+            )
+        }
+
         fun swatches(dark: Boolean): List<Rgba> = (if (dark) InkPalette.dark else InkPalette.light).take(SWATCHES)
         fun extendedSwatches(dark: Boolean): List<Rgba> = if (dark) InkPalette.dark else InkPalette.light
     }

@@ -15,12 +15,13 @@ import kotlin.math.atan2
 
 internal val Tool.selectsItems get() = this == Tool.SELECT || this == Tool.LASSO
 
-internal class ItemSelection(private val editor: InkEditor, private val space: InkSpace, private val redraw: () -> Unit) {
+internal class ItemSelection(private val editor: InkEditor, internal val space: InkSpace, private val redraw: () -> Unit) {
+    val edits = SelectionEdits(this, editor)
     private val note = editor.session.note
     private val canvas = editor.session.canvas
     private val canvasSelection = canvas?.let(::CanvasSelection)
     var members by mutableStateOf(emptyList<Selected>()); private set
-    private var box: Obb? = null
+    internal var box: Obb? = null
     val frame get() = box?.grow(OverlayTessellator.FRAME_MARGIN_PX / space.zoom)
     val ring = mutableListOf<Pt>()
     private var down: Pt? = null
@@ -48,11 +49,11 @@ internal class ItemSelection(private val editor: InkEditor, private val space: I
         if (next != anchor) anchor = next
     }
 
-    private fun items(page: Int) = canvas?.items ?: note!!.pages[page].items
-    private fun editable(page: Int) = canvas?.editableItems ?: note!!.pages[page].editableItems
-    private fun offset(page: Int) = space.fromPage(page, Pt.ZERO)
+    internal fun items(page: Int) = canvas?.items ?: note!!.pages[page].items
+    internal fun editable(page: Int) = canvas?.editableItems ?: note!!.pages[page].editableItems
+    internal fun offset(page: Int) = space.fromPage(page, Pt.ZERO)
 
-    private fun select(picked: List<Selected>) {
+    internal fun select(picked: List<Selected>) {
         members = if (canvasSelection != null) {
             canvasSelection.select(picked.map { it.item }); canvasSelection.items.map { Selected(0, it) }
         } else picked.groupBy { it.pageIndex }.flatMap { (page, group) ->
@@ -152,13 +153,13 @@ internal class ItemSelection(private val editor: InkEditor, private val space: I
         reset(); editor.end(command, false); redraw()
     }
 
-    private fun landing(row: Selected): Int? {
+    internal fun landing(row: Selected): Int? {
         val shift = offset(row.pageIndex); val bounds = row.item.bounds().translate(shift.x, shift.y)
         space.pageAt(bounds.center)?.let { return it }
         return note!!.pages.indices.filter { space.paper(it)?.intersects(bounds) == true }.minByOrNull { space.paper(it)!!.distanceTo(bounds.center) }
     }
 
-    private fun transfer(): Command? {
+    internal fun transfer(): Command? {
         val pages = note?.pages ?: return null
         val entries = mutableListOf<TransferItems.Transfer>()
         val next = members.map { row ->

@@ -21,11 +21,9 @@ import com.xnotes.core.history.LockItems
 import com.xnotes.core.history.EditLabel
 import com.xnotes.core.history.MoveItems
 import com.xnotes.core.history.RefillShapes
-import com.xnotes.core.history.ReorderItems
 import com.xnotes.core.history.Regroup
-import com.xnotes.core.infinite.sameOrder
 import com.xnotes.core.model.Arrange
-import com.xnotes.core.model.arrangeOrder
+import com.xnotes.edit.SelectionCommands
 import com.xnotes.core.history.RemoveMarkup
 import com.xnotes.core.history.ReplacePageItems
 import com.xnotes.core.history.ResizeItem
@@ -3444,7 +3442,7 @@ class InteractionController(
     fun mirrorSelection(upsideDown: Boolean) {
         if (!canMirrorSelection()) return
         val box = selObb ?: return
-        val world = if (upsideDown) Affine.scaleAbout(box.center, 1.0, -1.0) else Affine.scaleAbout(box.center, -1.0, 1.0)
+        val world = SelectionCommands.mirror(box.center, upsideDown)
         val members = selection.toList()
         val before = members.map { it.item.snapshotGeometry() }
         beginFollow(rigid = true, pin = true)
@@ -3918,19 +3916,8 @@ class InteractionController(
      */
     fun arrange(how: Arrange) {
         if (selection.isEmpty()) return
-        val cmds = ArrayList<Command>()
-        for ((pageIndex, sels) in selection.groupBy { it.pageIndex }) {
-            val page = state.document.pages.getOrNull(pageIndex) ?: continue
-            val picked = sels.mapTo(HashSet()) { it.item }
-            val old = page.items.toList()
-            val new = arrangeOrder(old, { it in picked }, how) { it.paintBounds() }
-            if (sameOrder(old, new)) continue
-            cmds.add(ReorderItems(page, old, new))
-            page.items.clear()
-            page.items.addAll(new)
-        }
-        if (cmds.isEmpty()) return
-        history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
+        val command = SelectionCommands.arrange(state.document.pages, selection, how) ?: return
+        history.push(command.also { it.redo() })
         state.document.dirty = true
         clearSelection()
         onContentChanged()
@@ -3946,11 +3933,8 @@ class InteractionController(
     /** Put the selection in one group, page by page since a group never spans pages, any groups in it merged; one undo step. */
     fun groupSelection() {
         if (!canGroupSelection()) return
-        var next = com.xnotes.core.model.Groups.nextId(state.document.pages.flatMap { it.items })
-        val cmds = selection.groupBy { it.pageIndex }.values.filter { it.size >= 2 }
-            .map { sels -> Regroup(sels.map { it.item }, next++).also { it.redo() } }
-        if (cmds.isEmpty()) return
-        history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
+        val command = SelectionCommands.group(state.document.pages, selection) ?: return
+        history.push(command.also { it.redo() })
         state.document.dirty = true
         onContentChanged()
         refreshSelectionMenu()
@@ -4075,15 +4059,10 @@ class InteractionController(
         }
         restyleBaseline = if (preview) baseline else null
         if (color != null || width != null) {
-            for (s in selection) {
-                val current = DrawStyle.of(s.item) ?: continue
-                DrawStyle(color ?: current.color, width ?: current.width).applyTo(s.item)
-            }
+            for (s in selection) SelectionCommands.restyle(s.item, color, width)
         }
         if (!preview) {
-            val entries = baseline.mapNotNull { (item, before) ->
-                DrawStyle.of(item)?.takeIf { it != before }?.let { RestyleItems.Entry(item, before, it) }
-            }
+            val entries = SelectionCommands.restyled(baseline)
             // Pushed after the fact, like every command: redo only ever re-applies an undone edit.
             if (entries.isNotEmpty()) history.push(RestyleItems(entries))
         }

@@ -46,7 +46,10 @@ import platform.UIKit.UIViewController
 
 fun rootViewController(): UIViewController = rootViewController("default")
 
-fun rootViewController(sceneId: String): UIViewController = ComposeUIViewController { DocumentsHome(sceneId) }
+fun rootViewController(sceneId: String): UIViewController {
+    com.xnotes.iosapp.math.installMath() // Before any note can be laid out or drawn.
+    return ComposeUIViewController { DocumentsHome(sceneId) }
+}
 
 internal fun text(key: String) = NSBundle.mainBundle.localizedStringForKey(key, value = null, table = null)
 
