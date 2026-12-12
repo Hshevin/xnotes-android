@@ -279,6 +279,19 @@ class LibraryTest {
         assertEquals(dest / folder.name, library.moveInto(listOf(folder), dest).single().path())
     }
 
+    @Test fun cutPasteNumbersConflictsUsingBothDirectoriesAndKeepsOriginalFiles() {
+        val note = put(folder / "Notes.xnote", "moved")
+        val other = put(root / "notes.xnote", "kept")
+        put(folder / "Notes (2).xnote")
+        put(root / "Notes (3).xnote")
+        assertEquals(note, library.pasteCut(listOf(note), folder).single().path())
+        val pasted = library.pasteCut(listOf(note), root).single().path()
+        assertEquals(root / "Notes (4).xnote", pasted)
+        assertFalse(fs.exists(note))
+        assertEquals("moved", contents(pasted))
+        assertEquals("kept", contents(other))
+    }
+
     @Test fun invalidNamesCollisionsMissingAndDescendantTargetsReturnDistinctReasons() {
         val note = put(folder / "original.xnote")
         val other = put(folder / "OTHER.xnote", "keep")

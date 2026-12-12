@@ -44,6 +44,13 @@ internal class PagedView(
     private val spaceController: InsertSpaceController
     private val textInput: TextSurface
     private val passiveTap: UITapGestureRecognizer
+    private var fingerTap = false
+    private val tapDelegate = object : NSObject(), UIGestureRecognizerDelegateProtocol {
+        override fun gestureRecognizer(gestureRecognizer: UIGestureRecognizer, shouldReceiveTouch: UITouch): Boolean {
+            fingerTap = shouldReceiveTouch.type == UITouchTypeDirect
+            return true
+        }
+    }
     private var wet = emptyMap<Int, List<Stroke>>()
     private var panelFocus: Page? = null
     private val wetViews = mutableMapOf<Int, PageWetImage>()
@@ -192,6 +199,7 @@ internal class PagedView(
         override fun viewForZoomingInScrollView(scrollView: UIScrollView): UIView = paper
         override fun scrollViewDidZoom(scrollView: UIScrollView) {
             centerPaper()
+            if (zooming) editor.showZoom(zoomScale / fitZoom)
         }
         override fun scrollViewWillBeginDragging(scrollView: UIScrollView) { panelFocus = null }
         override fun scrollViewWillBeginZooming(scrollView: UIScrollView, withView: UIView?) {
@@ -200,6 +208,7 @@ internal class PagedView(
             clearSharpTiles()
         }
         override fun scrollViewDidEndZooming(scrollView: UIScrollView, withView: UIView?, atScale: Double) {
+            editor.showZoom(atScale / fitZoom)
             centerPaper()
             sharpDirty = true
             refreshSharpTiles()
@@ -258,7 +267,7 @@ internal class PagedView(
                 } else if (color.luminance() > 0.5) black else white
             }
         }
-        input = InkInput(editor, spaceRef) { enabled -> configure(editor.finger); panGestureRecognizer.enabled = enabled; pinchGestureRecognizer?.enabled = enabled }
+        input = InkInput(editor, spaceRef) { enabled -> configure(editor.finger); panGestureRecognizer.enabled = enabled; pinchGestureRecognizer?.enabled = enabled && !editor.zoomLocked }
         pdfController = PdfPageController(editor, spaceRef, painter, input::setNeedsDisplay)
         spaceController = InsertSpaceController(editor, spaceRef, input::setNeedsDisplay)
         input.pdf = pdfController
@@ -270,6 +279,7 @@ internal class PagedView(
             page.pdfPage == null && (page.resolvedPageColor(doc, if (dark) black else white) ?: white).luminance() < 0.5
         } }
         passiveTap = UITapGestureRecognizer(this, NSSelectorFromString("tapped:")).apply {
+            delegate = tapDelegate
             cancelsTouchesInView = false
             delaysTouchesBegan = false
             delaysTouchesEnded = false
@@ -295,6 +305,13 @@ internal class PagedView(
         if (!editor.effectiveReadOnly && editor.tool != Tool.PAN && (editor.finger || editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX || editor.tool == Tool.SCREENSHOT || editor.active)) return
         val v = sender.locationInView(input).useContents { Pt(x, y) }
         val contentPt = spaceRef.origin + v / spaceRef.zoom
+        if (fingerTap && !editor.effectiveReadOnly && !editor.active) {
+            val index = spaceRef.pageAt(contentPt)
+            if (index != null && com.xnotes.canvas.BookmarkCorner.zone(places[index], 1.0 / spaceRef.zoom).contains(contentPt)) {
+                doc.pages.getOrNull(index)?.let(editor.panels::toggleBookmark)
+                return
+            }
+        }
         if (input.tapeDraw.toggleTapeAt(contentPt)) return
         pdfController.handlePassiveTap(contentPt)
     }
@@ -371,7 +388,7 @@ internal class PagedView(
         }
         val viewport = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
         input.setFrame(bounds)
-        if (editor.tool.selectsItems || editor.tool == Tool.INSERT_SPACE || editor.search.open || pdfController.hasVisibleChrome) input.setNeedsDisplay()
+        if (doc.bookmarks.isNotEmpty() || editor.tool.selectsItems || editor.tool == Tool.INSERT_SPACE || editor.search.open || pdfController.hasVisibleChrome) input.setNeedsDisplay()
         textInput.view.setFrame(bounds); textInput.view.setNeedsDisplay()
         if (!editor.active) editor.panels.page = panelFocus ?: doc.pages[places.indexOfFirst { it.bottom >= viewport.centerY }.let { if (it in doc.pages.indices) it else doc.pages.lastIndex }]
         val indices = places.indices.filter { places[it].intersects(viewport) }.toSet()
@@ -447,6 +464,7 @@ internal class PagedView(
 
     fun configure(finger: Boolean) {
         textInput.configure()
+        pinchGestureRecognizer?.enabled = panGestureRecognizer.enabled && !editor.zoomLocked
         passiveTap.allowedTouchTypes = if (editor.effectiveReadOnly || editor.tool == Tool.PAN) listOf(UITouchTypeDirect, UITouchTypePencil) else fingerTypes
         val freePan = editor.effectiveReadOnly || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE
         val toolHoldsTouch = editor.selection?.tracking == true || pdfController.tracking || spaceController.tracking ||

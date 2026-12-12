@@ -139,7 +139,7 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
         io(after = {
             if (clip.cut) clip.items.zip(results).forEach { (from, r) -> if (r is LibraryResult.Success) state.followMove(from, r.path) }
             if (failed(results) > 0) state.say(batchError(results, "err_paste_some")) else state.clip = null
-        }) { results = if (clip.cut) library.moveInto(clip.items, target) else library.copyInto(clip.items, target) }
+        }) { results = if (clip.cut) library.pasteCut(clip.items, target) else library.copyInto(clip.items, target) }
     }
 
     fun color(items: List<Path>, color: Rgba?) {

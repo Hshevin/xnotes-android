@@ -157,6 +157,16 @@ class Wave7FeaturesTest {
         }
     }
 
+    @Test fun screenshotPlacementRespectsMarginsAndCanvasCoordinates() {
+        val paper = Rect(-30.0, -20.0, 300.0, 500.0)
+        val source = Rect(160.0, 10.0, 90.0, 100.0)
+        assertEquals(Rect(46.0, 10.0, 90.0, 100.0), besideCapture(source, paper))
+        assertEquals(Rect(274.0, 10.0, 90.0, 100.0), besideCapture(source, null))
+        val large = besideCapture(Rect(-80.0, -40.0, 600.0, 700.0), paper)
+        assertTrue(large.left >= paper.left && large.right <= paper.right)
+        assertTrue(large.top >= paper.top && large.bottom <= paper.bottom)
+    }
+
     @Test fun toolbarVisibilityMatchesWave7Rules() {
         assertTrue(ToolbarButton.TEXT_BOX.visibleFor(canvas = false, hasPdf = false))
         assertTrue(ToolbarButton.TEXT_BOX.visibleFor(canvas = false, hasPdf = true))

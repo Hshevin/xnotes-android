@@ -53,11 +53,9 @@ import platform.UIKit.UIViewController
 import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.darwin.NSObject
 import platform.posix.memcpy
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sign
 
 /**
  * Interactive controller for drawing geometric shapes (`Tool.SHAPE`) on both paged notes and
@@ -130,24 +128,22 @@ internal class ShapeDrawController(
 
     private fun buildPreviewShape(start: Pt, end: Pt): ShapeItem {
         val kind = editor.tools.shapeKind
-        val adjustedEnd = if (kind == ShapeKind.CIRCLE) {
-            val dx = end.x - start.x
-            val dy = end.y - start.y
-            val side = max(abs(dx), abs(dy))
-            Pt(start.x + (if (dx == 0.0) 1.0 else sign(dx)) * side, start.y + (if (dy == 0.0) 1.0 else sign(dy)) * side)
-        } else end
         val ink = editor.tools.ink(editor.dark)
         val fill = if (editor.tools.shapeFilled && kind != ShapeKind.LINE && kind != ShapeKind.ARROW) ink.withAlpha(64) else null
-        return ShapeItem(
+        val item = ShapeItem(
             shape = kind,
             start = start,
-            end = adjustedEnd,
+            end = end,
             strokeRgba = ink,
             strokeWidth = editor.tools.shapeWidth,
             fillRgba = fill,
             neon = editor.tools.neon,
             dashed = editor.tools.shapeDashed,
         )
+        val (first, last) = com.xnotes.canvas.ResizeMath.drawnFrame(item, start, end, perfect = false, fromCentre = editor.tools.fromCentre)
+        item.start = first
+        item.end = last
+        return item
     }
 
     fun drawOverlay(context: CGContextRef) {
@@ -360,8 +356,14 @@ internal object IosImageInserter {
     }
 
     /** Inserts encoded image bytes onto the current page (or canvas center) as an undoable ImageItem. */
-    fun insert(editor: InkEditor, bytes: ByteArray): Boolean {
+    fun insert(editor: InkEditor, bytes: ByteArray, placement: ScreenshotPlacement? = null): Boolean {
         if (editor.effectiveReadOnly || editor.active) return false
+        val target = placement?.page ?: editor.panels.page
+        if (editor.session.note != null && target !in editor.session.note!!.pages) return false
+        if ((target?.layers ?: editor.session.canvas?.layers)?.writable != true) {
+            editor.notice = text("layer_locked_notice")
+            return false
+        }
         val dir = IosStorageLocations.cache / "inserted-images"
         KFiles.system.createDirectories(dir)
         val file = dir / "${Uuids.random()}.png"
@@ -378,26 +380,18 @@ internal object IosImageInserter {
         val canvas = editor.session.canvas
         return when {
             note != null -> {
-                val page = editor.panels.page?.takeIf(note.pages::contains) ?: note.pages.firstOrNull() ?: return false
-                if (!page.layers.writable) {
-                    editor.notice = text("layer_locked_notice")
-                    return false
-                }
+                val page = checkNotNull(target)
                 val maxW = page.width * 0.52
                 val maxH = page.height * 0.45
                 var w = min(probed.width.toDouble(), maxW)
                 var h = w / aspect
                 if (h > maxH) { h = maxH; w = h * aspect }
                 val rect = Rect((page.width - w) / 2.0, (page.height - h) / 2.0, w, h)
-                val item = ImageItem(data, rect)
+                val item = ImageItem(data, placement?.rect ?: rect)
                 page.layers.adopt(item)
                 editor.editPanel { AddItem(page, item).also { it.redo() } }
             }
             canvas != null -> {
-                if (!canvas.layers.writable) {
-                    editor.notice = text("layer_locked_notice")
-                    return false
-                }
                 val maxSide = 420.0
                 var w = min(probed.width.toDouble(), maxSide)
                 var h = w / aspect
@@ -406,7 +400,7 @@ internal object IosImageInserter {
                 val cx = if (vp != null) vp.originX + 260.0 / vp.scale.coerceAtLeast(0.1) else 0.0
                 val cy = if (vp != null) vp.originY + 220.0 / vp.scale.coerceAtLeast(0.1) else 0.0
                 val rect = Rect(cx - w / 2.0, cy - h / 2.0, w, h)
-                val item = ImageItem(data, rect)
+                val item = ImageItem(data, placement?.rect ?: rect)
                 canvas.layers.adopt(item)
                 editor.editPanel { AddCanvasItem(canvas, item).also { it.redo() } }
             }
@@ -435,7 +429,7 @@ internal object IosImageInserter {
     }
 }
 
-private fun NSData.toByteArray(): ByteArray {
+internal fun NSData.toByteArray(): ByteArray {
     val size = length.toInt()
     if (size <= 0) return ByteArray(0)
     val out = ByteArray(size)

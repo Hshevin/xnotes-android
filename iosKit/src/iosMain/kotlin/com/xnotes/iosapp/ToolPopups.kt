@@ -283,6 +283,9 @@ private fun HighlighterPopupSection(editor: InkEditor, palette: ToolbarPalette, 
         palette = palette,
         style = style,
     ) { editor.tools.setHighlighterAlpha(it / 100.0) }
+    SwitchRow("pen_shape_snap", editor.tools.shapeSnap, !editor.active && !editor.tools.highlighterStraight, palette, style) {
+        editor.tools.setShapeSnap(!editor.tools.shapeSnap)
+    }
     SwitchRow("highlighter_straight", editor.tools.highlighterStraight, !editor.active, palette, style) {
         editor.tools.setHighlighterStraight(!editor.tools.highlighterStraight)
     }
@@ -305,6 +308,9 @@ private fun ShapePopupSection(editor: InkEditor, palette: ToolbarPalette, style:
         editor.tools.setShapeWidth(it)
     }
     if (editor.tools.shapeKind != ShapeKind.LINE && editor.tools.shapeKind != ShapeKind.ARROW) {
+        SwitchRow("shape_from_centre", editor.tools.fromCentre, !editor.active, palette, style) {
+            editor.tools.setFromCentre(!editor.tools.fromCentre)
+        }
         SwitchRow("shape_filled", editor.tools.shapeFilled, !editor.active, palette, style) {
             editor.tools.setShapeFilled(!editor.tools.shapeFilled)
         }

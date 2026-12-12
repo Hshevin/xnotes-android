@@ -85,6 +85,41 @@ internal class DocumentPanels(private val editor: InkEditor) {
 
     private fun showPage(target: Page) { page = target; scrollTo?.invoke(target) }
 
+    fun toggleBookmark(target: Page) {
+        val note = doc ?: return
+        val index = note.pages.indexOf(target)
+        if (index < 0) return
+        val existing = note.bookmarks.firstOrNull { it.page == index }
+        if (existing != null) updateBookmark(existing, null)
+        else {
+            val numbering = PageNumbering(note.pages.size, note.bodyStartPage ?: 0)
+            val label = text("page_label") + " " + numbering.displayLabel(index, AppPreferences.preferBodyPageNumbers)
+            editBookmarks { add(Bookmark(index, label)) }
+        }
+    }
+
+    fun updateBookmark(mark: Bookmark, label: String?) {
+        val index = doc?.bookmarks?.indexOfFirst { it === mark } ?: return
+        if (index < 0 || label != null && (label.isBlank() || mark.label == label.trim())) return
+        editBookmarks {
+            if (label == null) removeAt(index) else set(index, mark.copy(label = label.trim()))
+        }
+    }
+
+    private fun editBookmarks(change: MutableList<Bookmark>.() -> Unit) {
+        val marks = doc?.bookmarks ?: return
+        editor.editPanel {
+            // Keep the actual bookmark objects. Page history also owns and moves these references.
+            val before = marks.toList()
+            marks.change()
+            val after = marks.toList()
+            object : Command {
+                override fun undo() { marks.clear(); marks.addAll(before) }
+                override fun redo() { marks.clear(); marks.addAll(after) }
+            }
+        }
+    }
+
     fun add(copy: Boolean) {
         val note = doc ?: return
         val index = note.pages.indexOf(page)

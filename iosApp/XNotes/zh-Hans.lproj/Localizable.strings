@@ -774,3 +774,14 @@
 "ai_err_server" = "供应商服务暂时异常（%1$d），请稍后重试。";
 "ai_err_network" = "无法连接供应商：%1$s";
 "ai_err_network_generic" = "无法连接供应商，请检查网络后重试。";
+"bookmarks" = "书签";
+"annotations" = "批注";
+"no_annotations" = "暂无文字批注";
+"no_bookmarks" = "暂无书签";
+"add_bookmark" = "添加当前页书签";
+"remove_bookmark" = "移除当前页书签";
+"lock_zoom" = "锁定缩放";
+"unlock_zoom" = "解除缩放锁定";
+"shape_from_centre" = "从中心绘制";
+"screenshot_duplicate" = "将截图贴到旁边";
+"screenshot_insert_failed" = "无法插入截图。";

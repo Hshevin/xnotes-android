@@ -78,9 +78,31 @@ internal fun captureViewAsPng(
     return image to base64
 }
 
+internal data class ScreenshotPlacement(val page: com.xnotes.core.model.Page?, val rect: Rect)
+
+internal fun besideCapture(rect: Rect, paper: Rect?): Rect {
+    val gap = Space.s24.value.toDouble()
+    if (paper == null) return rect.copy(x = rect.right + gap)
+    val scale = minOf(1.0, paper.w * 0.9 / rect.w, paper.h * 0.9 / rect.h)
+    val w = rect.w * scale
+    val h = rect.h * scale
+    val x = when {
+        rect.right + gap + w <= paper.right -> rect.right + gap
+        rect.left - gap - w >= paper.left -> rect.left - gap - w
+        else -> rect.left
+    }
+    val y = when {
+        x != rect.left -> rect.top
+        rect.bottom + gap + h <= paper.bottom -> rect.bottom + gap
+        else -> rect.top - gap - h
+    }
+    return Rect(x.coerceIn(paper.left, paper.right - w), y.coerceIn(paper.top, paper.bottom - h), w, h)
+}
+
 /** Drag-to-capture region tool for notes, PDFs, and infinite canvases, aligned with Android's scissors flow. */
 internal class ScreenshotController(
     private val editor: InkEditor,
+    private val space: InkSpace,
     private val hostView: () -> UIView?,
     private val onChanged: () -> Unit,
 ) {
@@ -89,6 +111,7 @@ internal class ScreenshotController(
     var capturedImage by mutableStateOf<UIImage?>(null); private set
     var capturedBase64 by mutableStateOf<String?>(null); private set
 
+    private var placement: ScreenshotPlacement? = null
     private var startPt: Pt? = null
     private var endPt: Pt? = null
 
@@ -135,6 +158,15 @@ internal class ScreenshotController(
         val captured = captureViewAsPng(target, rect)
         if (captured != null) {
             selectionRect = rect
+            val origin = space.origin + rect.topLeft / space.zoom
+            val source = Rect(origin.x, origin.y, rect.w / space.zoom, rect.h / space.zoom)
+            val note = editor.session.note
+            val index = space.pageAt(source.center) ?: note?.pages?.indexOf(editor.panels.page) ?: 0
+            if (space.hasPage(index)) {
+                val beside = besideCapture(source, space.paper(index))
+                val local = space.toPage(index, beside.topLeft)
+                placement = ScreenshotPlacement(note?.pages?.getOrNull(index), beside.copy(x = local.x, y = local.y))
+            }
             capturedImage = captured.first
             capturedBase64 = captured.second
             if (editor.screenshotSession != null) {
@@ -156,10 +188,25 @@ internal class ScreenshotController(
     }
 
     fun clear() {
+        placement = null
         selectionRect = null
         capturedImage = null
         capturedBase64 = null
         onChanged()
+    }
+
+    fun duplicate() {
+        val target = placement ?: return
+        val image = capturedImage ?: return
+        val bytes = UIImagePNGRepresentation(image)?.toByteArray() ?: return
+        val inserted = runCatching { IosImageInserter.insert(editor, bytes, target) }.getOrElse {
+            editor.notice = text("screenshot_insert_failed")
+            false
+        }
+        if (inserted) {
+            clear()
+            editor.returnToPreviousTool()
+        }
     }
 
     fun copyToClipboard() {
@@ -240,7 +287,7 @@ internal fun ScreenshotActionBar(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val maxW = with(density) { maxWidth.toPx() }
         val maxH = with(density) { maxHeight.toPx() }
-        val barEstW = with(density) { 300.dp.toPx() }
+        val barEstW = with(density) { (Space.sidebar + MinTouchTarget).toPx() }
         val barH = with(density) { MinTouchTarget.toPx() }
         val gap = with(density) { Space.s12.toPx() }
         val pad = with(density) { Space.s12.toPx() }
@@ -286,6 +333,7 @@ internal fun ScreenshotActionBar(
                 )
                 BasicText(text("copy_as_image"), style = style)
             }
+            PanelIconAction(text("screenshot_duplicate"), XnotesIcons.duplicate, !editor.effectiveReadOnly && !editor.active, palette, ctrl::duplicate)
             Box(Modifier.width(MenuSize.hairline).height(ToolbarSize.rule).background(palette.border))
             Box(
                 Modifier

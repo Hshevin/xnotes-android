@@ -138,6 +138,15 @@ class Library(
         relocate(item, target / item.name)
     }
 
+    /** A cut paste keeps both files on a name clash. An explicit Move still reports a conflict. */
+    fun pasteCut(items: List<Path>, target: Path): List<LibraryResult> = changes(items) { item ->
+        val info = checkTarget(item, target)
+        if (item.parent == target) item else {
+            val dest = files.destination(target, item.name, info.isDirectory, copy = false, source = item.parent)
+            relocate(item, dest)
+        }
+    }
+
     private fun checkTarget(item: Path, target: Path): FileMetadata {
         val info = files.entry(item)
         files.directory(target)

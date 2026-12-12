@@ -15,6 +15,8 @@ import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.sourcePoint
 import com.xnotes.core.pdf.MarkupPainter
+import com.xnotes.core.stroke.HighlighterShape
+import com.xnotes.core.stroke.StrokeEngine
 import com.xnotes.core.stroke.RecognizedShape
 import com.xnotes.core.stroke.Scribble
 import com.xnotes.core.stroke.ShapeRecognizer
@@ -146,6 +148,15 @@ internal class InkEditor(
 
     fun recordText(command: Command) { if (effectiveReadOnly) return; history.push(command); edited() }
     internal fun syncHistoryFromMap() { if (effectiveReadOnly) return; edited(); invalidate?.invoke() }
+
+    var zoomLocked by mutableStateOf(false)
+    var zoomPercent by mutableIntStateOf(100); private set
+    var zoomTick by mutableIntStateOf(0); private set
+
+    fun showZoom(ratio: Double) {
+        zoomPercent = kotlin.math.round(ratio * 100).toInt().coerceAtLeast(1)
+        zoomTick++
+    }
 
     val panels = DocumentPanels(this)
     val canChangePanel get() = !active || selection?.tracking == true || pdfInteraction?.tracking == true ||
@@ -428,12 +439,18 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     var snappedShape: RecognizedShape? = null; private set
     private var snappedConfig: ToolConfig? = null
 
+    private fun snappedHighlighter(): Stroke? {
+        if (tool != Tool.HIGHLIGHTER) return null
+        return HighlighterShape.trace(capture.live ?: return null, snappedShape ?: return null)
+    }
+
     fun snappedShapeItem(): com.xnotes.core.model.ShapeItem? {
         val snap = snappedShape ?: return null
+        if (tool == Tool.HIGHLIGHTER) return null
         val cfg = snappedConfig ?: capture.live?.config ?: config
         return snap.toShape(
             color = cfg.rgba,
-            width = cfg.baseWidth * 0.675,
+            width = StrokeEngine.meanWidth(capture.live?.samples.orEmpty(), cfg.baseWidth, cfg.pressureEnabled, cfg.pressureMinFactor),
             fill = null,
             neon = cfg.neon,
             neonStrength = cfg.neonStrength,
@@ -444,7 +461,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     }
 
     fun trySnapShape(): Boolean {
-        if (finished || tool !in PEN_STYLES || !editor.tools.shapeSnap || mapNodeTarget != null || retired.isNotEmpty()) return false
+        if (finished || !editor.tools.canSnap(tool) || mapNodeTarget != null || retired.isNotEmpty()) return false
         val live = capture.live ?: return false
         val page = capture.page ?: return false
         // Combine committed samples, stabilizer nib tip, and queued actual PencilFeed samples
@@ -528,6 +545,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         retired.forEach { emit(it.page, it.stroke) }
         val live = capture.live ?: return
         val page = checkNotNull(capture.page)
+        snappedHighlighter()?.let { emit(page, it); return }
         emit(page, live)
         val tail = feed.wetTail()
         if (tail.isEmpty()) return
@@ -573,7 +591,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         finished = true
         val targetNode = mapNodeTarget
         mapNodeTarget = null; mapNodeStart = null
-        val snapItem = snappedShapeItem()
+        val snapItem: CanvasItem? = snappedHighlighter() ?: snappedShapeItem()
         val snapPage = snappedPage
         snappedShape = null; snappedPage = null; snappedConfig = null
         var touchedPages: Set<Int>? = null

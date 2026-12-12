@@ -79,9 +79,10 @@ internal class LibraryFiles(val fs: FileSystem, val root: Path) {
         }
     }
 
-    fun destination(dir: Path, name: String, isDir: Boolean, copy: Boolean): Path {
+    fun destination(dir: Path, name: String, isDir: Boolean, copy: Boolean, source: Path? = null): Path {
         val taken = fs.list(dir).mapTo(hashSetOf()) { it.name.lowercase() }
         if (name.lowercase() !in taken) return dir / name
+        if (source != null) fs.list(source).mapTo(taken) { it.name.lowercase() }
         val dot = if (isDir) -1 else name.lastIndexOf('.')
         val stem = if (dot > 0) name.substring(0, dot) else name
         val ext = if (dot > 0) name.substring(dot) else ""

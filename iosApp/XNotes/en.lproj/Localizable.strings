@@ -774,3 +774,14 @@
 "ai_err_server" = "Provider returned a server error (%1$d). Try again later.";
 "ai_err_network" = "Could not reach the provider: %1$s";
 "ai_err_network_generic" = "Could not reach the provider. Check your network and try again.";
+"bookmarks" = "Bookmarks";
+"annotations" = "Annotations";
+"no_annotations" = "No text annotations yet";
+"no_bookmarks" = "No bookmarks yet";
+"add_bookmark" = "Bookmark this page";
+"remove_bookmark" = "Remove bookmark";
+"lock_zoom" = "Lock zoom";
+"unlock_zoom" = "Unlock zoom";
+"shape_from_centre" = "Draw from center";
+"screenshot_duplicate" = "Place a copy beside the capture";
+"screenshot_insert_failed" = "Couldn’t insert the screenshot.";

@@ -83,8 +83,9 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         ShapeKind.fromId(store.stringForKey(SHAPE_KIND_KEY))?.takeIf { it in ShapeKind.DRAW_TOOL_KINDS } ?: ShapeKind.RECTANGLE,
     ); private set
     var shapeWidth by mutableDoubleStateOf(
-        (store.objectForKey(SHAPE_WIDTH_KEY)?.let { store.doubleForKey(SHAPE_WIDTH_KEY) } ?: 3.0).coerceIn(1.0, 20.0),
+        ToolConversions.snapWidth(Tool.PEN, store.objectForKey(SHAPE_WIDTH_KEY)?.let { store.doubleForKey(SHAPE_WIDTH_KEY) } ?: 3.0),
     ); private set
+    var fromCentre by mutableStateOf(store.boolForKey(FROM_CENTRE_KEY)); private set
     var shapeFilled by mutableStateOf(store.boolForKey(SHAPE_FILLED_KEY)); private set
     var shapeDashed by mutableStateOf(store.boolForKey(SHAPE_DASHED_KEY)); private set
     var tapeMode by mutableStateOf(TapeMode.fromId(store.stringForKey(TAPE_MODE_KEY))); private set
@@ -140,6 +141,8 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     }
     fun setShapeKind(kind: ShapeKind) { if (kind in ShapeKind.DRAW_TOOL_KINDS) { shapeKind = kind; store.setObject(kind.id, SHAPE_KIND_KEY) } }
     fun setShapeWidth(value: Double) { val snapped = ToolConversions.snapWidth(Tool.PEN, value); shapeWidth = snapped; store.setDouble(snapped, SHAPE_WIDTH_KEY) }
+    fun setFromCentre(on: Boolean) { fromCentre = on; store.setBool(on, FROM_CENTRE_KEY) }
+    fun canSnap(tool: Tool) = shapeSnap && (tool in PEN_STYLES || tool == Tool.HIGHLIGHTER && !highlighterStraight)
     fun setShapeFilled(on: Boolean) { shapeFilled = on; store.setBool(on, SHAPE_FILLED_KEY) }
     fun setShapeDashed(on: Boolean) { shapeDashed = on; store.setBool(on, SHAPE_DASHED_KEY) }
     fun setTapeMode(mode: TapeMode) { tapeMode = mode; store.setObject(mode.id, TAPE_MODE_KEY) }
@@ -195,6 +198,7 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
         private const val INSERT_SPACE_COLOR_KEY = "insertSpaceColor"
         private const val SHAPE_KIND_KEY = "shapeKind"
         private const val SHAPE_WIDTH_KEY = "shapeWidth"
+        private const val FROM_CENTRE_KEY = "shapeFromCentre"
         private const val SHAPE_FILLED_KEY = "shapeFilled"
         private const val SHAPE_DASHED_KEY = "shapeDashed"
         private const val TAPE_MODE_KEY = "tapeMode"

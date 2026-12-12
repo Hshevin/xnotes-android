@@ -205,7 +205,8 @@ internal class CanvasView(
         val density = window?.screen?.scale ?: return
         val center = sender.locationInView(this).useContents { Pt(x * density, y * density) }
         if (sender.state == UIGestureRecognizerStateBegan) focus = center
-        view.zoomAround(focus.x, focus.y, view.zoom * sender.scale)
+        if (!editor.zoomLocked) view.zoomAround(focus.x, focus.y, view.zoom * sender.scale)
+        editor.showZoom(view.zoom / density)
         view.panByViewport(center.x - focus.x, center.y - focus.y)
         focus = center; sender.scale = 1.0; redraw()
     }

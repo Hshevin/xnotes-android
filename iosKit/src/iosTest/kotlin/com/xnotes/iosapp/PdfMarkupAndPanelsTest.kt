@@ -34,6 +34,34 @@ class PdfMarkupAndPanelsTest {
         NSUserDefaults.standardUserDefaults.removePersistentDomainForName(suite)
     }
 
+    @Test fun bookmarksFollowPagesHistoryAndFileButReadOnlyCannotChangeThem() {
+        val session = assertIs<LiteOpen.Opened>(store.create(docs, "Marks", LiteKind.NOTE)).session
+        val path = session.path
+        session.use {
+            val editor = InkEditor(session, SaveWorker.Inline) {}
+            val doc = session.note!!
+            val page = doc.pages.first()
+            editor.panels.toggleBookmark(page)
+            editor.panels.updateBookmark(doc.bookmarks.single(), "Chapter")
+            editor.panels.add(false)
+            editor.panels.movePage(page, doc.pages.last())
+            assertEquals(1, doc.bookmarks.single().page)
+            editor.panels.toggleBookmark(page)
+            assertTrue(doc.bookmarks.isEmpty())
+            editor.replay(true)
+            assertEquals(Bookmark(1, "Chapter"), doc.bookmarks.single())
+            editor.save(back = false)
+        }
+        assertIs<LiteOpen.Opened>(store.open(path)).session.use { reopened ->
+            val reader = InkEditor(reopened, SaveWorker.Inline, readOnly = true) {}
+            val doc = reopened.note!!
+            reader.panels.toggleBookmark(doc.pages.last())
+            reader.panels.updateBookmark(doc.bookmarks.single(), "Ignored")
+            assertEquals(Bookmark(1, "Chapter"), doc.bookmarks.single())
+            assertFalse(reopened.dirty)
+        }
+    }
+
     @Test fun markupAndInsertSpaceSettingsPersistAcrossRelaunch() {
         val first = ToolSettings(defaults)
         assertEquals(MarkupMode.HIGHLIGHT, first.markupMode)

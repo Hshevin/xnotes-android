@@ -73,6 +73,7 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
     val palette = ToolbarPalette.forTheme(dark)
     Box(Modifier.fillMaxSize()) {
         surface()
+        ZoomControl(editor, palette, style, Modifier.align(Alignment.TopCenter).padding(top = if (editor.readingMode) ToolbarSize.bar + Space.s24 else Space.s12))
         SelectionMenu(editor, palette)
         PdfMarkupChrome(editor, palette)
         CanvasMapChrome(editor, palette)
@@ -80,13 +81,13 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
             ImageCropDialog(editor, img, palette) { editor.croppingImage = null }
         }
         val panel = editor.panels.shown ?: return@Box
-        Column(Modifier.align(Alignment.CenterEnd).width(Space.sidebar).fillMaxHeight()
+        Column(Modifier.align(Alignment.CenterEnd).width(Space.sidebar).fillMaxHeight().padding(vertical = if (editor.readingMode) ToolbarSize.bar + Space.s12 else Space.s2)
             .background(if (dark) Color.Black else Color.White).border(Dp.Hairline, Color.Gray)
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
             .padding(Space.s12)) {
             editor.revision
             when (panel) {
-                Panel.PAGES -> PagePanel(editor, dark, style, palette)
+                Panel.PAGES -> PageSidebar(editor, dark, style, palette)
                 Panel.CONTENTS -> ContentsPanel(editor, style, palette)
                 Panel.LAYERS -> key(editor.panels.page) { LayerPanel(editor, style) }
             }
@@ -95,7 +96,7 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
 }
 
 @Composable
-private fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle, palette: ToolbarPalette) {
+internal fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle, palette: ToolbarPalette) {
     val panels = editor.panels; val doc = checkNotNull(editor.session.note)
     val revision = editor.revision
     val rows = remember(doc, revision) { doc.pages.toList() }
@@ -151,7 +152,7 @@ private fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle, palett
 }
 
 @Composable
-private fun PanelIconAction(label: String, icon: ImageVector, enabled: Boolean, palette: ToolbarPalette, onClick: () -> Unit) {
+internal fun PanelIconAction(label: String, icon: ImageVector, enabled: Boolean, palette: ToolbarPalette, onClick: () -> Unit) {
     Box(
         Modifier.size(MinTouchTarget)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)

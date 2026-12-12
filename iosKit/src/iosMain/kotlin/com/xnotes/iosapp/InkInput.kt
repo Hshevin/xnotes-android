@@ -46,7 +46,7 @@ internal class InkInput(
     private val selection = ItemSelection(editor, space, ::setNeedsDisplay)
     val shapeDraw = ShapeDrawController(editor, space, ::setNeedsDisplay)
     val tapeDraw = TapeDrawController(editor, space, ::setNeedsDisplay)
-    val screenshotCtrl = ScreenshotController(editor, { superview }, ::setNeedsDisplay)
+    val screenshotCtrl = ScreenshotController(editor, space, { superview }, ::setNeedsDisplay)
     private var selecting = false
     private var markingPdf = false
     private var spacingPage = false
@@ -246,7 +246,9 @@ internal class InkInput(
         val nowView = touch.locationInView(this).useContents { Pt(x, y) }
         val anchor = snapAnchorView
         if (ink?.snappedShape != null) {
-            if (ink?.adjustSnappedEnd(actual(touch, withEvent).last().point) == true) setNeedsDisplay()
+            if (ink?.adjustSnappedEnd(actual(touch, withEvent).last().point) == true) {
+                if (editor.tool == Tool.HIGHLIGHTER) refreshInk() else setNeedsDisplay()
+            }
             return
         }
         if (anchor == null || anchor.distanceTo(nowView) > 4.0) {
@@ -280,13 +282,13 @@ internal class InkInput(
 
     private fun scheduleHoldSnap(viewPt: Pt) {
         cancelHoldSnap()
-        if (editor.tool !in PEN_STYLES || !editor.tools.shapeSnap) return
+        if (!editor.tools.canSnap(editor.tool)) return
         snapAnchorView = viewPt
         snapTimer = NSTimer.scheduledTimerWithTimeInterval(0.50, repeats = false) {
             snapTimer = null
             if (ink?.trySnapShape() == true) {
                 UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleLight).impactOccurred()
-                layered?.update(null)
+                layered?.update(ink.takeIf { editor.tool == Tool.HIGHLIGHTER })
                 setNeedsDisplay()
             }
         }
@@ -380,6 +382,18 @@ internal class InkInput(
     override fun drawRect(rect: CValue<CGRect>) {
         val context = UIGraphicsGetCurrentContext() ?: return
         editor.search.drawHighlights(context, space)
+        editor.session.note?.bookmarks?.forEach { mark ->
+            val page = space.paper(mark.page) ?: return@forEach
+            val points = com.xnotes.canvas.BookmarkCorner.ribbon(page, 1.0 / space.zoom)
+            CGContextBeginPath(context)
+            points.forEachIndexed { i, p ->
+                val v = (p - space.origin) * space.zoom
+                if (i == 0) CGContextMoveToPoint(context, v.x, v.y) else CGContextAddLineToPoint(context, v.x, v.y)
+            }
+            CGContextClosePath(context)
+            CGContextSetFillColorWithColor(context, (if (space.night(mark.page)) UIColor.whiteColor else UIColor.blackColor).CGColor)
+            CGContextFillPath(context)
+        }
         hover?.let { point ->
             val ring = CGRectMake(point.x - 5, point.y - 5, 10.0, 10.0)
             CGContextSetLineWidth(context, 3.0); CGContextSetStrokeColorWithColor(context, UIColor.whiteColor.CGColor); CGContextStrokeEllipseInRect(context, ring)

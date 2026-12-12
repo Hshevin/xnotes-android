@@ -297,6 +297,21 @@ class EditorWave6Test {
         assertEquals(500.0, lineGesture.snappedShape!!.end.y, 0.01)
         lineGesture.finish(emptyList(), cancelled = false)
         assertEquals(2, editor.session.note!!.pages[0].items.size)
+
+        editor.select(Tool.HIGHLIGHTER)
+        editor.tools.setHighlighterStraight(false)
+        val highlighter = InkGesture(editor, space, pressure = false)
+        highlighter.begin(circlePt(0))
+        for (i in 1..steps) highlighter.move(listOf(circlePt(i)), emptyList())
+        assertTrue(highlighter.trySnapShape())
+        highlighter.preview { _, stroke -> assertTrue(stroke.straight) }
+        highlighter.finish(emptyList(), cancelled = false)
+        val trace = assertIs<com.xnotes.core.model.Stroke>(editor.session.note!!.pages[0].items.last())
+        assertEquals(Tool.HIGHLIGHTER, trace.tool)
+        assertTrue(trace.straight)
+        assertTrue(trace.samples.size > 8)
+        editor.replay(true)
+        assertEquals(2, editor.session.note!!.pages[0].items.size)
     }
 
     @Test fun pagedMinZoomAllowsShrinkingBelowFitWidth() {
