@@ -15,30 +15,49 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.xnotes.core.model.Arrange
 import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.tools.ToolConversions
+import com.xnotes.core.util.DocumentKind
+import com.xnotes.iosapp.home.HomeMenu
+import com.xnotes.iosapp.home.IosShare
+import com.xnotes.iosapp.home.MenuRow
+import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.MenuSize
+import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import com.xnotes.kio.KFiles
+import okio.Path
+import platform.UIKit.UIPasteboard
+import platform.UniformTypeIdentifiers.UTTypePNG
 import kotlin.math.roundToInt
 
 internal class SelectionClipboard {
     var items by mutableStateOf(emptyList<CanvasItem>())
 }
 
-/** What the floating bar offers: Android's delete, cut, copy, duplicate (plus crop for a single image) over a selection, or paste where blank paper was tapped. */
-internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean, singleImage: Boolean = false): List<ToolbarButton> = when {
-    members -> buildList {
-        add(ToolbarButton.DELETE)
-        add(ToolbarButton.CUT)
-        add(ToolbarButton.COPY)
-        add(ToolbarButton.DUPLICATE)
+/** The floating bar's buttons, in Android's order: a selection's own, or what a tapped spot offers. */
+internal fun selectionMenuButtons(members: Boolean, canPaste: Boolean, singleImage: Boolean = false, lockedHere: Boolean = false): List<ToolbarButton> = buildList {
+    if (members) {
         if (singleImage) add(ToolbarButton.CROP)
+        addAll(listOf(ToolbarButton.DELETE, ToolbarButton.CUT, ToolbarButton.COPY, ToolbarButton.ARRANGE, ToolbarButton.DUPLICATE, ToolbarButton.MORE))
+    } else {
+        if (lockedHere) add(ToolbarButton.UNLOCK)
+        if (canPaste) add(ToolbarButton.PASTE)
     }
-    canPaste -> listOf(ToolbarButton.PASTE)
-    else -> emptyList()
 }
+
+private enum class SelectionSheet { ARRANGE, MORE, STYLE }
 
 /** Floats above the settled selection (below it when there is no room), clear of the rotate grip; hidden while dragging. */
 @Composable
@@ -46,21 +65,37 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
     val selection = editor.selection ?: return
     if (!editor.tool.selectsItems || editor.active) return
     val anchor = selection.anchor ?: return
+    editor.revision // Unlocking changes what the spot offers without moving it.
     val singleImage = selection.members.singleOrNull()?.item as? ImageItem
-    val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste, singleImage != null)
+    val locked = if (selection.members.isEmpty()) selection.spot?.let(selection.edits::lockedAt) else null
+    val buttons = selectionMenuButtons(selection.members.isNotEmpty(), selection.canPaste, singleImage != null, locked != null)
     if (buttons.isEmpty()) return
+    var sheet by remember(selection.members) { mutableStateOf<SelectionSheet?>(null) }
     val shape = RoundedCornerShape(MenuSize.corner)
     Layout({
         Row(Modifier.clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)) {
-            for (button in buttons) MenuIcon(button, palette) {
-                when (button) {
-                    ToolbarButton.DELETE -> selection.delete()
-                    ToolbarButton.CUT -> selection.cut()
-                    ToolbarButton.COPY -> selection.copy()
-                    ToolbarButton.DUPLICATE -> selection.insert(true)
-                    ToolbarButton.PASTE -> selection.insert(false)
-                    ToolbarButton.CROP -> if (singleImage != null) editor.croppingImage = singleImage
-                    else -> error("not a selection action: $button")
+            for (button in buttons) Box {
+                MenuIcon(button, palette) {
+                    when (button) {
+                        ToolbarButton.DELETE -> selection.delete()
+                        ToolbarButton.CUT -> selection.cut()
+                        ToolbarButton.COPY -> selection.copy()
+                        ToolbarButton.ARRANGE -> sheet = SelectionSheet.ARRANGE
+                        ToolbarButton.DUPLICATE -> selection.insert(true)
+                        ToolbarButton.MORE -> sheet = SelectionSheet.MORE
+                        ToolbarButton.PASTE -> selection.insert(false)
+                        ToolbarButton.UNLOCK -> locked?.let(selection.edits::unlock)
+                        ToolbarButton.CROP -> if (singleImage != null) editor.croppingImage = singleImage
+                        else -> error("not a selection action: $button")
+                    }
+                }
+                if (button == ToolbarButton.ARRANGE && sheet == SelectionSheet.ARRANGE) HomeMenu({ sheet = null }) {
+                    for ((how, label) in ARRANGE_ROWS) MenuRow(text(label)) { sheet = null; selection.edits.arrange(how) }
+                }
+                if (button == ToolbarButton.MORE) when (sheet) {
+                    SelectionSheet.MORE -> MoreMenu(editor, selection.edits, { sheet = null }) { sheet = SelectionSheet.STYLE }
+                    SelectionSheet.STYLE -> StylePopup(editor, selection.edits, palette) { sheet = null }
+                    else -> Unit
                 }
             }
         }
@@ -72,6 +107,77 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
         val above = px(anchor.y) - gap - bar.height
         val y = if (above >= edge) above else minOf(px(anchor.y + anchor.h) + gap, constraints.maxHeight - bar.height - edge)
         layout(constraints.maxWidth, constraints.maxHeight) { bar.place(x, y) }
+    }
+}
+
+/** Top of the stack first. */
+private val ARRANGE_ROWS = listOf(
+    Arrange.FRONT to "bring_to_front", Arrange.FORWARD to "bring_forward",
+    Arrange.BACKWARD to "send_backward", Arrange.BACK to "send_to_back",
+)
+
+@Composable
+private fun MoreMenu(editor: InkEditor, edits: SelectionEdits, dismiss: () -> Unit, style: () -> Unit) {
+    val controller = LocalUIViewController.current
+    val look = edits.look
+    HomeMenu(dismiss) {
+        if (look.canRestyle || look.canFill) MenuRow(text("change_style"), XnotesIcons.palette, onClick = style)
+        if (look.canMirror) {
+            MenuRow(text("mirror_left_right"), XnotesIcons.flipHorizontal) { dismiss(); edits.mirror(upsideDown = false) }
+            MenuRow(text("mirror_upside_down"), XnotesIcons.flipVertical) { dismiss(); edits.mirror(upsideDown = true) }
+        }
+        if (edits.canGroup) MenuRow(text("group"), XnotesIcons.group) { dismiss(); edits.group() }
+        if (edits.canUngroup) MenuRow(text("ungroup"), XnotesIcons.ungroup) { dismiss(); edits.ungroup() }
+        MenuRow(text("lock"), XnotesIcons.lock) { dismiss(); edits.lock() }
+        MenuRow(text("copy_as_image"), XnotesIcons.image) {
+            dismiss()
+            val png = edits.copyAsImage()
+            if (png != null) UIPasteboard.generalPasteboard.setData(png.toNSData(), UTTypePNG.identifier)
+            editor.notice = text(if (png != null) "image_copied" else "err_copy_image")
+        }
+        MenuRow(text("share_as_image"), XnotesIcons.share) {
+            dismiss()
+            val file = edits.copyAsImage()?.let { png -> runCatching { selectionImageFile(editor, png) }.getOrNull() }
+            if (file != null) IosShare.shareFiles(controller, listOf(file)) else editor.notice = text("err_share_image")
+        }
+    }
+}
+
+private fun selectionImageFile(editor: InkEditor, png: ByteArray): Path {
+    val dir = KFiles.tempDirectory() / "selection-images"
+    KFiles.system.deleteRecursively(dir)
+    KFiles.system.createDirectories(dir)
+    val name = DocumentKind.stripSuffix(editor.fileName).replace('/', '_').ifBlank { text("untitled") }
+    return (dir / "$name.png").also { file -> KFiles.system.write(file) { write(png) } }
+}
+
+/** "Change style": the toolbar's swatches for the line and the fill, and the thickness. Each choice is one undo step. */
+@Composable
+private fun StylePopup(editor: InkEditor, edits: SelectionEdits, palette: ToolbarPalette, dismiss: () -> Unit) {
+    val look = edits.look
+    val edge = with(LocalDensity.current) { MenuSize.edge.roundToPx() }
+    val shape = RoundedCornerShape(MenuSize.corner)
+    Popup(remember(edge) { BelowAnchor(edge) }, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
+        CompositionLocalProvider(LocalPanelPalette provides palette) {
+            Column(Modifier.width(MenuSize.popupWidth).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).padding(Space.s16),
+                verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+                PanelText(text("change_style"), Modifier.semantics { heading() }, weight = FontWeight.Medium)
+                if (look.canRestyle) {
+                    PanelCaption(text("caption_colour"))
+                    ColorFlow { SwatchDots(editor, look.color, palette) { edits.restyle(it, null) } }
+                }
+                if (look.canFill) {
+                    PanelCaption(text("caption_fill_colour"))
+                    FillChoices(editor, look.color, look.fill?.withAlpha(255)?.takeIf { it != look.color?.withAlpha(255) }, palette) { edits.refill(it) }
+                }
+                if (look.canRestyle) {
+                    val step = ToolConversions.WIDTH_STEP
+                    PanelSlider(text("caption_thickness"), ((look.width ?: DrawStyle.MIN_WIDTH) / step).roundToInt(),
+                        (DrawStyle.MIN_WIDTH / step).roundToInt()..(DrawStyle.MAX_WIDTH / step).roundToInt(),
+                        { (it * step).let { w -> if (w % 1.0 == 0.0) "${w.toInt()}" else "$w" } }, held = true) { edits.restyle(null, it * step) }
+                }
+            }
+        }
     }
 }
 

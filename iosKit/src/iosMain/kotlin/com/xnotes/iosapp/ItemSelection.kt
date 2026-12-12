@@ -32,6 +32,8 @@ internal class ItemSelection(private val editor: InkEditor, internal val space: 
     private var transforms = emptyList<SelectionTransform>()
     val tracking get() = down != null
     private var destination by mutableStateOf<Pt?>(null)
+    /** Where blank paper or a locked item was last tapped. */
+    val spot get() = destination.takeIf { members.isEmpty() }
     private var clipboard by editor.selectionClipboard::items
     val canPaste get() = (clipboard.isNotEmpty() || (canvas != null && MapPasteboard.fragment != null)) &&
         destination?.let(space::pageAt)?.let(space::writable) == true

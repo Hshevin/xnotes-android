@@ -40,6 +40,7 @@ import kotlinx.cinterop.*
 import platform.CoreGraphics.*
 import platform.Foundation.NSData
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.create
 import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerFilter
 import platform.PhotosUI.PHPickerResult
@@ -416,6 +417,10 @@ internal object IosImageInserter {
             }
         }
     }
+}
+
+internal fun ByteArray.toNSData(): NSData = usePinned {
+    NSData.create(bytes = if (isEmpty()) null else it.addressOf(0), length = size.convert())
 }
 
 internal fun NSData.toByteArray(): ByteArray {

@@ -1130,3 +1130,8 @@
 "share_as_image" = "分享为图片";
 "shape_label" = "标签";
 "connector_reroute" = "重新布线";
+"image_copied" = "图片已复制，可在任意位置粘贴。";
+"err_copy_image" = "无法复制图片。";
+"err_share_image" = "无法分享图片。";
+"change_style_hint" = "应用于所选笔迹和形状。";
+"layers_move_selection" = "将选中内容移到此层";

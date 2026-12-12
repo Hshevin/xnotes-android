@@ -1130,3 +1130,8 @@
 "share_as_image" = "Share as image";
 "shape_label" = "Label";
 "connector_reroute" = "Re-route";
+"image_copied" = "Image copied. Paste it anywhere.";
+"err_copy_image" = "Couldn’t copy the image.";
+"err_share_image" = "Couldn’t share the image.";
+"change_style_hint" = "Applies to the selected strokes and shapes.";
+"layers_move_selection" = "Move selection here";

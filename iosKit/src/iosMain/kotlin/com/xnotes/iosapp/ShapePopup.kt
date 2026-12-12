@@ -139,14 +139,17 @@ internal fun CountRow(kind: CountKind, count: Int, range: IntRange, palette: Too
 }
 
 /** The outline's own colour, marked with a link, or one of the toolbar's swatches. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FillChoices(editor: InkEditor, outline: Rgba?, chosen: Rgba?, palette: ToolbarPalette, onPick: (Rgba?) -> Unit) {
-    FlowRow {
+    ColorFlow {
         if (outline != null) ColorDot(outline, chosen == null, text("fill_match_outline"), palette, mark = true) { onPick(null) }
         SwatchDots(editor, chosen, palette, onPick)
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ColorFlow(content: @Composable () -> Unit) = FlowRow { content() }
 
 /** The toolbar's swatches, with the pen's own custom colour after them when it has one. */
 @Composable

@@ -313,6 +313,9 @@ private fun LayersTab(editor: InkEditor, style: TextStyle, palette: ToolbarPalet
                     Control(XnotesIcons.more, fmt("more_for", nameOf(layer.id)), quiet) { menu = true }
                     if (menu) HomeMenu({ menu = false }) {
                         MenuRow(text("rename"), XnotesIcons.edit) { menu = false; renaming = layer.id }
+                        if (editor.selection?.members?.isNotEmpty() == true && layer.visible && !layer.locked && layer !== active) {
+                            MenuRow(text("layers_move_selection"), XnotesIcons.layers) { menu = false; editor.selection?.edits?.moveToLayer(layer.id) }
+                        }
                         if (layer !== rows.first()) MenuRow(text("layers_up"), XnotesIcons.arrowUp) { menu = false; panels.edit { layers.move(layer.id, 1) } }
                         if (layer !== rows.last()) MenuRow(text("layers_down"), XnotesIcons.arrowDown) { menu = false; panels.edit { layers.move(layer.id, -1) } }
                         if (canDelete(layer)) MenuRow(text("delete"), XnotesIcons.trash) { menu = false; deleting = layer.id }
