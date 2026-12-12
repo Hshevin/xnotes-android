@@ -572,6 +572,12 @@
 "copied" = "Copied";
 "ai_providers" = "Providers";
 "ai_back_to_chat" = "Back to chat";
+"ai_history_damaged" = "Chat history could not be read. The original file has been kept.";
+"ai_history_write_failed" = "Couldn’t save chat history. Check available storage and try again.";
+"ai_trash_confirm" = "Move “%1$s” to Trash? This will stop any answer in progress.";
+"ai_choose_model" = "Choose model";
+"ai_interrupted" = "Answer interrupted";
+"ai_capture_failed" = "Couldn’t capture the page. Try again.";
 "ai_new_chat" = "New chat";
 "ai_no_sessions" = "No chats yet";
 "ai_empty_title" = "Connect an AI model";
@@ -649,7 +655,7 @@
 "ai_provider_name_hint" = "Shown in the model menu, e.g. DeepSeek";
 "ai_provider_done" = "Done";
 "ai_provider_delete" = "Delete provider";
-"ai_provider_delete_confirm" = "Delete this provider? Chats using it will switch to another model.";
+"ai_provider_delete_confirm" = "Delete this provider? You’ll need to choose a model before continuing its chats.";
 "ai_provider_delete_do" = "Delete";
 "ai_provider_models_count" = "%1$d models";
 "ai_provider_models_one" = "1 model";
@@ -678,7 +684,7 @@
 "ai_model_chip" = "Model and thinking";
 "ai_model_remove" = "Remove %1$s";
 "ai_settings_new_chat" = "Default model & thinking";
-"ai_settings_new_chat_note" = "Used for your next message; you can switch any time from the chat bar.";
+"ai_settings_new_chat_note" = "Applies to new chats. Choose a different model in the chat bar.";
 "ai_default_model" = "Default model";
 "ai_thinking_default" = "Default thinking depth";
 "ai_thinking_menu_note" = "Applies from the next message.";

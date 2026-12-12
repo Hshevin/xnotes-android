@@ -1241,6 +1241,18 @@ private fun AiProviderEditorDialog(
 
     val presets = remember { AiProviderPresets.presets() }
 
+    fun changeServer(next: AiProviderConfig) {
+        if (!sameAiServer(provider.baseUrl, next.baseUrl)) {
+            apiKey = ""
+            showKey = false
+            fetchCall?.cancel()
+            fetchCall = null
+            fetchedModels = null
+            controller.clearTestMessage()
+        }
+        provider = next
+    }
+
     fun setChatModels(list: List<String>): Boolean {
         val clean = list.map(String::trim).filter(String::isNotEmpty).distinct()
         if (clean.size > IosAiDefaults.MAX_MODELS && clean.size > provider.modelChoices.size) {
@@ -1302,14 +1314,14 @@ private fun AiProviderEditorDialog(
                 val chosen = preset.baseUrl.trimEnd('/') == provider.baseUrl.trim().trimEnd('/')
                 AiSelectListRow(preset.name, chosen, palette) {
                     val keepCustomName = provider.name.isNotBlank() && presets.none { it.name == provider.name.trim() }
-                    provider = provider.copy(
+                    changeServer(provider.copy(
                         name = if (keepCustomName) provider.name else preset.name,
                         protocol = preset.protocol,
                         baseUrl = preset.baseUrl,
                         thinkingFormat = preset.thinkingFormat,
                         models = provider.modelChoices.ifEmpty { preset.models },
                         defaultModel = provider.defaultModel.ifBlank { preset.defaultModel },
-                    )
+                    ))
                     presetPickerOpen = false
                 }
             }
@@ -1439,7 +1451,7 @@ private fun AiProviderEditorDialog(
                     AiTextFieldBox(
                         label = text("ai_base_url"),
                         value = provider.baseUrl,
-                        onValueChange = { provider = provider.copy(baseUrl = it) },
+                        onValueChange = { changeServer(provider.copy(baseUrl = it)) },
                         placeholder = "https://api.openai.com/v1",
                         palette = palette,
                     )

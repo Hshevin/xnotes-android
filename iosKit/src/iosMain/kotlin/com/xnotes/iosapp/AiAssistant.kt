@@ -73,30 +73,85 @@ internal val sharedAiController: AiController by lazy {
     )
 }
 
+internal fun sameAiServer(old: String, next: String): Boolean {
+    val origin = IosAiConfigFile.origin(old) ?: return false
+    return origin == IosAiConfigFile.origin(next)
+}
+
+internal fun interface ChatStream {
+    fun stream(
+        provider: AiProviderConfig, apiKey: String, model: String, systemPrompt: String,
+        messages: List<AiRequestMessage>, thinkingEffort: String, maxTokens: Int,
+        onEvent: (AiStreamEvent) -> Unit,
+    ): AiCallHandle
+}
+
 internal class AiController(
     val store: IosAiStore,
     private val client: IosAiClient = IosAiClient(),
+    private val chat: ChatStream = ChatStream(client::stream),
+    private val trashDays: () -> Int = { AppPreferences.trashDays },
     private val dispatchMain: (() -> Unit) -> Unit = { block -> NSOperationQueue.mainQueue.addOperationWithBlock(block) },
 ) {
     var settings by mutableStateOf(store.loadSettings()); private set
-    var sessions by mutableStateOf(store.loadSessions()); private set
-    var activeSessionId by mutableStateOf<String?>(sessions.firstOrNull()?.id); private set
-    var streaming by mutableStateOf(false); private set
-    var liveText by mutableStateOf(""); private set
-    var liveReasoning by mutableStateOf(""); private set
-    var liveError by mutableStateOf<String?>(null); private set
+    private class Generation {
+        var call: AiCallHandle? = null
+        var text by mutableStateOf("")
+        var reasoning by mutableStateOf("")
+    }
+
+    private val runs = mutableStateMapOf<String, Generation>()
+    private val drafts = mutableStateMapOf<String, String>()
+    private val images = mutableStateMapOf<String, List<AiAttachment>>()
+    private val errors = mutableStateMapOf<String, String>()
+    private var history by mutableStateOf(store.loadSessions())
+    private var blank by mutableStateOf(emptySession())
+    val sessions get() = history.filter { it.trashedAt == 0L }
+    val trash get() = history.filter { it.trashedAt != 0L }.sortedByDescending { it.trashedAt }
+    var activeSessionId by mutableStateOf(sessions.firstOrNull { it.turns.isNotEmpty() }?.id ?: blank.id)
+        private set
+    val activeSession get() = sessions.firstOrNull { it.id == activeSessionId } ?: blank
+    val streaming get() = runs.containsKey(activeSessionId)
+    val liveText get() = runs[activeSessionId]?.text.orEmpty()
+    val liveReasoning get() = runs[activeSessionId]?.reasoning.orEmpty()
+    private var writeFailed by mutableStateOf(false)
+    val historyNotice get() = when {
+        writeFailed -> text("ai_history_write_failed")
+        store.damagedHistory -> text("ai_history_damaged")
+        else -> null
+    }
+    val liveError get() = errors[activeSessionId]
+    var draft: String
+        get() = drafts[activeSessionId].orEmpty()
+        set(value) { drafts[activeSessionId] = value }
+    val attachments get() = images[activeSessionId].orEmpty()
+
+    init {
+        val restored = history.filter { it.turns.isNotEmpty() }.map { session ->
+            if (!session.generating) session else session.copy(
+                generating = false,
+                turns = session.turns + interruptedTurn(),
+            )
+        }
+        if (restored != history) persist(restored, keepInMemory = true)
+        purgeExpired()
+    }
+
     var testing by mutableStateOf(false); private set
     var testMessage by mutableStateOf<String?>(null); private set
 
-    private var activeCall: AiCallHandle? = null
     private var testCall: AiCallHandle? = null
-
-    val activeSession: AiChatSession?
-        get() = sessions.firstOrNull { it.id == activeSessionId }
 
     private fun nowMs(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
 
     fun keyFor(providerId: String): String = store.keys.get(providerId).orEmpty()
+
+    internal fun keyForRequest(config: AiProviderConfig, input: String): String {
+        val key = input.trim()
+        val previous = settings.providerOf(config.id) ?: return key
+        if (key.isEmpty() || sameAiServer(previous.baseUrl, config.baseUrl)) return key
+        return key.takeUnless { it == keyFor(config.id) }.orEmpty()
+    }
 
     fun saveProvider(config: AiProviderConfig, apiKey: String, clearKeyWhenBlank: Boolean = false) {
         val cleanModels = config.models.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -109,10 +164,12 @@ internal class AiController(
             defaultModel = resolvedDefault,
             imageModels = cleanImages,
         )
-        val trimmedKey = apiKey.trim()
+        val previous = settings.providerOf(normalized.id)
+        val changed = previous != null && !sameAiServer(previous.baseUrl, normalized.baseUrl)
+        val trimmedKey = keyForRequest(normalized, apiKey)
         if (trimmedKey.isNotEmpty()) {
             store.keys.set(normalized.id, trimmedKey)
-        } else if (clearKeyWhenBlank) {
+        } else if (clearKeyWhenBlank || changed) {
             store.keys.delete(normalized.id)
         }
         val existing = settings.providers.indexOfFirst { it.id == normalized.id }
@@ -194,11 +251,10 @@ internal class AiController(
     }
 
     fun clearAllSettings() {
-        stop()
         store.clearAll()
         settings = store.loadSettings()
         testMessage = null
-        liveError = null
+        errors.clear()
     }
 
     fun clearTestMessage() {
@@ -219,7 +275,7 @@ internal class AiController(
         apiKey: String,
         onResult: (Result<List<String>>) -> Unit,
     ): AiCallHandle {
-        val key = apiKey.ifBlank { keyFor(config.id) }
+        val key = keyForRequest(config, apiKey)
         return client.fetchModels(config, key) { result ->
             dispatchMain { onResult(result) }
         }
@@ -227,7 +283,7 @@ internal class AiController(
 
     fun testConnection(config: AiProviderConfig, apiKey: String) {
         testCall?.cancel()
-        val key = apiKey.ifBlank { keyFor(config.id) }
+        val key = keyForRequest(config, apiKey)
         val model = config.defaultModel.ifBlank { config.models.firstOrNull().orEmpty() }
         testing = true
         testMessage = null
@@ -240,82 +296,126 @@ internal class AiController(
         }
     }
 
-    fun newSession(): AiChatSession {
-        stop()
+    private fun emptySession(): AiChatSession {
         val now = nowMs()
-        val created = AiChatSession(
-            id = Uuids.random(),
-            title = text("ai_new_chat"),
-            createdAtMs = now,
-            updatedAtMs = now,
-            turns = emptyList(),
-        )
-        sessions = listOf(created) + sessions
-        activeSessionId = created.id
-        liveError = null
-        store.saveSessions(sessions)
-        return created
+        return AiChatSession(Uuids.random(), text("ai_new_chat"), now, now)
+    }
+
+    private fun clearDraft(id: String) {
+        drafts.remove(id)
+        images.remove(id)
+        errors.remove(id)
+    }
+
+    fun discardEmptyDraft() {
+        if (activeSessionId == blank.id && !streaming) {
+            clearDraft(blank.id)
+            blank = emptySession()
+            activeSessionId = blank.id
+        }
+    }
+
+    fun newSession(): AiChatSession {
+        clearDraft(blank.id)
+        blank = emptySession()
+        activeSessionId = blank.id
+        return blank
     }
 
     fun selectSession(id: String) {
-        if (streaming) stop()
+        if (sessions.none { it.id == id }) return
+        if (activeSessionId == blank.id) clearDraft(blank.id)
         activeSessionId = id
-        liveError = null
     }
 
-    fun deleteSession(id: String) {
-        if (activeSessionId == id && streaming) stop()
-        sessions = sessions.filterNot { it.id == id }
-        if (activeSessionId == id) activeSessionId = sessions.firstOrNull()?.id
-        store.saveSessions(sessions)
+    fun attach(id: String, attachment: AiAttachment) {
+        if (id == activeSessionId) images[id] = attachments + attachment
     }
 
-    fun clearActiveSession() {
-        val current = activeSession ?: return
-        if (streaming) stop()
-        updateSession(current.copy(turns = emptyList(), updatedAtMs = nowMs()))
-        liveError = null
+    fun removeAttachment(index: Int) {
+        images[activeSessionId] = attachments.filterIndexed { i, _ -> i != index }
+    }
+
+    fun purgeExpired() {
+        val days = trashDays()
+        if (days < 0) return
+        val cutoff = nowMs() - days * 86_400_000L
+        val kept = history.filter { it.trashedAt == 0L || it.trashedAt > cutoff }
+        if (kept.size != history.size) persist(kept)
+    }
+
+    fun deleteSession(id: String, expectedTrashedAt: Long = 0L) {
+        val current = history.firstOrNull { it.id == id && it.trashedAt == expectedTrashedAt } ?: return
+        val next = history.filterNot { it.id == id }.toMutableList()
+        if (current.trashedAt == 0L && trashDays() != 0) {
+            val run = runs[id]
+            next += current.copy(trashedAt = nowMs(), generating = false,
+                turns = if (run == null) current.turns else current.turns + interruptedTurn(run))
+        }
+        if (!persist(next)) return
+        runs.remove(id)?.call?.cancel()
+        clearDraft(id)
+        if (activeSessionId == id) activeSessionId = sessions.firstOrNull()?.id ?: blank.id
+    }
+
+    fun restoreSession(id: String) {
+        val session = trash.firstOrNull { it.id == id } ?: return
+        if (updateSession(session.copy(trashedAt = 0))) selectSession(id)
+    }
+
+    // Old histories have no reliable provider identity. They require an explicit model choice.
+    val chatProvider: AiProviderConfig?
+        get() {
+            val chat = activeSession
+            if (chat.turns.isEmpty() && chat.providerId.isEmpty()) {
+                return settings.withValidDefault().activeProvider()?.takeIf { it.modelChoices.isNotEmpty() }
+            }
+            return settings.providerOf(chat.providerId)?.takeIf {
+                it.baseUrl.trimEnd('/') == chat.endpoint && chat.model in it.modelChoices
+            }
+        }
+    val chatModel get() = chatProvider?.let { provider ->
+        activeSession.model.ifBlank { settings.activeModel.takeIf { it in provider.modelChoices } ?: provider.defaultModel }
+    }.orEmpty()
+    val chatEffort get() = if (activeSession.providerId.isBlank()) settings.thinkingEffort else activeSession.thinkingEffort
+
+    fun chooseModel(id: String, model: String, effort: String = chatEffort) {
+        val provider = settings.providerOf(id)?.takeIf { model in it.modelChoices } ?: return
+        val updated = activeSession.copy(providerId = id, endpoint = provider.baseUrl.trimEnd('/'), model = model,
+            thinkingEffort = IosAiThinking.normalizeEffort(effort, provider.availableEfforts(model)))
+        if (updated.turns.isEmpty()) blank = updated else if (!updateSession(updated)) return
+        errors.remove(updated.id)
     }
 
     fun send(prompt: String, attachments: List<AiAttachment> = emptyList()): Boolean {
         if (streaming) return false
         val trimmed = prompt.trim()
         if (trimmed.isEmpty() && attachments.isEmpty()) return false
-        val provider = settings.activeProvider() ?: run {
-            liveError = text("ai_need_provider")
+        val session = activeSession
+        val id = session.id
+        val provider = chatProvider
+        val model = chatModel
+        if (provider == null || model.isBlank()) {
+            errors[id] = text(if (settings.providers.isEmpty()) "ai_need_provider" else "ai_need_model")
             return false
         }
-        val model = settings.resolvedModel().ifBlank { provider.models.firstOrNull().orEmpty() }
-        if (model.isBlank()) {
-            liveError = text("ai_need_model")
+        val key = keyFor(provider.id)
+        if (key.isBlank()) {
+            errors[id] = text("ai_need_key")
             return false
         }
-        val apiKey = keyFor(provider.id)
-        if (apiKey.isBlank()) {
-            liveError = text("ai_need_key")
-            return false
-        }
-
-        val session = activeSession ?: newSession()
         val now = nowMs()
-        val userTurn = AiTurn(
-            id = Uuids.random(),
-            role = "user",
-            text = trimmed,
-            imageCount = attachments.size,
-            createdAtMs = now,
-        )
-        val autoTitle = if (session.turns.isEmpty() && trimmed.isNotEmpty()) {
-            trimmed.replace('\n', ' ').take(28)
-        } else session.title
+        val question = AiTurn(Uuids.random(), "user", trimmed, imageCount = attachments.size, createdAtMs = now)
         val updated = session.copy(
-            title = autoTitle,
-            updatedAtMs = now,
-            turns = session.turns + userTurn,
+            providerId = provider.id, endpoint = provider.baseUrl.trimEnd('/'), model = model,
+            thinkingEffort = chatEffort, generating = true,
+            title = if (session.turns.isEmpty() && trimmed.isNotEmpty()) trimmed.replace('\n', ' ').take(28) else session.title,
+            updatedAtMs = now, turns = session.turns + question,
         )
-        updateSession(updated)
-
-        val requestMessages = buildList {
+        if (!updateSession(updated)) return false
+        if (id == blank.id) blank = emptySession()
+        clearDraft(id)
+        val messages = buildList {
             for (turn in session.turns) {
                 if (turn.error == null && (turn.text.isNotEmpty() || turn.role == "user")) {
                     add(AiRequestMessage(role = turn.role, text = turn.text))
@@ -323,110 +423,55 @@ internal class AiController(
             }
             add(AiRequestMessage(role = "user", text = trimmed, attachments = attachments))
         }
-
-        streaming = true
-        liveText = ""
-        liveReasoning = ""
-        liveError = null
-
-        val targetSessionId = updated.id
-        val effectiveMaxTokens = settings.maxTokens.takeIf { it > 0 } ?: provider.maxTokens
-        activeCall = client.stream(
-            provider = provider,
-            apiKey = apiKey,
-            model = model,
-            systemPrompt = settings.systemPrompt,
-            messages = requestMessages,
-            thinkingEffort = settings.thinkingEffort,
-            maxTokens = effectiveMaxTokens,
+        val run = Generation()
+        runs[id] = run
+        run.call = chat.stream(
+            provider = provider, apiKey = key, model = model, systemPrompt = settings.systemPrompt,
+            messages = messages, thinkingEffort = updated.thinkingEffort,
+            maxTokens = settings.maxTokens.takeIf { it > 0 } ?: provider.maxTokens,
         ) { event ->
             dispatchMain {
+                if (runs[id] !== run) return@dispatchMain
                 when (event) {
-                    is AiStreamEvent.TextDelta -> liveText += event.delta
-                    is AiStreamEvent.ReasoningDelta -> liveReasoning += event.delta
-                    is AiStreamEvent.Done -> {
-                        val finalText = liveText
-                        val finalReasoning = liveReasoning
-                        streaming = false
-                        activeCall = null
-                        liveText = ""
-                        liveReasoning = ""
-                        appendAssistantTurn(
-                            sessionId = targetSessionId,
-                            text = finalText,
-                            reasoning = finalReasoning,
-                            usage = event.usage,
-                            error = null,
-                        )
-                    }
-                    is AiStreamEvent.Failed -> {
-                        val partialText = liveText
-                        val partialReasoning = liveReasoning
-                        val friendly = humanizeError(event.httpStatus, event.message)
-                        streaming = false
-                        activeCall = null
-                        liveText = ""
-                        liveReasoning = ""
-                        liveError = friendly
-                        appendAssistantTurn(
-                            sessionId = targetSessionId,
-                            text = partialText,
-                            reasoning = partialReasoning,
-                            usage = null,
-                            error = friendly,
-                        )
-                    }
+                    is AiStreamEvent.TextDelta -> run.text += event.delta
+                    is AiStreamEvent.ReasoningDelta -> run.reasoning += event.delta
+                    is AiStreamEvent.Done -> finish(id, AiTurn(Uuids.random(), "assistant", run.text,
+                        reasoning = run.reasoning, usage = event.usage, createdAtMs = nowMs()))
+                    is AiStreamEvent.Failed -> finish(id, AiTurn(Uuids.random(), "assistant", run.text,
+                        reasoning = run.reasoning, error = humanizeError(event.httpStatus, event.message), createdAtMs = nowMs()))
                 }
             }
         }
         return true
     }
 
+    private fun interruptedTurn(run: Generation? = null) = AiTurn(
+        Uuids.random(), "assistant", run?.text.orEmpty(), reasoning = run?.reasoning.orEmpty(),
+        error = "ai_interrupted", createdAtMs = nowMs(),
+    )
+
     fun stop() {
-        if (!streaming) return
-        val call = activeCall
-        activeCall = null
-        call?.cancel()
-        val partialText = liveText
-        val partialReasoning = liveReasoning
-        streaming = false
-        liveText = ""
-        liveReasoning = ""
-        val sid = activeSessionId
-        if (sid != null && (partialText.isNotBlank() || partialReasoning.isNotBlank())) {
-            appendAssistantTurn(sid, partialText, partialReasoning, usage = null, error = null)
-        }
+        val id = activeSessionId
+        val run = runs[id] ?: return
+        finish(id, interruptedTurn(run))
+        run.call?.cancel()
     }
 
-    private fun appendAssistantTurn(
-        sessionId: String,
-        text: String,
-        reasoning: String,
-        usage: AiUsage?,
-        error: String?,
-    ) {
-        val current = sessions.firstOrNull { it.id == sessionId } ?: return
-        val turn = AiTurn(
-            id = Uuids.random(),
-            role = "assistant",
-            text = text,
-            reasoning = reasoning,
-            usage = usage,
-            error = error,
-            createdAtMs = nowMs(),
-        )
-        updateSession(current.copy(updatedAtMs = nowMs(), turns = current.turns + turn))
+    private fun finish(id: String, answer: AiTurn) {
+        runs.remove(id)
+        val current = sessions.firstOrNull { it.id == id } ?: return
+        updateSession(current.copy(updatedAtMs = nowMs(), generating = false, turns = current.turns + answer),
+            keepInMemory = true)
     }
 
-    private fun updateSession(updated: AiChatSession) {
-        val idx = sessions.indexOfFirst { it.id == updated.id }
-        val next = if (idx >= 0) {
-            sessions.toMutableList().apply { this[idx] = updated }
-        } else {
-            listOf(updated) + sessions
-        }
-        sessions = next.sortedByDescending { it.updatedAtMs }
-        store.saveSessions(sessions)
+    private fun updateSession(updated: AiChatSession, keepInMemory: Boolean = false): Boolean =
+        persist(history.filterNot { it.id == updated.id } + updated, keepInMemory)
+
+    private fun persist(next: List<AiChatSession>, keepInMemory: Boolean = false): Boolean {
+        val ordered = next.sortedByDescending { it.updatedAtMs }
+        writeFailed = runCatching { store.saveSessions(ordered) }.isFailure
+        if (!writeFailed || keepInMemory) history = ordered
+        return !writeFailed
     }
 }
 
@@ -439,6 +484,8 @@ internal fun HomeAiPane(
 ) {
     val palette = ToolbarPalette.forTheme(dark)
     val hp = LocalHome.current
+    LaunchedEffect(AppPreferences.trashDays) { controller.purgeExpired() }
+    DisposableEffect(controller) { onDispose { controller.discardEmptyDraft() } }
     var showSettings by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(hp.backdrop)) {
@@ -487,8 +534,6 @@ internal fun HomeAiPane(
                 AiChatArea(
                     controller = controller,
                     palette = palette,
-                    attachments = emptyList(),
-                    onRemoveAttachment = {},
                     onAttachPage = null,
                     onOpenSettings = { showSettings = true },
                     onCopyNotice = { state.say(text("copied")) },
@@ -510,16 +555,11 @@ internal fun EditorAiOverlay(
     if (!editor.aiOpen) return
     val palette = ToolbarPalette.forTheme(dark)
     var showSettings by remember { mutableStateOf(false) }
-    var attachments by remember { mutableStateOf(emptyList<AiAttachment>()) }
-
-    LaunchedEffect(editor.pendingAiAttachment) {
-        val pending = editor.pendingAiAttachment ?: return@LaunchedEffect
-        editor.pendingAiAttachment = null
-        attachments = attachments + AiAttachment(
-            mimeType = pending.first,
-            base64Data = pending.second,
-            label = text("ai_screenshot_tag"),
-        )
+    DisposableEffect(editor, controller) {
+        onDispose {
+            editor.screenshotSession = null
+            controller.discardEmptyDraft()
+        }
     }
 
     val shape = RoundedCornerShape(Space.s12)
@@ -550,7 +590,7 @@ internal fun EditorAiOverlay(
             )
             Spacer(Modifier.width(Space.s4))
             BasicText(
-                if (showSettings) text("ai_settings") else controller.activeSession?.title?.ifBlank { text("ai_label") } ?: text("ai_label"),
+                if (showSettings) text("ai_settings") else controller.activeSession.title.ifBlank { text("ai_label") },
                 Modifier.weight(1f).semantics { heading() },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -558,9 +598,11 @@ internal fun EditorAiOverlay(
             )
             if (!editor.effectiveReadOnly) {
                 AiIconAction(XnotesIcons.scissors, text("screenshot"), palette) {
-                    editor.aiCollapsed = true
-                    editor.aiAwaitingScreenshot = true
                     editor.select(com.xnotes.core.tools.Tool.SCREENSHOT)
+                    if (editor.tool == com.xnotes.core.tools.Tool.SCREENSHOT) {
+                        editor.screenshotSession = controller.activeSessionId
+                        editor.aiCollapsed = true
+                    }
                 }
             }
             if (!showSettings) {
@@ -586,7 +628,7 @@ internal fun EditorAiOverlay(
             AiIconAction(XnotesIcons.close, text("close"), palette) {
                 editor.aiOpen = false
                 editor.aiCollapsed = false
-                editor.aiAwaitingScreenshot = false
+                editor.screenshotSession = null
             }
         }
         if (collapsed) return
@@ -602,23 +644,20 @@ internal fun EditorAiOverlay(
             AiChatArea(
                 controller = controller,
                 palette = palette,
-                attachments = attachments,
-                onRemoveAttachment = { idx -> attachments = attachments.filterIndexed { i, _ -> i != idx } },
                 onAttachPage = editor.captureCurrentPageForAi?.let { cap ->
                     {
                         val b64 = cap()
                         if (b64 != null) {
-                            attachments = attachments + AiAttachment(
+                            controller.attach(controller.activeSessionId, AiAttachment(
                                 mimeType = "image/png",
                                 base64Data = b64,
                                 label = text("ai_page_tag"),
-                            )
-                        }
+                            ))
+                        } else editor.notice = text("ai_capture_failed")
                     }
                 },
                 attachPageLabelKey = if (editor.session.canvas != null) "ai_attach_view" else "ai_attach_page",
                 inDocument = true,
-                onSentClearAttachments = { attachments = emptyList() },
                 onOpenSettings = { showSettings = true },
                 onCopyNotice = { editor.notice = text("copied") },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -633,15 +672,33 @@ private fun AiSessionList(
     palette: ToolbarPalette,
     modifier: Modifier = Modifier,
 ) {
-    val sessions = controller.sessions
+    var showTrash by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<AiChatSession?>(null) }
+    deleting?.let { chat ->
+        val permanent = chat.trashedAt != 0L || AppPreferences.trashDays == 0
+        val action = text(if (permanent) "delete_permanently" else "move_to_trash")
+        com.xnotes.iosapp.home.ConfirmDialog(
+            title = action,
+            body = fmt(if (permanent) "delete_permanently_body" else "ai_trash_confirm", chat.title),
+            confirm = action,
+            onConfirm = { controller.deleteSession(chat.id, chat.trashedAt); deleting = null },
+            onDismiss = { deleting = null },
+        )
+    }
+    val sessions = if (showTrash) controller.trash else controller.sessions
     LazyColumn(
         modifier.padding(Space.s8),
         verticalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
+        if (showTrash || controller.trash.isNotEmpty()) item {
+            AiCompactPill(text(if (showTrash) "ai_back_to_chat" else "trash"), palette, active = showTrash) {
+                showTrash = !showTrash
+            }
+        }
         if (sessions.isEmpty()) {
             item {
                 BasicText(
-                    text("ai_no_sessions"),
+                    text(if (showTrash) "trash_empty" else "ai_no_sessions"),
                     Modifier.padding(Space.s12),
                     style = TextStyle(color = palette.secondary, fontSize = TextSize.body),
                 )
@@ -656,7 +713,7 @@ private fun AiSessionList(
                     .heightIn(min = MinTouchTarget)
                     .clip(shape)
                     .background(if (chosen) palette.selectionBackground else Color.Transparent)
-                    .clickable(role = Role.Button) { controller.selectSession(session.id) }
+                    .clickable(enabled = !showTrash, role = Role.Button) { controller.selectSession(session.id) }
                     .semantics { selected = chosen }
                     .padding(start = Space.s12, end = Space.s4),
                 verticalAlignment = Alignment.CenterVertically,
@@ -672,11 +729,17 @@ private fun AiSessionList(
                         fontWeight = if (chosen) FontWeight.Medium else FontWeight.Normal,
                     ),
                 )
+                if (showTrash) {
+                    AiCompactPill(text("restore"), palette) {
+                        controller.restoreSession(session.id)
+                        showTrash = false
+                    }
+                }
                 Box(
                     Modifier
                         .size(MinTouchTarget)
                         .clip(RoundedCornerShape(Space.s6))
-                        .clickable(role = Role.Button) { controller.deleteSession(session.id) },
+                        .clickable(role = Role.Button) { deleting = session },
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
@@ -695,23 +758,22 @@ private fun AiSessionList(
 private fun AiChatArea(
     controller: AiController,
     palette: ToolbarPalette,
-    attachments: List<AiAttachment>,
-    onRemoveAttachment: (Int) -> Unit,
     onAttachPage: (() -> Unit)?,
     attachPageLabelKey: String = "ai_attach_page",
     inDocument: Boolean = false,
-    onSentClearAttachments: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onCopyNotice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val provider = controller.settings.activeProvider()
-    val turns = controller.activeSession?.turns.orEmpty()
+    val provider = controller.chatProvider
+    val configured = controller.settings.providers.any { it.modelChoices.isNotEmpty() }
+    val turns = controller.activeSession.turns
     val listState = rememberLazyListState()
-    var draft by remember { mutableStateOf("") }
-    var modelMenuOpen by remember { mutableStateOf(false) }
+    val draft = controller.draft
+    val attachments = controller.attachments
+    var modelMenuOpen by remember(controller.activeSessionId) { mutableStateOf(false) }
 
-    LaunchedEffect(turns.size, controller.liveText.length) {
+    LaunchedEffect(controller.activeSessionId, turns.size, controller.liveText.length) {
         val total = turns.size + if (controller.streaming) 1 else 0
         if (total > 0) runCatching { listState.scrollToItem(total - 1) }
     }
@@ -730,7 +792,7 @@ private fun AiChatArea(
 
     Column(modifier) {
         // Messages list
-        if (provider == null) {
+        if (!configured && turns.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(Space.s24), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s12)) {
                     BasicText(
@@ -783,7 +845,7 @@ private fun AiChatArea(
         }
 
         // Error banner
-        controller.liveError?.let { err ->
+        listOfNotNull(controller.historyNotice, controller.liveError).forEach { err ->
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -797,7 +859,7 @@ private fun AiChatArea(
         }
 
         // Pending image attachments row
-        if (provider != null && attachments.isNotEmpty()) {
+        if (attachments.isNotEmpty()) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -831,7 +893,7 @@ private fun AiChatArea(
                             style = TextStyle(color = palette.text, fontSize = TextSize.label),
                         )
                         Box(
-                            Modifier.size(32.dp).clickable(role = Role.Button) { onRemoveAttachment(idx) },
+                            Modifier.size(32.dp).clickable(role = Role.Button) { controller.removeAttachment(idx) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
@@ -846,7 +908,7 @@ private fun AiChatArea(
             }
         }
 
-        if (provider == null) return
+        if (!configured && turns.isEmpty()) return
         Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
 
         // Android-style two-part composer card: text input on top, action row (attach / model pill / send) below
@@ -874,7 +936,7 @@ private fun AiChatArea(
                 }
                 BasicTextField(
                     value = draft,
-                    onValueChange = { draft = it },
+                    onValueChange = { controller.draft = it },
                     modifier = Modifier.fillMaxWidth(),
                     textStyle = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge),
                     cursorBrush = SolidColor(palette.text),
@@ -893,16 +955,11 @@ private fun AiChatArea(
                         onClick = onAttachPage,
                     )
                 }
-                val modelLabel = remember(controller.settings) {
-                    val s = controller.settings
-                    val p = s.activeProvider()
-                    val m = s.resolvedModel().ifBlank { text("ai_settings_no_model") }
-                    listOfNotNull(
-                        p?.label?.takeIf { s.providers.size > 1 },
-                        m,
-                        s.thinkingEffort.takeIf { it.isNotEmpty() }?.let(::aiEffortLabel),
-                    ).joinToString(" · ")
-                }
+                val modelLabel = if (provider == null) text("ai_choose_model") else listOfNotNull(
+                    provider.label.takeIf { controller.settings.providers.size > 1 },
+                    controller.chatModel,
+                    controller.chatEffort.takeIf { it.isNotEmpty() }?.let(::aiEffortLabel),
+                ).joinToString(" · ")
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     AiCompactPill(
                         label = modelLabel,
@@ -919,9 +976,10 @@ private fun AiChatArea(
                 ) {
                     if (controller.streaming) {
                         controller.stop()
-                    } else if (controller.send(draft, attachments)) {
-                        draft = ""
-                        onSentClearAttachments()
+                    } else if (provider == null) {
+                        modelMenuOpen = true
+                    } else {
+                        controller.send(draft, attachments)
                     }
                 }
             }
@@ -988,9 +1046,9 @@ private fun AiModelQuickPickerDialog(
                 style = TextStyle(color = palette.secondary, fontSize = TextSize.label, fontWeight = FontWeight.Medium),
             )
             for (m in matches) {
-                val active = p.id == settings.activeProviderId && m == settings.resolvedModel()
+                val active = p.id == controller.chatProvider?.id && m == controller.chatModel
                 AiSelectListRow(m, active, palette) {
-                    controller.selectProvider(p.id, m)
+                    controller.chooseModel(p.id, m)
                     onDismiss()
                 }
             }
@@ -1010,13 +1068,13 @@ private fun AiModelQuickPickerDialog(
             Modifier.padding(horizontal = Space.s4, vertical = Space.s4),
             style = TextStyle(color = palette.secondary, fontSize = TextSize.label, fontWeight = FontWeight.Medium),
         )
-        val efforts = settings.availableEfforts()
+        val efforts = controller.chatProvider?.availableEfforts(controller.chatModel) ?: listOf("")
         AiSegmentedBar(
             options = efforts.map { it to aiEffortLabel(it) },
-            selected = settings.thinkingEffort,
+            selected = controller.chatEffort,
             palette = palette,
             modifier = Modifier.fillMaxWidth(),
-        ) { controller.setThinkingEffort(it) }
+        ) { effort -> controller.chatProvider?.let { controller.chooseModel(it.id, controller.chatModel, effort) } }
         BasicText(
             text("ai_thinking_menu_note"),
             Modifier.padding(horizontal = Space.s4, vertical = Space.s6),
@@ -1124,7 +1182,7 @@ private fun AiTurnBubble(
             }
             if (!isUser && turn.error != null) {
                 BasicText(
-                    turn.error.orEmpty(),
+                    if (turn.error == "ai_interrupted") text("ai_interrupted") else turn.error.orEmpty(),
                     style = TextStyle(color = palette.secondary, fontSize = TextSize.body),
                 )
             }

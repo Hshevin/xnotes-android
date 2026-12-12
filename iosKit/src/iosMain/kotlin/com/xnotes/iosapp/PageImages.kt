@@ -21,6 +21,9 @@ import kotlin.math.roundToInt
 internal val black = Rgba(0, 0, 0)
 internal val white = Rgba(255, 255, 255)
 
+internal fun pageNightInk(dark: Boolean, paper: Rgba, pdf: Boolean, filter: IosPdfColorFilter): Boolean =
+    if (pdf) filter.lightensBlack else NightInk.enabled(dark, paper)
+
 internal fun resolvedPdfColorFilter(preset: String = AppPreferences.pdfFilterPreset): IosPdfColorFilter = when (preset) {
     IosPreferencesState.PDF_FILTER_DARK_INVERT -> IosPdfColorFilter.DARK_INVERT
     IosPreferencesState.PDF_FILTER_SEPIA -> IosPdfColorFilter.SEPIA_WARM
@@ -124,7 +127,7 @@ internal class PageImages(
             surface.fill(if (upper == true) Rgba(0, 0, 0, 0) else paper)
             val raw = surface.renderer()
             val filter = filterProvider()
-            val night = NightInk.enabled(dark, paper, page.pdfPage != null) || (page.pdfPage != null && filter.lightensBlack)
+            val night = pageNightInk(dark, paper, page.pdfPage != null, filter)
             val renderer = if (night) NightInkRenderer(raw) else raw
             renderer.scale(scale, scale)
             renderer.translate(-cover.x, -cover.y)
@@ -177,7 +180,7 @@ internal class PageImages(
             surface.fill(paper)
             val raw = surface.renderer()
             val filter = filterProvider()
-            val night = NightInk.enabled(dark, paper, page.pdfPage != null) || (page.pdfPage != null && filter.lightensBlack)
+            val night = pageNightInk(dark, paper, page.pdfPage != null, filter)
             val renderer = if (night) NightInkRenderer(raw) else raw
             renderer.scale(spec.pixelWidth / clip.w, spec.pixelHeight / clip.h)
             renderer.translate(-clip.x, -clip.y)

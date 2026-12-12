@@ -159,6 +159,8 @@ object IosAiConfigFile {
         return result
     }
 
+    fun origin(url: String): String? = parseEndpointIdentity(url)?.first
+
     private fun parseEndpointIdentity(rawUrl: String): Pair<String, String>? {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return null
@@ -175,7 +177,7 @@ object IosAiConfigFile {
             if (':' in authority) authority.substringAfter(':').toIntOrNull() ?: defaultPort else defaultPort
         }
         val cleanPath = rawPath.trimEnd('/').removeSuffix("/chat/completions").removeSuffix("/responses")
-        return "${validated.host}:$port" to cleanPath
+        return "${validated.scheme}://${validated.host}:$port" to cleanPath
     }
 
     private fun jsonEquals(a: Any?, b: Any?): Boolean = when {
@@ -371,6 +373,10 @@ object IosAiConfigFile {
                     require('\n' !in importedKey && '\r' !in importedKey) {
                         "API key contains invalid characters"
                     }
+                    // A revealed export may still contain the old secret after its URL was edited.
+                    require(existing.providers.none { old ->
+                        origin(old.baseUrl) != origin(finalProvider.baseUrl) && existingKeys(old.id).trim() == importedKey
+                    }) { "API key belongs to a different server" }
                     keysToSave[id] = importedKey
                 }
             }

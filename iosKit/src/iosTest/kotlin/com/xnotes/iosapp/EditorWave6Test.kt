@@ -9,6 +9,7 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.model.*
 import com.xnotes.core.shapes.ShapeKind
+import com.xnotes.core.search.*
 import com.xnotes.core.tools.Tool
 import com.xnotes.format.CanvasCodec
 import com.xnotes.format.DocumentCodec
@@ -191,6 +192,22 @@ class EditorWave6Test {
         assertNull(img.part)
     }
 
+    @Test fun canvasCropUndoAndRedoRefreshHitTestingAcrossCells() {
+        val editor = openCanvas()
+        val canvas = editor.session.canvas!!
+        val image = ImageItem(ImageData(root / "image", 400, 100), Rect(-80.0, 20.0, 400.0, 100.0))
+        canvas.add(image)
+        val edge = Rect(-70.0, 40.0, 5.0, 5.0)
+        assertTrue(image in canvas.itemsIn(edge))
+        applyImageCrop(editor, image, 0.4, 0.0, 1.0, 1.0)
+        assertFalse(image in canvas.itemsIn(edge))
+        editor.replay(true)
+        assertTrue(image in canvas.itemsIn(edge))
+        editor.replay(false)
+        assertFalse(image in canvas.itemsIn(edge))
+        canvas.remove(image)
+    }
+
     @Test fun richTextFormattingControlsWork() {
         val editor = openNote(1)
         val doc = editor.session.note!!
@@ -202,6 +219,10 @@ class EditorWave6Test {
             surface.configure()
             assertTrue(surface.start(Pt(90.0, 90.0), true))
             surface.view.insertText("Hello")
+            editor.search.attachProviders(null) { images.flow(false) }
+            val para = doc.flow.paragraphs.indexOfFirst { it.runs.isNotEmpty() }
+            val hit = SearchHit(0, SearchTarget.Flow(para), SearchText.of("Hello"), 0, 5)
+            assertTrue(editor.search.rectsForHit(hit).any { it.w > 0 && it.h > 0 })
             surface.view.selectAll(null)
             surface.format("heading")
             assertEquals(1, doc.flow.paragraphs.first().headingLevel)

@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okio.Path
 import okio.Path.Companion.toPath
@@ -76,6 +77,10 @@ private fun DocumentsHome(sceneId: String) {
     var selected by remember { mutableStateOf<Path?>(null) }
     var initialPage by remember { mutableIntStateOf(0) }
     val created = remember { CreatedDocument() }
+    var incoming by remember { mutableStateOf<LiteOpen.Opened?>(null) }
+    var incomingSource by remember { mutableStateOf<Path?>(null) }
+    var openGeneration by remember { mutableLongStateOf(0L) }
+    var incomingFailed by remember { mutableStateOf(false) }
     var recovery by remember { mutableStateOf<LiteRecovery?>(null) }
     val now = { (NSDate().timeIntervalSince1970 * 1000).toLong() }
 
@@ -93,7 +98,7 @@ private fun DocumentsHome(sceneId: String) {
             val pending = runCatching { store.pendingRecoveries().map { it.original }.toSet() }.getOrDefault(emptySet())
             lastStore.load(sceneId, pending)
         }?.let { last ->
-            if (selected == null) {
+            if (selected == null && openGeneration == 0L) {
                 initialPage = last.pageIndex
                 selected = last.path
             }
@@ -110,31 +115,64 @@ private fun DocumentsHome(sceneId: String) {
     // Files opened from the iPadOS Files app or AirDrop.
     DisposableEffect(sceneId) {
         val unbindUrl = SceneUrlOpener.bind(sceneId) { url ->
+            val generation = ++openGeneration
+            incomingFailed = false
+            incoming?.session?.close()
+            incoming = null
+            val folder = home.current
+            val source = selected
             scope.launch {
-                val (target, opened) = withContext(Dispatchers.Default) { SceneUrlOpener.resolveIncomingUrl(url, home.current) }
-                if (target != null) {
-                    clearTrip()
-                    if (opened != null) created.adopt(opened)
-                    withContext(Dispatchers.Default) { runCatching { documentIndex.record(target) } }
-                    home.opened(target, now())
-                    initialPage = 0
-                    recovery = null
-                    selected = target
-                    ActiveDocuments.notifyChange()
-                } else {
-                    home.say(text("open_corrupt"))
-                }
+                var owned: LiteOpen.Opened? = null
+                var sameDocument = false
+                try {
+                    withContext(Dispatchers.Default) {
+                        val (target, opened) = SceneUrlOpener.resolveIncomingUrl(url, folder)
+                        owned = opened ?: target?.takeIf { it != source }?.let { store.open(it) as? LiteOpen.Opened }
+                        sameDocument = target == source && target != null
+                    }
+                    if (sameDocument || openGeneration != generation || selected != source) return@launch
+                    val ready = owned
+                    if (ready == null) {
+                        if (selected == null) home.say(text("open_corrupt")) else incomingFailed = true
+                    } else {
+                        incomingSource = source
+                        incoming = ready
+                        owned = null
+                    }
+                } finally { owned?.session?.close() }
             }
         }
         val center = NSNotificationCenter.defaultCenter
         val token = center.addObserverForName(UISceneDidActivateNotification, null, NSOperationQueue.mainQueue) { home.revision++ }
         onDispose {
             unbindUrl()
+            incoming?.session?.close()
             center.removeObserver(token)
             created.close()
         }
     }
 
+    fun finishIncoming(opened: LiteOpen.Opened, accept: Boolean) {
+        if (incoming !== opened) return
+        incoming = null
+        if (!accept || incomingSource != selected) {
+            opened.session.close()
+            return
+        }
+        val path = opened.session.path
+        created.adopt(opened)
+        clearTrip()
+        home.opened(path, now())
+        lastStore.save(sceneId, path, 0)
+        initialPage = 0
+        recovery = null
+        selected = path
+        ActiveDocuments.notifyChange()
+    }
+
+    LaunchedEffect(incoming, selected) {
+        incoming?.let { if (selected != incomingSource) finishIncoming(it, false) }
+    }
     selected?.let { path ->
         val mapRestoreForThisOpen = pendingMapReturn?.takeIf { it.canvasLocation == path.toString() }
         key(path, recovery) {
@@ -144,6 +182,10 @@ private fun DocumentsHome(sceneId: String) {
                 initialPage = initialPage,
                 recovery = recovery,
                 created = created,
+                incoming = incoming?.takeIf { incomingSource == path },
+                incomingFailed = incomingFailed,
+                clearIncomingFailure = { incomingFailed = false },
+                finishIncoming = ::finishIncoming,
                 lastStore = lastStore,
                 dark = dark,
                 background = background,
@@ -220,6 +262,9 @@ private fun DocumentsHome(sceneId: String) {
         }
         return
     }
+    LaunchedEffect(incoming) {
+        incoming?.let { if (selected == null) finishIncoming(it, true) }
+    }
     HomeScreen(
         state = home,
         dark = dark,
@@ -260,6 +305,10 @@ private fun Viewer(
     initialPage: Int,
     recovery: LiteRecovery?,
     created: CreatedDocument,
+    incoming: LiteOpen.Opened?,
+    incomingFailed: Boolean,
+    clearIncomingFailure: () -> Unit,
+    finishIncoming: (LiteOpen.Opened, Boolean) -> Unit,
     lastStore: LastPresentationStore,
     dark: Boolean,
     background: Color,
@@ -300,10 +349,7 @@ private fun Viewer(
             if (upgraded) activePage = upgradeIdx else upgradeFailed = true
         }
         val lease = ActiveDocuments.acquire(sceneId, path)
-        var owned: LiteOpen? = if (lease.writable) created.take(path) else {
-            created.close()
-            null
-        }
+        var owned: LiteOpen? = created.take(path)
         try {
             if (owned == null) {
                 withContext(Dispatchers.Default) {
@@ -312,8 +358,12 @@ private fun Viewer(
             }
             result = owned
             editor = (owned as? LiteOpen.Opened)?.let { open ->
-                kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch { runCatching { documentIndex.record(path) } }
+                fun recordDocument() {
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch { runCatching { documentIndex.record(path) } }
+                }
+                recordDocument()
                 InkEditor(open.session, readOnly = !lease.writable) { back() }.also { ed ->
+                    ed.onSaved = ::recordDocument
                     open.session.note?.pages?.getOrNull(activePage)?.let { page -> ed.panels.page = page }
                     ed.onRequestEnablePageIds = { pageIdx ->
                         ed.saveAndThen {
@@ -349,7 +399,28 @@ private fun Viewer(
         }
     }
     val model = editor
+    if (incoming != null && result != null) {
+        LaunchedEffect(incoming, model) {
+            while (model != null) {
+                when (model.prepareReplacement()) {
+                    InkEditor.Replacement.READY -> break
+                    InkEditor.Replacement.FAILED -> {
+                        finishIncoming(incoming, false)
+                        return@LaunchedEffect
+                    }
+                    InkEditor.Replacement.WAIT -> snapshotFlow { model.replacementIdle }.first { it }
+                }
+            }
+            finishIncoming(incoming, true)
+        }
+    }
     if (model != null) {
+        LaunchedEffect(model, incomingFailed) {
+            if (incomingFailed) {
+                model.notice = text("open_corrupt")
+                clearIncomingFailure()
+            }
+        }
         SideEffect { model.dark = dark }
         LaunchedEffect(model.notice) {
             if (model.notice != null) {
@@ -373,9 +444,7 @@ private fun Viewer(
             if (!model.readOnly && model.session.dirty && !model.active && !model.saving) {
                 delay(3000)
                 if (!model.active && !model.saving && model.session.dirty && model.warning == null) {
-                    model.saveAndThen {
-                        kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch { runCatching { documentIndex.record(path) } }
-                    }
+                    model.save()
                 }
             }
         }

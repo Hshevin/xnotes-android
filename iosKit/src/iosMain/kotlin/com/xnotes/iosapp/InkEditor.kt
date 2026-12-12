@@ -70,6 +70,8 @@ internal class InkEditor(
     var canLeaveProtected by mutableStateOf(false); private set
     /** A write is running off the main thread; editing carries on and the next save waits for it. */
     var saving by mutableStateOf(false); private set
+    private var writingRevision = 0
+    var onSaved: (() -> Unit)? = null
     private var pendingBack = false
     private var pendingBackground = false
     private var pendingAfterSave: (() -> Unit)? = null
@@ -87,8 +89,7 @@ internal class InkEditor(
     var croppingImage by mutableStateOf<ImageItem?>(null)
     var aiOpen by mutableStateOf(false)
     var aiCollapsed by mutableStateOf(false)
-    var aiAwaitingScreenshot by mutableStateOf(false)
-    var pendingAiAttachment by mutableStateOf<Pair<String, String>?>(null)
+    var screenshotSession: String? = null
     var captureCurrentPageForAi: (() -> String?)? = null
     var mapSession by mutableStateOf<CanvasMapSession?>(null)
     var writingIntoMapNode by mutableStateOf(false)
@@ -143,8 +144,8 @@ internal class InkEditor(
         if (!active && previousTool != tool) select(previousTool)
     }
 
-    fun recordText(command: Command) { if (readOnly) return; history.push(command); edited() }
-    internal fun syncHistoryFromMap() { if (readOnly) return; edited(); invalidate?.invoke() }
+    fun recordText(command: Command) { if (effectiveReadOnly) return; history.push(command); edited() }
+    internal fun syncHistoryFromMap() { if (effectiveReadOnly) return; edited(); invalidate?.invoke() }
 
     val panels = DocumentPanels(this)
     val canChangePanel get() = !active || selection?.tracking == true || pdfInteraction?.tracking == true ||
@@ -170,7 +171,7 @@ internal class InkEditor(
     }
 
     fun editPanel(edit: () -> Command?): Boolean {
-        if (readOnly || !preparePanelChange()) return false
+        if (effectiveReadOnly || !preparePanelChange()) return false
         edit()?.let { history.push(PanelCommand(it)) }; edited()
         mapSession?.reprojectForLayersOrTheme()
         invalidate?.invoke()
@@ -180,7 +181,33 @@ internal class InkEditor(
     private var released = false
     fun attachSurface() { check(!released); surfaces++ }
     fun releaseSurface() { surfaces--; closeIfDone() }
+
+    enum class Replacement { WAIT, READY, FAILED }
+
+    val replacementIdle: Boolean
+        get() {
+            val map = mapSession
+            map?.mapVersion // Observe changes to the non-Compose map controller.
+            return !active && !saving && textSurface?.composing != true &&
+                map?.controller?.gestureActive != true && map?.controller?.titleField == null
+        }
+
+    // A Files request must not settle or cancel an in-flight gesture on the user's behalf.
+    fun prepareReplacement(): Replacement {
+        if (released || pendingBack) return Replacement.FAILED
+        if (readOnly) return Replacement.READY
+        if (!replacementIdle) return Replacement.WAIT
+        if (warning != null || pendingAfterSave != null) return Replacement.FAILED
+        if (session.dirty) save()
+        return when {
+            saving -> Replacement.WAIT
+            warning != null || session.dirty -> Replacement.FAILED
+            else -> Replacement.READY
+        }
+    }
+
     fun releaseOwner() {
+        if (released) return
         cancelPointer?.invoke()
         selection?.clear()
         pdfInteraction?.clear()
@@ -193,6 +220,19 @@ internal class InkEditor(
         mapSession?.controller?.commitTitle()
         textSurface?.close()
         released = true
+        // A scene can be torn down independently of the normal save-before-replacement path.
+        if (!saving) finishRelease()
+    }
+
+    private fun finishRelease() {
+        if (!readOnly && !canLeaveProtected && session.dirty) {
+            val recovery = session.beginRecovery()
+            if (recovery != null) {
+                saving = true
+                worker.launch({ recovery.run() }) { saving = false; closeIfDone() }
+                return
+            }
+        }
         closeIfDone()
     }
     private fun closeIfDone() { if (surfaces == 0 && released && !saving) session.close() }
@@ -209,6 +249,7 @@ internal class InkEditor(
         if (!active) { gestures.manualSelect(resolved.id); tool = resolved; popup = null }
     }
     private fun leaveTool() {
+        screenshotSession = null
         selection?.clear()
         pdfInteraction?.clear()
         insertSpace?.cancel()
@@ -221,7 +262,7 @@ internal class InkEditor(
     }
     fun toggleFinger() { if (!active) prefs.updateFingerDrawing(!prefs.fingerDrawing) }
     fun gesture(event: PencilGesture, action: PencilPreferredAction) {
-        if (readOnly) return
+        if (effectiveReadOnly) return
         if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
             mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
         val binding = if (event == PencilGesture.DOUBLE_TAP) prefs.doubleTapBinding else prefs.squeezeBinding
@@ -258,7 +299,7 @@ internal class InkEditor(
     }
 
     fun replay(undo: Boolean) {
-        if (readOnly) return
+        if (effectiveReadOnly) return
         if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
             mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
         textSurface?.settle()
@@ -313,10 +354,14 @@ internal class InkEditor(
         pendingBack = false; pendingBackground = false
         liveCanvasWaypoint?.let { wp -> session.canvas?.lastView = wp }
         val job = session.beginSave() ?: return finishSave(LiteSave.Saved, back, background)
+        writingRevision = revision
         saving = true
         worker.launch({ try { job.run() } catch (_: Exception) { null } }) { result ->
             saving = false
-            if (result == LiteSave.Saved) ActiveDocuments.notifyChange()
+            if (result == LiteSave.Saved) {
+                ActiveDocuments.notifyChange()
+                onSaved?.invoke()
+            }
             finishSave(result, back, background)
         }
     }
@@ -324,6 +369,7 @@ internal class InkEditor(
     private fun finishSave(result: LiteSave?, back: Boolean, background: Boolean) {
         val recovery = if (background && !released && session.dirty) session.beginRecovery() else null
         if (recovery == null) return report(result, back, recovered = false)
+        writingRevision = revision
         saving = true
         worker.launch({ recovery.run() }) { recovered ->
             saving = false
@@ -338,7 +384,7 @@ internal class InkEditor(
             is LiteSave.Conflict -> result.protectedCopy
             else -> null
         }
-        canLeaveProtected = location != null && location == session.registeredRecoveryCopy
+        canLeaveProtected = location != null && location == session.registeredRecoveryCopy && writingRevision == revision
         val displayPath = location?.toString()?.removePrefix(NSHomeDirectory().trimEnd('/') + "/")
         warning = when {
             result == LiteSave.Saved -> null
@@ -347,7 +393,10 @@ internal class InkEditor(
             else -> text(if (result is LiteSave.Conflict) "save_conflict" else "save_failed") + " " + displayPath
         }
         if (result != LiteSave.Saved) pendingAfterSave = null
-        if (released) return closeIfDone()
+        if (released) {
+            if (result == LiteSave.Saved && writingRevision == revision) return closeIfDone()
+            return finishRelease()
+        }
         if (result == LiteSave.Saved && !session.dirty) {
             val after = pendingAfterSave
             if (after != null) {
@@ -357,7 +406,7 @@ internal class InkEditor(
             }
             if (back) return leave()
         }
-        if (pendingBack || pendingBackground || (back && result == LiteSave.Saved)) save(pendingBack || back, pendingBackground)
+        if (pendingBack || pendingBackground || ((back || pendingAfterSave != null) && result == LiteSave.Saved)) save(pendingBack || back, pendingBackground)
     }
 
     fun leaveProtected() { if (!active && canLeaveProtected) leave() }

@@ -572,6 +572,12 @@
 "copied" = "已复制";
 "ai_providers" = "供应商设置";
 "ai_back_to_chat" = "返回对话";
+"ai_history_damaged" = "无法读取对话记录，已保留原文件。";
+"ai_history_write_failed" = "无法保存对话记录，请检查剩余空间后重试。";
+"ai_trash_confirm" = "将“%1$s”移到回收站？正在生成的回答会停止。";
+"ai_choose_model" = "选择模型";
+"ai_interrupted" = "回答已中断";
+"ai_capture_failed" = "未能截图，请重试。";
 "ai_new_chat" = "新对话";
 "ai_no_sessions" = "还没有对话";
 "ai_empty_title" = "连接你的 AI 模型";
@@ -649,7 +655,7 @@
 "ai_provider_name_hint" = "显示在模型菜单中，例如 DeepSeek";
 "ai_provider_done" = "完成";
 "ai_provider_delete" = "删除供应商";
-"ai_provider_delete_confirm" = "删除此供应商？使用它的对话将切换为其他模型。";
+"ai_provider_delete_confirm" = "删除此供应商？继续原有对话时需重新选择模型。";
 "ai_provider_delete_do" = "删除";
 "ai_provider_models_count" = "%1$d 个模型";
 "ai_provider_models_one" = "1 个模型";
@@ -678,7 +684,7 @@
 "ai_model_chip" = "模型与思考";
 "ai_model_remove" = "移除 %1$s";
 "ai_settings_new_chat" = "当前默认模型与思考";
-"ai_settings_new_chat_note" = "将用于接下来的提问，也可随时在输入栏切换。";
+"ai_settings_new_chat_note" = "用于新对话。已有对话可在输入栏切换模型。";
 "ai_default_model" = "默认模型";
 "ai_thinking_default" = "默认思考深度";
 "ai_thinking_menu_note" = "从下一条问题起生效。";

@@ -196,7 +196,7 @@ object SceneUrlOpener {
         try {
             val source = rawPath.toPath()
             val canonical = KFiles.system.canonicalizeOrNull(source) ?: source
-            if (canonical.toString().startsWith("$normalizedRoot/") && "/.xnote/" !in canonical.toString()) {
+            if (!source.name.endsWith(".pdf", ignoreCase = true) && canonical.toString().startsWith("$normalizedRoot/") && "/.xnote/" !in canonical.toString()) {
                 val relative = canonical.toString().removePrefix("$normalizedRoot/")
                 return (root / relative) to null
             }

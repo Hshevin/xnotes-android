@@ -59,6 +59,7 @@ class TextKeyboardTest {
         keyboard.deleteBackward()
         surface.format("bold")
         keyboard.setMarkedText("zhong", NSMakeRange(5u, 0u))
+        assertEquals(InkEditor.Replacement.WAIT, editor.prepareReplacement())
         assertEquals("zhong", keyboard.textInRange(assertNotNull(keyboard.markedTextRange())))
         editor.save(background = true)
         open().use { assertEquals("a", it.note!!.flow.plainText()) }

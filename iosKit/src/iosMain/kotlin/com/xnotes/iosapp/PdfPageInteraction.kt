@@ -252,7 +252,7 @@ internal class PdfPageController(
     /** Handles a stationary tap in read-only mode or 1-finger navigation mode. Returns true if consumed. */
     fun handlePassiveTap(content: Pt): Boolean {
         hitNoteIcon(content)?.let { hit ->
-            selectedMarkup = if (editor.readOnly) null else hit
+            selectedMarkup = if (editor.effectiveReadOnly) null else hit
             peekingNote = hit
             settledSelection = null
             place()
@@ -264,7 +264,7 @@ internal class PdfPageController(
             redraw()
         }
         val (pageIndex, pt) = pdfPtsAt(content, clampRoom = false) ?: return false
-        if (!editor.readOnly && (editor.tool == Tool.MARKUP || editor.tool.selectsItems)) {
+        if (!editor.effectiveReadOnly && (editor.tool == Tool.MARKUP || editor.tool.selectsItems)) {
             val page = doc.pages[pageIndex]
             val hitMarkup = MarkupPainter.markupAt(page.markups, pt.x, pt.y, slopPts().toDouble())
             if (hitMarkup != null) {
@@ -281,7 +281,7 @@ internal class PdfPageController(
     }
 
     fun begin(content: Pt, abort: () -> Unit = ::cancel) {
-        if (editor.active || tracking || editor.readOnly) return
+        if (editor.active || tracking || editor.effectiveReadOnly) return
         peekingNote = null
         hitNoteIcon(content)?.let { hit ->
             selectedMarkup = hit
@@ -425,7 +425,7 @@ internal class PdfPageController(
 
     fun applySelectionAs(type: MarkupType) {
         val sel = settledSelection ?: return
-        if (editor.active || editor.readOnly) return
+        if (editor.active || editor.effectiveReadOnly) return
         val cmd = buildAddMarkups(sel, type, selectCreated = true) ?: return
         settledSelection = null
         editor.recordText(cmd)
@@ -445,7 +445,7 @@ internal class PdfPageController(
 
     fun recolorSelected(color: Rgba) {
         val current = selectedMarkup ?: return
-        if (editor.active || editor.readOnly || !space.writable(current.pageIndex)) return
+        if (editor.active || editor.effectiveReadOnly || !space.writable(current.pageIndex)) return
         val opaque = color.withAlpha(255)
         if (current.markup.color == opaque) return
         replaceSelected(current.markup.copy(color = opaque, modified = nowMs()))
@@ -453,13 +453,13 @@ internal class PdfPageController(
 
     fun restyleSelected(type: MarkupType) {
         val current = selectedMarkup ?: return
-        if (editor.active || editor.readOnly || !space.writable(current.pageIndex)) return
+        if (editor.active || editor.effectiveReadOnly || !space.writable(current.pageIndex)) return
         if (current.markup.type == type) return
         replaceSelected(current.markup.copy(type = type, modified = nowMs()))
     }
 
     fun saveNote(target: SelectedMarkup, noteText: String?) {
-        if (editor.active || editor.readOnly || !space.writable(target.pageIndex)) return
+        if (editor.active || editor.effectiveReadOnly || !space.writable(target.pageIndex)) return
         val page = doc.pages.getOrNull(target.pageIndex) ?: return
         val live = page.markups.firstOrNull { it.id == target.markup.id } ?: return
         val cleaned = noteText?.trim()?.takeIf { it.isNotEmpty() }
@@ -475,7 +475,7 @@ internal class PdfPageController(
 
     fun deleteSelected() {
         val current = selectedMarkup ?: return
-        if (editor.active || editor.readOnly || !space.writable(current.pageIndex)) return
+        if (editor.active || editor.effectiveReadOnly || !space.writable(current.pageIndex)) return
         val page = doc.pages.getOrNull(current.pageIndex) ?: return
         val live = page.markups.firstOrNull { it.id == current.markup.id } ?: return
         val cmd = RemoveMarkup(page, live).also { it.redo() }
@@ -747,7 +747,7 @@ internal class InsertSpaceController(
     }
 
     fun begin(content: Pt, abort: () -> Unit = ::cancel) {
-        if (editor.active || tracking || editor.readOnly) return
+        if (editor.active || tracking || editor.effectiveReadOnly) return
         val hitPage = space.pageAt(content) ?: return
         if (!space.writable(hitPage)) return
         val page = doc.pages[hitPage]
@@ -946,7 +946,7 @@ internal fun PdfMarkupChrome(editor: InkEditor, palette: ToolbarPalette) {
                         .padding(Space.s12),
                 ) {
                     BasicText(peek.markup.note.orEmpty(), style = style)
-                    if (!editor.readOnly) {
+                    if (!editor.effectiveReadOnly) {
                         Row(Modifier.padding(top = Space.s8), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                             SmallTextAction(text("edit"), palette, style) {
                                 val target = peek
@@ -958,7 +958,7 @@ internal fun PdfMarkupChrome(editor: InkEditor, palette: ToolbarPalette) {
                     }
                 }
             }
-            sel != null && !editor.readOnly -> {
+            sel != null && !editor.effectiveReadOnly -> {
                 val link = pdf.linkForSelection(sel)
                 Row(
                     Modifier.clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)
@@ -978,7 +978,7 @@ internal fun PdfMarkupChrome(editor: InkEditor, palette: ToolbarPalette) {
                     }
                 }
             }
-            mark != null && !editor.readOnly -> {
+            mark != null && !editor.effectiveReadOnly -> {
                 val link = pdf.linkForMarkup(mark)
                 Row(
                     Modifier.clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)

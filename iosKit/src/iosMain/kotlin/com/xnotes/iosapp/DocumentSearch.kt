@@ -27,6 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.displayRects
+import com.xnotes.core.text.FlowPos
+import com.xnotes.core.text.FlowRange
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.PageNumbering
 import com.xnotes.core.pdf.PageText
@@ -40,6 +43,7 @@ import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
 import platform.CoreGraphics.*
+import kotlinx.cinterop.useContents
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSTimer
 import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
@@ -122,7 +126,14 @@ internal class DocumentSearchController(
 
     fun rectsForHit(hit: SearchHit): List<Rect> {
         val doc = editor.session.note ?: return emptyList()
-        if (hit.target is SearchTarget.Pdf) {
+        val page = doc.pages.getOrNull(hit.page) ?: return emptyList()
+        val target = hit.target
+        if (target is SearchTarget.Flow) {
+            val frame = flowFrameProvider?.invoke() ?: return emptyList()
+            val range = FlowRange(FlowPos(target.para, hit.sourceStart), FlowPos(target.para, hit.sourceEnd))
+            return frame.selectionRects(range).filter { it.first == hit.page }.map { it.second }
+        }
+        if (target is SearchTarget.Pdf) {
             val pt = pdfTextProvider?.invoke(hit.page) ?: return emptyList()
             val scale = doc.dpi / 72.0
             val out = mutableListOf<Rect>()
@@ -134,15 +145,15 @@ internal class DocumentSearchController(
                 val t = pt.top(i) * scale
                 val r = pt.right(i) * scale
                 val b = pt.bottom(i) * scale
-                out.add(Rect(l, t, r - l, b - t))
+                out.addAll(page.displayRects(Rect(l, t, r - l, b - t)))
             }
             return out
         }
-        if (hit.target is SearchTarget.Box) {
-            return listOf((hit.target as SearchTarget.Box).item.bounds())
+        if (target is SearchTarget.Box) {
+            return listOf(target.item.bounds())
         }
-        if (hit.target is SearchTarget.Label) {
-            val item = (hit.target as SearchTarget.Label).item as? com.xnotes.core.model.CanvasItem
+        if (target is SearchTarget.Label) {
+            val item = target.item as? com.xnotes.core.model.CanvasItem
             return listOfNotNull(item?.bounds())
         }
         return emptyList()
@@ -200,8 +211,12 @@ internal class DocumentSearchController(
         if (!open || r.count == 0) return
         val active = currentHit
         val doc = editor.session.note ?: return
+        val clip = CGContextGetClipBoundingBox(context).useContents {
+            Rect(space.origin.x + origin.x / space.zoom, space.origin.y + origin.y / space.zoom,
+                size.width / space.zoom, size.height / space.zoom)
+        }
         for (pageIndex in doc.pages.indices) {
-            if (!space.hasPage(pageIndex)) continue
+            if (!space.hasPage(pageIndex) || space.paper(pageIndex)?.intersects(clip) == false) continue
             val pageHits = r.hitsOn(pageIndex)
             if (pageHits.isEmpty()) continue
             val ink = space.overlayInk(pageIndex)

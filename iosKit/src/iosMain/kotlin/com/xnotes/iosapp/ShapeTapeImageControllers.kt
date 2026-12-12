@@ -23,6 +23,7 @@ import com.xnotes.core.history.AddItem
 import com.xnotes.core.history.Command
 import com.xnotes.core.history.TransformItems
 import com.xnotes.core.infinite.AddCanvasItem
+import com.xnotes.core.infinite.OnCanvas
 import com.xnotes.core.model.*
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.Tool
@@ -73,7 +74,7 @@ internal class ShapeDrawController(
     val tracking: Boolean get() = startLocal != null
 
     fun begin(contentPt: Pt, cancel: () -> Unit): Boolean {
-        if (editor.readOnly || editor.active) return false
+        if (editor.effectiveReadOnly || editor.active) return false
         val page = space.pageAt(contentPt) ?: return false
         if (!space.writable(page)) return false
         val local = space.toPage(page, contentPt)
@@ -196,7 +197,7 @@ internal class TapeDrawController(
     val tracking: Boolean get() = pageIndex != null
 
     fun begin(contentPt: Pt, cancel: () -> Unit): Boolean {
-        if (editor.readOnly || editor.active) return false
+        if (editor.effectiveReadOnly || editor.active) return false
         val page = space.pageAt(contentPt) ?: return false
         if (!space.writable(page)) return false
         val local = space.toPage(page, contentPt)
@@ -276,6 +277,7 @@ internal class TapeDrawController(
         val reach = 8.0 / space.zoom
         val hit = visibleItems.asReversed().firstOrNull { it is TapeItem && it.under(local, reach) } as? TapeItem ?: return false
         hit.peeled = !hit.peeled
+        canvas?.itemChanged(hit)
         editor.invalidate?.invoke()
         return true
     }
@@ -545,6 +547,7 @@ internal fun applyImageCrop(
         item.rect = nextRect
         editor.session.canvas?.itemChanged(item)
         val after = item.snapshotGeometry()
-        TransformItems(listOf(item), listOf(before), listOf(after))
+        val change = TransformItems(listOf(item), listOf(before), listOf(after))
+        editor.session.canvas?.let { OnCanvas(it, change, listOf(item)) } ?: change
     }
 }

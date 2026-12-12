@@ -133,6 +133,53 @@ class InkEditorTest {
         opened().use { assertEquals(listOf(2, 0), it.note!!.pages.map { page -> page.items.size }) }
     }
 
+    @Test fun externalOpenWaitsForInputAndTheLatestSave() {
+        val held = heldEditor()
+        val stroke = begin(10.0)
+        assertEquals(InkEditor.Replacement.WAIT, editor.prepareReplacement())
+        assertTrue(editor.active)
+        assertTrue(held.queued.isEmpty())
+        stroke.finish(listOf(sample(20.0)), false)
+        assertEquals(InkEditor.Replacement.WAIT, editor.prepareReplacement())
+        begin(40.0).finish(listOf(sample(50.0)), false)
+        held.runNext()
+        assertEquals(InkEditor.Replacement.WAIT, editor.prepareReplacement())
+        held.runNext()
+        assertEquals(InkEditor.Replacement.READY, editor.prepareReplacement())
+        opened().use { assertEquals(2, it.note!!.pages.first().items.size) }
+    }
+
+    @Test fun failedSaveBlocksExternalOpenAndPreservesRecovery() {
+        begin(10.0).finish(listOf(sample(20.0)), false)
+        fs.delete(path)
+        assertEquals(InkEditor.Replacement.FAILED, editor.prepareReplacement())
+        assertTrue(editor.session.dirty)
+        assertNotNull(editor.warning)
+        assertNotNull(editor.session.registeredRecoveryCopy)
+    }
+
+    @Test fun unexpectedSceneReleaseProtectsRecentChanges() {
+        begin(10.0).finish(listOf(sample(20.0)), false)
+        editor.releaseOwner()
+        assertIs<LiteOpen.Opened>(store.restore(store.pendingRecoveries().single())).session.use {
+            assertEquals(1, it.note!!.pages.first().items.size)
+        }
+    }
+
+    @Test fun closingDuringAWriteRecoversLaterStrokes() {
+        val held = heldEditor()
+        begin(10.0).finish(listOf(sample(20.0)), false)
+        editor.save()
+        begin(40.0).finish(listOf(sample(50.0)), false)
+        editor.releaseOwner()
+        held.runNext()
+        held.runNext()
+        assertTrue(held.queued.isEmpty())
+        assertIs<LiteOpen.Opened>(store.restore(store.pendingRecoveries().single())).session.use {
+            assertEquals(2, it.note!!.pages.first().items.size)
+        }
+    }
+
     @Test fun closingDuringAWriteClosesTheDocumentAfterIt() {
         val held = heldEditor()
         begin(10.0).finish(listOf(sample(20.0)), false)
@@ -157,6 +204,12 @@ class InkEditorTest {
             begin(10.0).finish(listOf(sample(25.0)), false)
             assertEquals(listOf(1, 0), counts())
 
+            editor.toggleReadingMode()
+            editor.gesture(PencilGesture.DOUBLE_TAP, PencilPreferredAction.SWITCH_ERASER)
+            editor.replay(true)
+            editor.panels.deletePage(editor.session.note!!.pages.first())
+            assertEquals(listOf(1, 0), counts())
+            editor.toggleReadingMode()
             editor.gesture(PencilGesture.DOUBLE_TAP, PencilPreferredAction.SWITCH_ERASER)
             assertEquals(listOf(0, 0), counts())
             assertEquals(Tool.PEN, editor.tool)

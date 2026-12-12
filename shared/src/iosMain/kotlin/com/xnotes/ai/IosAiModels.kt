@@ -150,6 +150,12 @@ data class AiChatSession(
     val createdAtMs: Long,
     val updatedAtMs: Long,
     val turns: List<AiTurn> = emptyList(),
+    val providerId: String = "",
+    val endpoint: String = "",
+    val model: String = "",
+    val thinkingEffort: String = "",
+    val trashedAt: Long = 0L,
+    val generating: Boolean = false,
 )
 
 object IosAiDefaults {

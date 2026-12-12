@@ -86,7 +86,11 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
             selectionChanged()
         }
     }
+    var composing by mutableStateOf(false)
+        private set
+
     fun changed() {
+        composing = target?.input?.marked != null
         val current = target
         if (current is PageText) current.layoutPreview() else current?.reflectPreview()
         editor.invalidate?.invoke()

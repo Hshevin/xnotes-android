@@ -192,12 +192,10 @@ class Wave7FeaturesTest {
 
         val s1 = ctrl.newSession()
         val s2 = ctrl.newSession()
-        assertEquals(2, ctrl.sessions.size)
+        assertNotEquals(s1.id, s2.id)
         assertEquals(s2.id, ctrl.activeSessionId)
-        ctrl.selectSession(s1.id)
-        assertEquals(s1.id, ctrl.activeSessionId)
-        ctrl.deleteSession(s1.id)
-        assertEquals(listOf(s2.id), ctrl.sessions.map { it.id })
+        assertTrue(ctrl.sessions.isEmpty())
+        assertTrue(aiStore.loadSessions().isEmpty())
 
         ctrl.setThinkingEffort("high")
         assertEquals("high", aiStore.loadSettings().thinkingEffort)

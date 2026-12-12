@@ -5,6 +5,7 @@ package com.xnotes.ai
 import com.xnotes.core.util.CoreLock
 import com.xnotes.core.util.locked
 import com.xnotes.kio.atomicWrite
+import com.xnotes.kio.Uuids
 import kotlinx.cinterop.*
 import okio.FileSystem
 import okio.Path
@@ -108,15 +109,34 @@ class IosAiStore(
 
     fun saveSettings(settings: AiSettings) = lock.locked { saveSettingsLocked(settings) }
 
+    var damagedHistory = false
+        private set
+    private var historyWritable = true
+
     fun loadSessions(): List<AiChatSession> = lock.locked {
-        if (fs.metadataOrNull(sessionsFile) == null) return@locked emptyList()
-        runCatching {
-            val text = fs.read(sessionsFile) { readByteArray() }.decodeToString(throwOnInvalidSequence = true)
-            decodeSessions(text)
-        }.getOrElse { emptyList() }
+        val bytes = try {
+            fs.read(sessionsFile) { readByteArray() }
+        } catch (_: okio.FileNotFoundException) {
+            return@locked emptyList()
+        } catch (_: Exception) {
+            damagedHistory = true
+            historyWritable = false
+            return@locked emptyList()
+        }
+        try {
+            decodeSessions(bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: Exception) {
+            damagedHistory = true
+            // Keep the exact bytes out of the next atomic replacement, even on repeated corruption.
+            historyWritable = runCatching {
+                fs.atomicMove(sessionsFile, aiDir / "sessions-damaged-${Uuids.random()}.json")
+            }.isSuccess
+            emptyList()
+        }
     }
 
     fun saveSessions(sessions: List<AiChatSession>) = lock.locked {
+        check(historyWritable)
         fs.createDirectories(aiDir)
         val json = encodeSessions(sessions)
         atomicWrite(fs, sessionsFile) { it.writeUtf8(json) }
@@ -321,6 +341,12 @@ class IosAiStore(
                     .name("title").value(s.title)
                     .name("createdAtMs").value(s.createdAtMs)
                     .name("updatedAtMs").value(s.updatedAtMs)
+                    .name("providerId").value(s.providerId)
+                    .name("endpoint").value(s.endpoint)
+                    .name("model").value(s.model)
+                    .name("thinkingEffort").value(s.thinkingEffort)
+                    .name("trashedAt").value(s.trashedAt)
+                    .name("generating").value(s.generating)
                     .name("turns").beginArray()
                 for (t in s.turns) {
                     out.beginObject()
@@ -349,45 +375,51 @@ class IosAiStore(
         }
 
         fun decodeSessions(text: String): List<AiChatSession> {
-            val parsed = parseAiJson(text)
+            val parsed = parseAiJsonStrict(text)
             val sessionsArr = when (parsed) {
-                is AiJsonObject -> parsed.arrayOrNull("sessions")
+                is AiJsonObject -> {
+                    require(!parsed.has("version") || parsed.intOrNull("version") == VERSION)
+                    parsed.arrayOrNull("sessions")
+                }
                 is AiJsonArray -> parsed
                 else -> null
-            } ?: return emptyList()
+            } ?: error("Missing sessions")
+            val ids = mutableSetOf<String>()
             return buildList {
                 for (i in 0 until sessionsArr.size) {
-                    val obj = sessionsArr.objOrNull(i) ?: continue
-                    val id = obj.stringOrNull("id")?.takeIf { it.isNotBlank() } ?: continue
-                    val turnsArr = obj.arrayOrNull("turns")
+                    val obj = requireNotNull(sessionsArr.objOrNull(i))
+                    val id = requireNotNull(obj.stringOrNull("id"))
+                    require(id.isNotBlank() && ids.add(id))
+                    val turnIds = mutableSetOf<String>()
+                    val turnsArr = requireNotNull(obj.arrayOrNull("turns"))
                     val turns = buildList {
-                        if (turnsArr != null) {
-                            for (j in 0 until turnsArr.size) {
-                                val tObj = turnsArr.objOrNull(j) ?: continue
-                                val tId = tObj.stringOrNull("id")?.takeIf { it.isNotBlank() } ?: continue
-                                val uObj = tObj.objOrNull("usage")
-                                val usage = uObj?.let {
-                                    AiUsage(
-                                        inputTokens = it.intOrNull("inputTokens"),
-                                        outputTokens = it.intOrNull("outputTokens"),
-                                        totalTokens = it.intOrNull("totalTokens"),
-                                        truncated = it.booleanOrNull("truncated") ?: false,
-                                        finishReason = it.stringOrNull("finishReason"),
-                                    )
-                                }
-                                add(
-                                    AiTurn(
-                                        id = tId,
-                                        role = tObj.string("role", "user"),
-                                        text = tObj.string("text"),
-                                        reasoning = tObj.string("reasoning"),
-                                        imageCount = (tObj.intOrNull("imageCount") ?: 0).coerceAtLeast(0),
-                                        usage = usage,
-                                        error = tObj.stringOrNull("error"),
-                                        createdAtMs = tObj.longOrNull("createdAtMs") ?: 0L,
-                                    )
+                        for (j in 0 until turnsArr.size) {
+                            val tObj = requireNotNull(turnsArr.objOrNull(j))
+                            val tId = requireNotNull(tObj.stringOrNull("id"))
+                            require(tId.isNotBlank() && turnIds.add(tId))
+                            require(tObj.string("role") in listOf("assistant", "user"))
+                            val uObj = tObj.objOrNull("usage")
+                            val usage = uObj?.let {
+                                AiUsage(
+                                    inputTokens = it.intOrNull("inputTokens"),
+                                    outputTokens = it.intOrNull("outputTokens"),
+                                    totalTokens = it.intOrNull("totalTokens"),
+                                    truncated = it.booleanOrNull("truncated") ?: false,
+                                    finishReason = it.stringOrNull("finishReason"),
                                 )
                             }
+                            add(
+                                AiTurn(
+                                    id = tId,
+                                    role = tObj.string("role", "user"),
+                                    text = requireNotNull(tObj.stringOrNull("text")),
+                                    reasoning = tObj.string("reasoning"),
+                                    imageCount = (tObj.intOrNull("imageCount") ?: 0).coerceAtLeast(0),
+                                    usage = usage,
+                                    error = tObj.stringOrNull("error"),
+                                    createdAtMs = tObj.longOrNull("createdAtMs") ?: 0L,
+                                )
+                            )
                         }
                     }
                     add(
@@ -397,6 +429,12 @@ class IosAiStore(
                             createdAtMs = obj.longOrNull("createdAtMs") ?: 0L,
                             updatedAtMs = obj.longOrNull("updatedAtMs") ?: 0L,
                             turns = turns,
+                            providerId = obj.string("providerId"),
+                            endpoint = obj.string("endpoint"),
+                            model = obj.string("model"),
+                            thinkingEffort = obj.string("thinkingEffort"),
+                            trashedAt = obj.longOrNull("trashedAt") ?: 0L,
+                            generating = obj.booleanOrNull("generating") ?: false,
                         )
                     )
                 }

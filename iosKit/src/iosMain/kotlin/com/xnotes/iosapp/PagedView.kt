@@ -7,7 +7,6 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.resolvedPageColor
-import com.xnotes.core.pal.NightInk
 import com.xnotes.core.tools.Tool
 import com.xnotes.platform.ios.SharpTileSpec
 import com.xnotes.platform.ios.computeSharpTile
@@ -15,6 +14,7 @@ import com.xnotes.platform.ios.paperRect
 import kotlinx.cinterop.*
 import platform.CoreGraphics.*
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.base64EncodedStringWithOptions
 import platform.Foundation.NSSelectorFromString
 import platform.UIKit.*
 import platform.darwin.NSObject
@@ -247,8 +247,8 @@ internal class PagedView(
             override fun night(page: Int): Boolean {
                 val model = placement.pages[page]
                 val filter = resolvedPdfColorFilter()
-                return NightInk.enabled(dark, model.resolvedPageColor(doc, if (dark) black else white) ?: white, model.pdfPage != null) ||
-                    (model.pdfPage != null && filter.lightensBlack)
+                val paper = model.resolvedPageColor(doc, if (dark) black else white) ?: white
+                return pageNightInk(dark, paper, model.pdfPage != null, filter)
             }
             override fun overlayInk(page: Int) = placement.pages[page].let { model ->
                 val color = model.resolvedPageColor(doc, if (dark) black else white) ?: white
@@ -279,7 +279,12 @@ internal class PagedView(
         configure(editor.finger)
         editor.invalidate = invalidatePages
         editor.invalidatePage = invalidateSinglePage
-        editor.captureCurrentPageForAi = { captureViewAsPng(this)?.second }
+        editor.captureCurrentPageForAi = {
+            val index = doc.pages.indexOf(editor.panels.page)
+            if (index < 0) null else runCatching {
+                UIImagePNGRepresentation(painter.page(index, 1568))?.base64EncodedStringWithOptions(0u)
+            }.getOrNull()
+        }
         input.layered = LayeredInk({ index -> doc.pages[index].layers.let { it.entries.size > 1 && it.writable } }) { next ->
             wet = next; setNeedsLayout()
         }
@@ -402,7 +407,7 @@ internal class PagedView(
                 image.setFrame(CGRectMake(page.x, page.y, page.w, page.h))
                 if (strokes != null) {
                     image.image = painter.page(index, edge, false)
-                    val layer = PageWetImage(image.bounds, frames[index], NightInk.enabled(dark, paperColor, isPdf), painter.page(index, edge, true))
+                    val layer = PageWetImage(image.bounds, frames[index], spaceRef.night(index), painter.page(index, edge, true))
                     layer.contentScaleFactor = edge / maxOf(page.w, page.h); layer.strokes = strokes
                     image.addSubview(layer); wetViews[index] = layer
                 } else if (isPdf && !painter.isBaseCached(index, edge)) {

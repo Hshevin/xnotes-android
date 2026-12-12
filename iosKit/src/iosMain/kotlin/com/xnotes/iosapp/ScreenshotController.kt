@@ -137,7 +137,7 @@ internal class ScreenshotController(
             selectionRect = rect
             capturedImage = captured.first
             capturedBase64 = captured.second
-            if (editor.aiAwaitingScreenshot) {
+            if (editor.screenshotSession != null) {
                 sendToAi()
                 return
             }
@@ -189,10 +189,12 @@ internal class ScreenshotController(
 
     fun sendToAi() {
         val b64 = capturedBase64 ?: return
-        editor.pendingAiAttachment = "image/png" to b64
+        val controller = sharedAiController
+        val id = editor.screenshotSession ?: controller.activeSessionId
+        controller.attach(id, com.xnotes.ai.AiAttachment(base64Data = b64, label = text("ai_screenshot_tag")))
         editor.aiOpen = true
         editor.aiCollapsed = false
-        editor.aiAwaitingScreenshot = false
+        editor.screenshotSession = null
         clear()
         editor.returnToPreviousTool()
     }

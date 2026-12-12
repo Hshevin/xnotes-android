@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 
 package com.xnotes.iosapp
 
@@ -15,6 +15,10 @@ import com.xnotes.storage.lite.*
 import platform.CoreGraphics.CGPointMake
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSMakeRange
+import platform.UIKit.UIImage
+import platform.Foundation.NSData
+import platform.Foundation.create
+import kotlinx.cinterop.useContents
 import kotlin.math.abs
 import kotlin.test.*
 
@@ -30,6 +34,33 @@ class EditingViewportTest {
     }
 
     private fun TextSurface.caret() = target!!.let { assertNotNull(it.caret(it.input.selection.end)) }
+
+    @Test fun pageAttachmentRendersOnlyTheFocusedSheetRegardlessOfZoom() = withEditor(LiteKind.NOTE) { editor ->
+        val note = editor.session.note!!
+        note.pages.add(Page(800.0, 400.0))
+        val host = PagedView(editor, false) { fail("page rendering failed") }
+        try {
+            host.setFrame(CGRectMake(0.0, 0.0, 320.0, 600.0))
+            host.layoutIfNeeded()
+            host.zoomScale = host.minimumZoomScale
+            editor.panels.page = note.pages.last()
+            val png = assertNotNull(editor.captureCurrentPageForAi?.invoke())
+            val data = assertNotNull(NSData.create(base64EncodedString = png, options = 0u))
+            val image = assertNotNull(UIImage.imageWithData(data))
+            image.size.useContents {
+                assertEquals(1568.0, width)
+                assertEquals(784.0, height)
+            }
+        } finally { host.close() }
+    }
+
+    @Test fun pdfInkFollowsTheFilterInBothThemes() {
+        for (dark in listOf(true, false)) {
+            assertTrue(pageNightInk(dark, white, true, IosPdfColorFilter.DARK_INVERT))
+            assertFalse(pageNightInk(dark, white, true, IosPdfColorFilter.NONE))
+            assertFalse(pageNightInk(dark, white, false, IosPdfColorFilter.DARK_INVERT))
+        }
+    }
 
     @Test fun tappingBelowFlowFillsToThirdPageAndUndoesOnlyTheFill() = withEditor(LiteKind.NOTE) { editor ->
         val note = editor.session.note!!
