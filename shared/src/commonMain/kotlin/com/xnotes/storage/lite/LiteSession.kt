@@ -16,7 +16,7 @@ class LiteRecoveryJob internal constructor(private val execute: () -> Boolean) {
 
 class LiteSession internal constructor(
     private val store: LiteStore,
-    val path: Path,
+    path: Path,
     private val assets: Path,
     private val original: Decoded,
     private var base: Stamp,
@@ -25,6 +25,8 @@ class LiteSession internal constructor(
     val kind = original.body.kind
     val documentId = original.documentId
     private val lock = CoreLock()
+    private var source = path
+    val path: Path get() = lock.locked { source }
     private var revision = if (recovery != null) 1L else 0L
     private var savedRevision = 0L
     private var closed = false
@@ -42,8 +44,31 @@ class LiteSession internal constructor(
     val registeredRecoveryCopy: Path? get() = lock.locked { recovery?.record?.parent?.recoveryBody(kind) }
 
     init {
-        note?.path = path.toString()
-        canvas?.path = path.toString()
+        refreshDirty()
+        setSource(path)
+    }
+
+    private fun setSource(file: Path) {
+        source = file
+        when (val body = original.body) {
+            is LiteBody.Note -> body.doc.path = file.toString()
+            is LiteBody.Canvas -> body.doc.path = file.toString()
+        }
+    }
+
+    /** Keep the live editor and its undo history. A reference view can be older than the writer. */
+    internal fun renameSource(from: Path, to: Path, reference: LiteSession?, move: () -> Unit) = lock.locked {
+        check(!closed && !writing && revision == savedRevision && source == from && fileStamp(from) == base)
+        fun commit() {
+            move()
+            setSource(to)
+            reference?.setSource(to)
+        }
+        if (reference == null) commit() else reference.lock.locked {
+            check(reference !== this && !reference.closed && !reference.writing && reference.revision == reference.savedRevision)
+            check(reference.source == from && reference.documentId == documentId)
+            commit()
+        }
     }
 
     private fun refreshDirty(): Boolean {

@@ -212,6 +212,29 @@ internal fun CheckRing(on: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+internal fun RenameDialog(item: Path, dismiss: () -> Unit, rename: (String, (String?) -> Unit) -> Unit) = key(item) {
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val shown = DocumentKind.stripSuffix(item.name)
+    NameDialog(text("rename"), shown, text("rename"), null, allowEmpty = false, error,
+        onConfirm = { name ->
+            if (!saving) {
+                val full = name + item.name.removePrefix(shown)
+                if (full == item.name) dismiss()
+                else {
+                    saving = true
+                    rename(full) { problem ->
+                        saving = false
+                        if (problem == null) dismiss() else error = problem
+                    }
+                }
+            }
+        },
+        onDismiss = { if (!saving) dismiss() },
+    )
+}
+
 /** The sheets the explorer opens: rename, move to a folder, name a colour, PDF export, empty Trash, or delete permanently. */
 @Composable
 internal fun HomeSheets(state: HomeState) {
@@ -220,19 +243,8 @@ internal fun HomeSheets(state: HomeState) {
     val controller = LocalUIViewController.current
     when (val s = sheet.value) {
         null -> Unit
-        is HomeSheet.Rename -> {
-            var error by remember(s) { mutableStateOf<String?>(null) }
-            val isDoc = DocumentKind.ofName(s.item.name) != null
-            val shown = if (isDoc) DocumentKind.stripSuffix(s.item.name) else s.item.name
-            NameDialog(
-                text("rename"), shown, text("rename"), null, allowEmpty = false, error,
-                onConfirm = { name ->
-                    val full = if (isDoc) name + s.item.name.removePrefix(shown) else name
-                    if (full == s.item.name) sheet.value = null
-                    else actions.rename(s.item, full) { e -> if (e == null) sheet.value = null else error = e }
-                },
-                onDismiss = { sheet.value = null },
-            )
+        is HomeSheet.Rename -> RenameDialog(s.item, { sheet.value = null }) { full, done ->
+            actions.rename(s.item, full, done)
         }
         is HomeSheet.NameColor -> NameDialog(
             text("name_this_colour"), actions.colorNames[s.color].orEmpty(), text("save"), null, allowEmpty = true, null,

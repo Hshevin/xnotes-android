@@ -70,6 +70,79 @@ class WindowWorkspaceTest {
         assertEquals(path, window.focused.path)
     }
 
+    @Test fun renamingABackgroundTabKeepsBothViewsHistoryAndTheWritingLease() = exercise {
+        val a = file("First")
+        val b = file("Second")
+        open(a)
+        open(b)
+        val key = window.tabs.keyOf(a)!!
+        var target: FileTab? = null
+        window.requestRename(key) { target = it }
+        finish()
+        assertEquals(a, target?.path)
+        val writer = window.focused.editor!!
+        window.duplicateView(window.focused)
+        finish()
+        val reader = window.focused.editor!!
+        assertTrue(reader.readOnly)
+        writer.panels.add(copy = false)
+        assertEquals(1, writer.pageIndex())
+        var problem: String? = "pending"
+        window.renameTab(target!!, "Renamed.xnote") { problem = it }
+        finish()
+        assertNull(problem)
+        val renamed = docs / "Renamed.xnote"
+        assertEquals(listOf(renamed, renamed), window.panes.map { it.path })
+        assertSame(writer, window.panes.first().editor)
+        assertSame(reader, window.panes.last().editor)
+        assertEquals(renamed.name, reader.fileName)
+        assertEquals(renamed.name, writer.fileName)
+        assertEquals(1, writer.pageIndex())
+        assertTrue(writer.session.sourceIsCurrent())
+        assertFalse(leases.inUse(a))
+        assertTrue(leases.inUse(renamed))
+        assertFalse(leases.acquire("third", renamed).writable)
+        assertEquals(key, window.tabs.keyOf(renamed))
+        assertEquals(listOf(renamed, b), DocumentTabs("test", defaults, docs).open.map { it.path })
+        assertEquals(renamed, LastPresentationStore(defaults, docs).load("test")?.path)
+        assertTrue(window.panes.all { it.home.recents.first().path == renamed })
+        writer.replay(undo = true)
+        writer.save()
+        finish()
+        assertFalse(fs.exists(a))
+        assertIs<LiteOpen.Opened>(library.open(renamed)).session.use {
+            assertEquals(target!!.id, it.documentId)
+            assertEquals(1, it.note!!.pages.size)
+        }
+    }
+
+    @Test fun tabRenameRejectsConflictsBusyInputAndReplacedFiles() = exercise {
+        val a = file("A", LiteKind.CANVAS)
+        val b = file("B", LiteKind.CANVAS)
+        open(a)
+        val tab = window.focused.file!!
+        val editor = window.focused.editor!!
+        var problem: String? = null
+        window.renameTab(tab, b.name) { problem = it }
+        finish()
+        assertNotNull(problem)
+        assertEquals(a, editor.session.path)
+        editor.begin()
+        problem = null
+        window.renameTab(tab, "New") { problem = it }
+        assertNotNull(problem)
+        editor.end(null, true)
+        fs.atomicMove(a, root / "backup")
+        assertEquals(a, file("A", LiteKind.CANVAS))
+        problem = null
+        window.renameTab(tab, "New") { problem = it }
+        finish()
+        assertNotNull(problem)
+        assertSame(editor, window.focused.editor)
+        assertEquals(tab, window.tabs[window.tabs.keyOf(a)!!])
+        assertEquals(setOf(a, b), fs.list(docs).filter { it.name.endsWith(".xcanvas") }.toSet())
+    }
+
     @Test fun splitKeepsViewsAcrossSwapRotateAndFocusAndExitKeepsBothTabs() = exercise {
         val a = file("A")
         val b = file("B", LiteKind.CANVAS)

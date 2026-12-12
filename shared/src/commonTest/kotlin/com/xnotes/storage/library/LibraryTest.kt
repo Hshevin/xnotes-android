@@ -9,7 +9,9 @@ import com.xnotes.format.interop.BundleInterop
 import com.xnotes.format.interop.interopFixture
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
+import com.xnotes.storage.lite.LiteKind
 import com.xnotes.storage.lite.LiteOpen
+import com.xnotes.storage.lite.LiteSave
 import com.xnotes.storage.lite.LiteStore
 import okio.FileSystem
 import okio.ForwardingFileSystem
@@ -131,6 +133,52 @@ class LibraryTest {
         assertFalse(fs.exists(wrapper))
         fails(LibraryFailure.NOT_FOUND, library.restore(item))
         assertFalse(library.delete(item))
+    }
+
+    @Test fun renamingAnOpenTabKeepsBothViewsAndFutureWritesOnTheRenamedFile() {
+        for (kind in listOf(LiteKind.NOTE, LiteKind.CANVAS)) {
+            assertIs<LiteOpen.Opened>(store.create(folder, "First", kind)).session.use { writer ->
+                val before = writer.path
+                val original = bytes(before)
+                assertTrue(library.setNotePinned(before, true))
+                assertTrue(library.setColors(folder, mapOf(before.name to blue)))
+                assertIs<LiteOpen.Opened>(store.open(before)).session.use { reader ->
+                    val after = library.rename(writer, "Second", reader).path()
+                    assertFalse(fs.exists(before))
+                    assertContentEquals(original, bytes(after))
+                    assertTrue(after in library.notePins())
+                    assertEquals(blue, library.colors(folder)[after.name])
+                    for (session in listOf(writer, reader)) {
+                        assertEquals(after, session.path)
+                        assertEquals(after.toString(), session.note?.path ?: session.canvas?.path)
+                        assertTrue(session.sourceIsCurrent())
+                    }
+                    writer.markEdited()
+                    assertEquals(LiteSave.Saved, writer.save())
+                    assertTrue(writer.sourceIsCurrent())
+                    assertFalse(fs.exists(before))
+                }
+            }
+        }
+    }
+
+    @Test fun aTabCannotRenameAnUnsavedOrReplacedFileOrStealAnExistingName() {
+        assertIs<LiteOpen.Opened>(store.create(folder, "First", LiteKind.NOTE)).session.use { writer ->
+            val first = writer.path
+            val other = put(folder / "Second.xnote", "untouched")
+            assertTrue(library.setNotePinned(first, true))
+            fails(LibraryFailure.NAME_CONFLICT, library.rename(writer, "Second"))
+            assertEquals("untouched", contents(other))
+            writer.markEdited()
+            fails(LibraryFailure.IO_ERROR, library.rename(writer, "Third"))
+            assertEquals(LiteSave.Saved, writer.save())
+            fs.atomicMove(other, first)
+            fails(LibraryFailure.IO_ERROR, library.rename(writer, "Third"))
+            assertEquals(first, writer.path)
+            assertEquals(listOf(first), library.notePins())
+            assertEquals("untouched", contents(first))
+            assertFalse(fs.exists(folder / "Third.xnote"))
+        }
     }
 
     @Test fun folderRenameAndMoveCarryNestedPinsAndColorsWithoutTouchingTheDocuments() {

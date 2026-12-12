@@ -122,7 +122,7 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < MinTouchTarget * 14
         key(editor) {
-            val name = editor.session.path.name
+            val name = editor.fileName
             val positions = if (window.singleBar || !window.split && window.showTabs) window.tabs.toolbar else null
             TabToolbar(positions, palette) {
                 EditorToolbar(

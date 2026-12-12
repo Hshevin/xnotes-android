@@ -5,10 +5,14 @@ import com.xnotes.core.tabs.TabStrip
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.iosapp.home.HomeState
 import com.xnotes.iosapp.home.nowMillis
+import com.xnotes.iosapp.home.renameError
+import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.map.SourceRef
 import com.xnotes.map.source.*
 import com.xnotes.storage.ios.IosStorageLocations
+import com.xnotes.storage.library.Library
+import com.xnotes.storage.library.LibraryResult
 import com.xnotes.storage.lite.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -172,7 +176,7 @@ internal class WindowWorkspace(
         val editor = InkEditor(session, worker, readOnly = !held.writable, prefs = prefs) { back(pane) }
         editor.onClosed = held::close
         pane.editor = editor
-        fun index() { scope.launch(Dispatchers.Default) { runCatching { record(path) } } }
+        fun index() { scope.launch(Dispatchers.Default) { runCatching { record(session.path) } } }
         index()
         editor.onSaved = { index(); leases.notifyChange() }
         editor.onRequestEnablePageIds = { index -> enablePageIds(pane, index) }
@@ -434,6 +438,58 @@ internal class WindowWorkspace(
     }
 
     private enum class Outcome { APPLIED, UNAVAILABLE, BLOCKED }
+
+    /** Reveal a background tab through the usual save and identity checks before offering its name. */
+    fun requestRename(id: Long, show: (FileTab) -> Unit) {
+        if (!canResize || !prefs.tabsEnabled || id !in tabs.strip) return
+        if (id in tabs.strip.shown) {
+            tabs[id]?.let(show)
+            return
+        }
+        runChange {
+            when (realize(tabs.strip.select(id))) {
+                Outcome.APPLIED -> focused.file?.let(show)
+                Outcome.UNAVAILABLE -> focused.say(text("tab_unavailable"))
+                Outcome.BLOCKED -> Unit
+            }
+        }
+    }
+
+    fun renameTab(file: FileTab, name: String, done: (String?) -> Unit) {
+        if (!canResize) return done(text("file_busy"))
+        val views = panes.filter { it.path == file.path && it.file?.id == file.id }
+        val owner = views.singleOrNull { it.lease?.writable == true } ?: return done(text("tab_unavailable"))
+        val writer = owner.editor ?: return done(text("tab_unavailable"))
+        val reference = views.firstOrNull { it !== owner }?.editor?.session
+        runChange {
+            if (!awaitWorkspaceEditors(listOf(writer)) || disposed || !writer.session.sourceIsCurrent()) {
+                done(writer.warning ?: text("tab_unavailable"))
+                return@runChange
+            }
+            val result = withContext(Dispatchers.Default) {
+                Library(KFiles.system, root, storage).rename(writer.session, name, reference)
+            }
+            when (result) {
+                is LibraryResult.Failure -> done(renameError(result))
+                is LibraryResult.Success -> {
+                    val path = result.path
+                    views.forEach { it.editor?.renamed() }
+                    owner.home.followMove(file.path, path)
+                    for (pane in panes) {
+                        val back = pane.returnTo
+                        if (back?.canvasDocumentId == file.id && back.canvasLocation == file.path.toString()) {
+                            pane.returnTo = back.copy(canvasLocation = path.toString())
+                        }
+                        if (pane !== owner) pane.home.refresh()
+                    }
+                    rememberPosition()
+                    leases.notifyChange()
+                    scope.launch(Dispatchers.Default) { runCatching { record(file.path); record(path) } }
+                    done(null)
+                }
+            }
+        }
+    }
 
     fun closeTabs(ids: Collection<Long>) {
         if (ids.isEmpty() || busy) return

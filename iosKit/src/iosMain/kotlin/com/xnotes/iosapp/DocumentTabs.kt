@@ -11,6 +11,7 @@ import com.xnotes.core.tabs.StripLayout
 import androidx.compose.ui.input.pointer.pointerInput
 import com.xnotes.iosapp.home.HomeMenu
 import com.xnotes.iosapp.home.MenuRow
+import com.xnotes.iosapp.home.RenameDialog
 import kotlin.math.abs
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -245,6 +246,10 @@ internal fun DocumentTabBar(
     val enabled = !window.busy
     val entries = strip.order
     val current = strip.current
+    var renaming by remember { mutableStateOf<FileTab?>(null) }
+    renaming?.let { file ->
+        RenameDialog(file.path, { renaming = null }) { name, done -> window.renameTab(file, name, done) }
+    }
     LaunchedEffect(current, entries) {
         val index = entries.indexOf(current)
         if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
@@ -345,6 +350,10 @@ internal fun DocumentTabBar(
                                 window.changeTabs(strip.beside(id))
                             }
                             MenuRow(text("tab_show_folder"), XnotesIcons.folder) { menu = false; window.homeAll(tab.path.parent) }
+                            MenuRow(text("rename"), XnotesIcons.edit) {
+                                menu = false
+                                window.requestRename(id) { renaming = it }
+                            }
                             if (strip.othersThan(id).isNotEmpty()) MenuRow(text("tab_close_others")) {
                                 menu = false
                                 window.closeTabs(strip.othersThan(id))

@@ -88,7 +88,17 @@ internal class DocumentLeases(private val identityOf: (Path) -> FileIdentity? = 
     // A file operation can be initiated by either pane.
     fun register(strip: DocumentTabs) { tabs += strip }
     fun unregister(strip: DocumentTabs) { tabs -= strip }
-    fun followMove(from: Path, to: Path?) { tabs.forEach { it.followMove(from, to) } }
+    fun followMove(from: Path, to: Path?) {
+        if (to != null) {
+            lock.lock()
+            try {
+                for ((token, owner) in writers) if (owner.path == from) {
+                    writers[token] = owner.copy(path = to, identity = identityOf(to))
+                }
+            } finally { lock.unlock() }
+        }
+        tabs.forEach { it.followMove(from, to) }
+    }
 
     fun notifyChange() {
         revision++

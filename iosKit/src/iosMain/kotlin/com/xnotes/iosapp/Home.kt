@@ -168,7 +168,6 @@ private fun ColumnScope.Viewer(
 ) {
     val palette = ToolbarPalette.forTheme(dark)
     val detailStyle = TextStyle(color = palette.secondary, fontSize = TextSize.bodyLarge)
-    val path = model.session.path
     val activePage = remember(model) { model.pageIndex() }
     var renderFailed by remember(model) { mutableStateOf(false) }
     SideEffect { model.dark = dark }
@@ -236,7 +235,7 @@ private fun ColumnScope.Viewer(
         ScreenshotActionBar(model, dark)
         EditorAiOverlay(model, dark, Modifier.align(Alignment.TopEnd))
         ReadingIslandsOverlay(
-            filename = path.name.substringBeforeLast('.'),
+            filename = model.fileName.substringBeforeLast('.'),
             editor = model,
             dark = dark,
             titleStyle = nameStyle,

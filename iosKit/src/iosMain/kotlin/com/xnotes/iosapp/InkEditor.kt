@@ -39,6 +39,9 @@ internal class InkEditor(
     private val leave: () -> Unit,
 ) {
     internal val history = History()
+    var fileName by mutableStateOf(session.path.name)
+        private set
+    fun renamed() { fileName = session.path.name }
     private val gestures = PencilGestures(Tool.PEN.id)
     var tool by mutableStateOf(Tool.PEN); private set
     private var previousTool: Tool = Tool.PEN

@@ -24,6 +24,14 @@ internal fun nowMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong(
 /** The top folder's colours, pins and Trash, kept on disk the way Android keeps them. */
 internal val library by lazy { Library(KFiles.system, IosStorageLocations.documents, store, ::nowMillis) }
 
+internal fun renameError(result: LibraryResult.Failure): String = text(when (result.reason) {
+    LibraryFailure.NAME_CONFLICT -> "err_name_taken"
+    LibraryFailure.INVALID_NAME -> "err_invalid_name"
+    LibraryFailure.PENDING_RECOVERY -> "err_pending_recovery"
+    LibraryFailure.NOT_FOUND -> "open_missing"
+    else -> "err_rename"
+})
+
 /**
  * What the explorer does to files: each runs off the main thread, then the folders are read again and
  * Recent and the sidebar's pins follow what moved. Failures say so at the bottom of the screen.
@@ -72,12 +80,15 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
         if (ActiveDocuments.inUse(item)) return done(text("file_busy"))
         scope.launch {
             val result = withContext(Dispatchers.Default) { library.rename(item, name) }
-            if (result is LibraryResult.Success) {
-                state.followMove(item, result.path)
-                state.revision++
-                ActiveDocuments.notifyChange()
-                done(null)
-            } else done(errorText(result))
+            when (result) {
+                is LibraryResult.Success -> {
+                    state.followMove(item, result.path)
+                    state.revision++
+                    ActiveDocuments.notifyChange()
+                    done(null)
+                }
+                is LibraryResult.Failure -> done(renameError(result))
+            }
         }
     }
 
@@ -172,13 +183,6 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
     fun deleteForever(item: TrashItem) = io { library.delete(item) }
 
     fun emptyTrash() = io { library.emptyTrash() }
-
-    private fun errorText(result: LibraryResult): String = text(when ((result as? LibraryResult.Failure)?.reason) {
-        LibraryFailure.NAME_CONFLICT -> "err_name_taken"
-        LibraryFailure.INVALID_NAME -> "err_invalid_name"
-        LibraryFailure.PENDING_RECOVERY -> "err_pending_recovery"
-        else -> "err_rename"
-    })
 
     /** Why some of a batch failed, when they all failed for one reason worth telling. */
     private fun batchError(results: List<LibraryResult>, fallback: String): String =

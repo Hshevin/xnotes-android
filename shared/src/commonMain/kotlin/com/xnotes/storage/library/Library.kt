@@ -9,6 +9,7 @@ import com.xnotes.core.util.locked
 import com.xnotes.format.BundleMigration
 import com.xnotes.kio.Uuids
 import com.xnotes.storage.lite.LiteKind
+import com.xnotes.storage.lite.LiteSession
 import com.xnotes.storage.lite.LiteStore
 import okio.FileMetadata
 import okio.FileSystem
@@ -122,7 +123,15 @@ class Library(
         if (before != after) json(root / SIDECAR / PINS, SidecarJson.pins(after))
     }
 
-    fun rename(item: Path, newName: String): LibraryResult = change {
+    fun rename(item: Path, newName: String): LibraryResult = change { renameEntry(item, newName, ::moveUnlessProtected) }
+
+    fun rename(session: LiteSession, newName: String, reference: LiteSession? = null): LibraryResult = change {
+        renameEntry(session.path, newName) { from, to ->
+            session.renameSource(from, to, reference) { moveUnlessProtected(from, to) }
+        }
+    }
+
+    private fun renameEntry(item: Path, newName: String, move: (Path, Path) -> Unit): Path {
         val info = files.entry(item)
         if (!validName(newName)) refuse(LibraryFailure.INVALID_NAME)
         val kind = if (info.isRegularFile) DocumentKind.ofName(item.name) else null
@@ -130,7 +139,7 @@ class Library(
             val stem = if (newName.endsWith(kind.suffix, true)) newName.dropLast(kind.suffix.length) else newName
             stem + item.name.takeLast(kind.suffix.length)
         }
-        relocate(item, item.parent!! / name)
+        return relocate(item, item.parent!! / name, move)
     }
 
     fun moveInto(items: List<Path>, target: Path): List<LibraryResult> = changes(items) { item ->
@@ -154,7 +163,7 @@ class Library(
         return info
     }
 
-    private fun relocate(item: Path, dest: Path): Path {
+    private fun relocate(item: Path, dest: Path, move: (Path, Path) -> Unit = ::moveUnlessProtected): Path {
         if (dest == item) return item
         val oldDir = item.parent!!
         val newDir = dest.parent!!
@@ -167,7 +176,7 @@ class Library(
                 colors(newDir, mapOf(dest.name to color))
             }
             repin(item, dest)
-            moveUnlessProtected(item, dest)
+            move(item, dest)
         }
         return dest
     }
