@@ -1,9 +1,13 @@
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// The converter takes ownership of both open file descriptors, even on failure.
+bool xnotes_convert(int input, int output);
 
 void *xn_pdf_open(const void *bytes, int length, const char *password);
 void *xn_pdf_open_file(const char *path, const char *password);

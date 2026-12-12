@@ -789,3 +789,11 @@
 "reopen_tab" = "Reopen closed tab";
 "open_another" = "Open another file";
 "tab_unavailable" = "Couldn’t reopen this file. Check its location and any pending recovery.";
+"import_files" = "Import PDF or Word";
+"import_word" = "Import Word document";
+"import_word_failed" = "Couldn’t convert this Word file. Check that it’s a valid, unprotected .docx file under 128 MB.";
+"import_count" = "Importing %1$d of %2$d";
+"import_summary" = "Imported %1$d of %2$d";
+"import_failures" = "Couldn’t import";
+"import_skipped" = "Skipped %d";
+"import_stop" = "Stop after this file";

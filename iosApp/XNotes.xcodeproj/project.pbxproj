@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		2ABA4575A89D865840F8322D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6201096D3DE6D2C0CE8BEA93 /* Assets.xcassets */; };
 		8AB6FB3A0CA4B0851BD0025C /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AEADC9CB38BAB5C627D3ED0E /* Localizable.strings */; };
+		A18A5BF90EDA7E65EB09DDB7 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = 425FC62290607566ADC44AE5 /* licenses */; };
 		A55F1C61246DF59DF0A4BA34 /* templates in Resources */ = {isa = PBXBuildFile; fileRef = 55376B685D49C6F667AAF242 /* templates */; };
 		E67CDD2C1A443C1A6D1DB4D4 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76176A4FBC4740B1600DD325 /* AppDelegate.swift */; };
 /* End PBXBuildFile section */
@@ -16,6 +17,7 @@
 /* Begin PBXFileReference section */
 		0CBAB48ECBF6C66749F54608 /* XNotes.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XNotes.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		20E5486C2911246624FE92FA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		425FC62290607566ADC44AE5 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = ../app/src/main/assets/licenses; sourceTree = SOURCE_ROOT; };
 		55376B685D49C6F667AAF242 /* templates */ = {isa = PBXFileReference; lastKnownFileType = folder; name = templates; path = ../app/src/main/assets/templates; sourceTree = SOURCE_ROOT; };
 		6201096D3DE6D2C0CE8BEA93 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		76176A4FBC4740B1600DD325 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -46,6 +48,7 @@
 		F7B605A0C9CAEE9E2367E8EA = {
 			isa = PBXGroup;
 			children = (
+				425FC62290607566ADC44AE5 /* licenses */,
 				55376B685D49C6F667AAF242 /* templates */,
 				4BA7580EDFB01187C4DD8344 /* XNotes */,
 				9780EBDE2FF8FED73D2C93C6 /* Products */,
@@ -112,6 +115,7 @@
 			files = (
 				2ABA4575A89D865840F8322D /* Assets.xcassets in Resources */,
 				8AB6FB3A0CA4B0851BD0025C /* Localizable.strings in Resources */,
+				A18A5BF90EDA7E65EB09DDB7 /* licenses in Resources */,
 				A55F1C61246DF59DF0A4BA34 /* templates in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -21,7 +21,14 @@ kotlin {
     sourceSets.commonTest.dependencies { implementation(kotlin("test")) }
 }
 
+val simulatorImportFiles by tasks.registering(Sync::class) {
+    from(rootProject.file("app/src/androidTest/assets/mixed.docx"))
+    into(layout.buildDirectory.dir("bin/iosSimulatorArm64/debugTest/imports"))
+}
+
 tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+    dependsOn(simulatorImportFiles)
+    inputs.files(simulatorImportFiles)
     standalone.set(false)
     providers.gradleProperty("iosTestDevice").orNull?.let { device.set(it) }
 }

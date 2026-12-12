@@ -789,3 +789,11 @@
 "reopen_tab" = "重新打开已关闭的标签页";
 "open_another" = "打开其他文件";
 "tab_unavailable" = "无法重新打开此文件，请检查文件位置和待恢复的笔记。";
+"import_files" = "导入 PDF 或 Word";
+"import_word" = "导入 Word 文档";
+"import_word_failed" = "无法转换这份 Word 文档。请确认它是未加密的 .docx 文件，大小不超过 128 MB。";
+"import_count" = "正在导入第 %1$d 份，共 %2$d 份";
+"import_summary" = "已导入 %1$d 份，共 %2$d 份";
+"import_failures" = "导入失败";
+"import_skipped" = "已跳过 %d 份";
+"import_stop" = "导完这份后停止";

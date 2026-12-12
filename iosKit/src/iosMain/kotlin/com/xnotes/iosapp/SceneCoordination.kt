@@ -145,7 +145,7 @@ internal class LastPresentationStore(
 /**
  * Receives files opened from the iPadOS Files app or AirDrop (`scene(_:openURLContexts:)`) for a
  * specific scene. Files already inside Documents open directly; external `.xnote` / `.xcanvas`
- * bundles are copied into Documents with a fresh independent document UUID; external PDFs import
+ * bundles are copied into Documents with a fresh independent document UUID; external PDFs and Word files import
  * as annotated notes.
  */
 object SceneUrlOpener {
@@ -196,14 +196,12 @@ object SceneUrlOpener {
         try {
             val source = rawPath.toPath()
             val canonical = KFiles.system.canonicalizeOrNull(source) ?: source
-            if (!source.name.endsWith(".pdf", ignoreCase = true) && canonical.toString().startsWith("$normalizedRoot/") && "/.xnote/" !in canonical.toString()) {
+            if (!source.isFixedPageSource() && canonical.toString().startsWith("$normalizedRoot/") && "/.xnote/" !in canonical.toString()) {
                 val relative = canonical.toString().removePrefix("$normalizedRoot/")
                 return (root / relative) to null
             }
-            val lower = source.name.lowercase()
-            if (lower.endsWith(".pdf")) {
-                val stem = source.name.substringBeforeLast('.', source.name).ifBlank { text("untitled") }
-                val opened = store.importPdf(targetDir, stem, canonical) as? LiteOpen.Opened
+            if (source.isFixedPageSource()) {
+                val opened = store.importFixedPage(targetDir, source.importStem(), canonical)
                 return opened?.session?.path to opened
             }
             val kind = DocumentKind.ofName(source.name)

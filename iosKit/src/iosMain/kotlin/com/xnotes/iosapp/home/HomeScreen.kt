@@ -30,6 +30,10 @@ import com.xnotes.explorer.EntryGroup
 import com.xnotes.explorer.EntryKind
 import com.xnotes.explorer.ExplorerLayout
 import com.xnotes.iosapp.ActiveDocuments
+import com.xnotes.iosapp.importBatch
+import com.xnotes.iosapp.importFixedPage
+import com.xnotes.iosapp.importStem
+import com.xnotes.iosapp.isWord
 import com.xnotes.iosapp.store
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
@@ -111,6 +115,12 @@ internal fun HomeScreen(
         value = withContext(Dispatchers.Default) { runCatching { store.pendingRecoveries() }.getOrDefault(emptyList()) }
     }
     val creator = remember { Creator() }
+    DisposableEffect(creator) {
+        onDispose {
+            creator.disposed = true
+            if (!creator.busy) creator.pending?.cleanUp()
+        }
+    }
     val sheet = remember { mutableStateOf<HomeSheet?>(null) }
     val drag = remember { HomeDragState() }
     var rootOriginInWindow by remember { mutableStateOf(Offset.Zero) }
@@ -230,13 +240,18 @@ private class Create(val icon: androidx.compose.ui.graphics.vector.ImageVector, 
 private val creates = listOf(
     Create(XnotesIcons.edit, "new_note_menu", Naming.NOTE),
     Create(XnotesIcons.canvas, "new_canvas_menu", Naming.CANVAS),
-    Create(XnotesIcons.importDoc, "import_pdf", null),
+    Create(XnotesIcons.importDoc, "import_files", null),
     Create(XnotesIcons.newFolder, "new_folder_menu", Naming.FOLDER),
 )
 
+internal class PickedFiles(val folder: Path, val copies: List<Path>) {
+    fun cleanUp() = copies.forEach { file -> runCatching { KFiles.system.delete(file) } }
+}
+
 internal class Creator {
     var naming by mutableStateOf<Naming?>(null)
-    var pendingPdf by mutableStateOf<Path?>(null)
+    var pending by mutableStateOf<PickedFiles?>(null)
+    var disposed = false
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
 }
@@ -250,20 +265,24 @@ private fun RowScope.CreateActions(state: HomeState) {
     val importer = rememberImporter(state)
     creates.filter { it.naming != Naming.FOLDER }.forEach { c ->
         PrimaryButton(c.icon, text(c.menu)) {
-            if (c.naming == null) PdfPicker.pick(controller, importer) else { creator.error = null; creator.naming = c.naming }
+            if (c.naming == null) FixedPagePicker.pick(controller, importer) else { creator.error = null; creator.naming = c.naming }
         }
     }
 }
 
 @Composable
-private fun rememberImporter(state: HomeState): (Path?) -> Unit {
+private fun rememberImporter(state: HomeState): (List<Path>) -> Unit {
     val creator = LocalCreator.current
-    return { picked ->
-        if (picked != null && !creator.busy) {
-            creator.pendingPdf?.let { prev -> if (prev != picked) runCatching { KFiles.system.delete(prev) } }
-            creator.error = null
-            creator.naming = null
-            creator.pendingPdf = picked
+    val folder = state.current
+    return { paths ->
+        if (paths.isNotEmpty()) {
+            val picked = PickedFiles(folder, paths)
+            if (creator.disposed || creator.busy || creator.pending != null) picked.cleanUp()
+            else {
+                creator.error = null
+                creator.naming = null
+                creator.pending = picked
+            }
         }
     }
 }
@@ -285,8 +304,6 @@ private fun recentEntries(recents: List<RecentDoc>): List<IosDocumentEntry> = re
     IosDocumentEntry(r.path, kind, info.lastModifiedAtMillis, info.size ?: 0, info.createdAtMillis, null, color)
 }
 
-private fun pdfStem(name: String) = name.substringBeforeLast('.', name).ifBlank { text("untitled") }
-
 @Composable
 private fun NewButton(state: HomeState, modifier: Modifier) {
     val p = LocalHome.current
@@ -305,7 +322,7 @@ private fun NewButton(state: HomeState, modifier: Modifier) {
             creates.forEach { c ->
                 MenuRow(text(c.menu), c.icon, height = HomeSize.menuRow) {
                     menu = false
-                    if (c.naming == null) PdfPicker.pick(controller, importer) else { creator.error = null; creator.naming = c.naming }
+                    if (c.naming == null) FixedPagePicker.pick(controller, importer) else { creator.error = null; creator.naming = c.naming }
                 }
             }
         }
@@ -317,46 +334,54 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
     val creator = LocalCreator.current
     val created = LocalOnCreated.current
     val scope = rememberCoroutineScope()
-    val pendingPdf = creator.pendingPdf
-    if (pendingPdf != null) {
-        key(pendingPdf) {
-        NameDialog(
-            title = text("import_pdf"),
-            initial = pdfStem(pendingPdf.name),
-            confirm = text("import_title"),
-            placeholder = text("note_name_hint"),
-            allowEmpty = false,
-            error = creator.error,
-            onConfirm = { name ->
-                if (creator.busy) return@NameDialog
-                if (name.isBlank() || name.startsWith('.') || name.any { it == '/' || it == '\\' || it.isISOControl() }) {
-                    creator.error = text("err_rename")
-                    return@NameDialog
-                }
-                creator.error = null
-                creator.busy = true
-                scope.launch {
-                    var owned: LiteOpen.Opened? = null
-                    try {
-                        val result = withContext(Dispatchers.Default) {
-                            try { store.importPdf(folder, name, pendingPdf) }
-                            finally { runCatching { KFiles.system.delete(pendingPdf) } }
-                        }
-                        creator.pendingPdf = null
-                        owned = result as? LiteOpen.Opened
-                        if (owned == null) state.say(text("import_pdf_failed"))
-                        else { state.revision++; if (created(owned)) owned = null }
-                    } finally { owned?.session?.close(); creator.busy = false }
-                }
-            },
-            onDismiss = {
-                if (!creator.busy) {
-                    creator.pendingPdf = null
+    val picked = creator.pending
+    if (picked != null) {
+        key(picked) {
+            val source = picked.copies.singleOrNull()
+            if (source == null) BatchImport(state, creator, picked)
+            else if (creator.busy) ImportDialog(text("import_title"), listOf(source.name))
+            else NameDialog(
+                title = text(if (source.isWord()) "import_word" else "import_pdf"),
+                initial = source.importStem(),
+                confirm = text("import_title"),
+                placeholder = text("note_name_hint"),
+                allowEmpty = false,
+                error = creator.error,
+                onConfirm = { name ->
+                    if (creator.busy) return@NameDialog
+                    if (name.isBlank() || name.startsWith('.') || name.any { it == '/' || it == '\\' || it.isISOControl() }) {
+                        creator.error = text("err_rename")
+                        return@NameDialog
+                    }
                     creator.error = null
-                    scope.launch(Dispatchers.Default) { runCatching { KFiles.system.delete(pendingPdf) } }
-                }
-            },
-        )
+                    creator.busy = true
+                    scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                        var owned: LiteOpen.Opened? = null
+                        try {
+                            withContext(Dispatchers.Default) { owned = store.importFixedPage(picked.folder, name, source) }
+                            val opened = owned
+                            if (opened == null) state.say(text(if (source.isWord()) "import_word_failed" else "import_pdf_failed"))
+                            else {
+                                state.revision++
+                                ActiveDocuments.notifyChange()
+                                if (created(opened)) owned = null
+                            }
+                        } finally {
+                            owned?.session?.close()
+                            picked.cleanUp()
+                            creator.pending = null
+                            creator.busy = false
+                        }
+                    }
+                },
+                onDismiss = {
+                    if (!creator.busy) {
+                        creator.pending = null
+                        creator.error = null
+                        picked.cleanUp()
+                    }
+                },
+            )
         }
         return
     }
@@ -467,6 +492,69 @@ private fun Notice(state: HomeState, modifier: Modifier) {
                     .clickable(role = Role.Button) { state.notice = null; notice.run?.invoke() }.padding(horizontal = Space.s12),
                 contentAlignment = Alignment.Center,
             ) { Label(notice.action, p.selectionForeground, TextSize.bodyLarge, weight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun BatchImport(state: HomeState, creator: Creator, picked: PickedFiles) {
+    var index by remember { mutableIntStateOf(0) }
+    var stop by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<com.xnotes.iosapp.ImportResult?>(null) }
+    val files = picked.copies
+    LaunchedEffect(picked) {
+        creator.busy = true
+        try {
+            result = withContext(Dispatchers.Default) {
+                store.importBatch(picked.folder, files) { current, _ ->
+                    withContext(Dispatchers.Main) {
+                        if (!stop) index = current
+                        !stop
+                    }
+                }
+            }
+        } finally {
+            picked.cleanUp()
+            creator.busy = false
+            state.revision++
+            ActiveDocuments.notifyChange()
+        }
+    }
+    val finished = result
+    if (finished == null) {
+        ImportDialog(fmt("import_count", index + 1, files.size), listOf(files[index].name)) {
+            if (index < files.lastIndex) DialogButton(text("import_stop"), false, !stop) { stop = true }
+        }
+    } else {
+        val rows = buildList {
+            if (finished.skipped > 0) add(fmt("import_skipped", finished.skipped))
+            if (finished.failed.isNotEmpty()) {
+                add(text("import_failures"))
+                addAll(finished.failed)
+            }
+        }
+        ImportDialog(fmt("import_summary", finished.imported, files.size), rows, { creator.pending = null }) {
+            DialogButton(text("close"), true, true) { creator.pending = null }
+        }
+    }
+}
+
+@Composable
+private fun ImportDialog(
+    title: String, lines: List<String>, dismiss: () -> Unit = {}, action: @Composable () -> Unit = {},
+) {
+    val p = LocalHome.current
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
+        Column(
+            Modifier.width(HomeSize.dialogWidth).clip(RoundedCornerShape(HomeSize.sheetCorner))
+                .background(p.sheet).padding(Space.s24),
+            verticalArrangement = Arrangement.spacedBy(Space.s16),
+        ) {
+            Label(title, p.text, TextSize.heading, weight = FontWeight.Medium, lines = 2)
+            if (lines.isNotEmpty()) LazyColumn(Modifier.heightIn(max = HomeSize.dialogWidth).weight(1f, fill = false)) {
+                items(lines) { Label(it, p.text, TextSize.bodyLarge, Modifier.padding(vertical = Space.s4), lines = 4) }
+            }
+            Box(Modifier.align(Alignment.End)) { action() }
         }
     }
 }
