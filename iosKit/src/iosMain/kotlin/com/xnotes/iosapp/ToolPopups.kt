@@ -112,6 +112,7 @@ internal fun SettingsButton(editor: InkEditor, palette: ToolbarPalette) {
 @Composable
 internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
     val custom = editor.tools.customColor
+    val drag = LocalWorkspace.current?.colors
     ToolSettings.swatches(editor.dark).forEachIndexed { index, baseInk ->
         val chosen = index == editor.tools.colorIndex
         val shownInk = if (chosen && custom != null) custom else baseInk
@@ -120,6 +121,7 @@ internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
         Box {
             Box(
                 Modifier.size(ToolbarSize.swatchSlot, ToolbarSize.button)
+                    .colorSource(drag, shownInk)
                     .clickable(enabled = !editor.active, role = Role.Button) {
                         if (chosen) {
                             editor.popup = if (editor.popup == ToolPopup.COLOR) null else ToolPopup.COLOR

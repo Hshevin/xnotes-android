@@ -70,6 +70,7 @@ internal class InkInput(
     }
 
     init {
+        editor.dropSpace = space
         editor.selection = selection
         editor.shapeDraw = shapeDraw
         editor.tapeDraw = tapeDraw
@@ -351,6 +352,7 @@ internal class InkInput(
 
     fun close() {
         detached = true; finish(emptyList(), true)
+        if (editor.dropSpace === space) editor.dropSpace = null
         if (editor.selection === selection) editor.selection = null
         if (editor.shapeDraw === shapeDraw) editor.shapeDraw = null
         if (editor.tapeDraw === tapeDraw) editor.tapeDraw = null

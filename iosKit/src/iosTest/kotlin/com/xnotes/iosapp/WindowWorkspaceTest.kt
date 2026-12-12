@@ -2,6 +2,16 @@ package com.xnotes.iosapp
 
 import androidx.compose.runtime.snapshots.Snapshot
 import com.xnotes.core.tools.Tool
+import androidx.compose.ui.geometry.Offset
+import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
+import com.xnotes.core.shapes.ShapeKind
+import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.model.Stroke
+import com.xnotes.core.fill.DropAction
+import com.xnotes.core.stroke.Sample
+import com.xnotes.core.tools.ToolConfig
 import platform.Foundation.NSURL
 import com.xnotes.kio.FileIdentity
 import com.xnotes.kio.KFiles
@@ -423,5 +433,104 @@ class WindowWorkspaceTest {
         finish()
         assertFalse(window.tray.preferencesOpen)
         assertFalse(window.showTray)
+    }
+    private fun InkEditor.place(left: Float) {
+        dropBounds = androidx.compose.ui.geometry.Rect(left, 120f, left + 480f, 600f)
+        dropSpace = object : InkSpace {
+            override val origin = Pt.ZERO
+            override val density = 2.0
+            override val zoom = 1.0
+            override fun paper(page: Int) = if (session.note == null) null else Rect(0.0, 0.0, 240.0, 240.0)
+            override fun pageAt(content: Pt) = 0
+            override fun hasPage(page: Int) = page == 0
+            override fun writable(page: Int) = (session.canvas?.layers ?: session.note!!.pages.first().layers).writable
+            override fun toPage(page: Int, content: Pt) = content
+            override fun fromPage(page: Int, local: Pt) = local
+            override fun night(page: Int) = false
+        }
+    }
+
+    private val blue = Rgba(44, 99, 222)
+    private fun rectangle() = ShapeItem(ShapeKind.RECTANGLE, Pt(25.0, 25.0), Pt(175.0, 175.0), black, 3.0)
+
+    @Test fun swatchUsesActualPaneAndOneHistoryStepAndAPreviewNeverMutatesInk() = exercise {
+        open(file("Sheet"))
+        val left = window.focused.editor!!
+        val leftShape = rectangle()
+        left.place(0f)
+        left.session.note!!.pages.first().items.add(leftShape)
+        window.openSide()
+        open(file("Board", LiteKind.CANVAS))
+        val right = window.focused.editor!!
+        val rightShape = rectangle()
+        right.place(500f)
+        right.session.canvas!!.add(rightShape)
+        val transfer = window.colors
+        assertTrue(transfer.begin(blue))
+        transfer.move(Offset(200f, 320f))
+        transfer.move(Offset(700f, 320f), final = true)
+        finish()
+        assertNull(leftShape.fillRgba)
+        assertEquals(blue, rightShape.fillRgba)
+        right.replay(true)
+        assertNull(rightShape.fillRgba)
+        assertFalse(right.canUndo)
+        right.replay(false)
+        assertEquals(blue, rightShape.fillRgba)
+        assertTrue(transfer.begin(blue))
+        transfer.move(Offset(50f, 320f), final = true)
+        finish()
+        assertSame(left, window.focused.editor)
+        assertEquals(blue, leftShape.strokeRgba)
+        left.replay(true)
+        assertEquals(black, leftShape.strokeRgba)
+        assertTrue(transfer.begin(blue))
+        transfer.move(Offset(200f, 320f))
+        transfer.cancel()
+        finish()
+        assertNull(leftShape.fillRgba)
+        assertFalse(left.canUndo || left.active)
+        left.session.note!!.pages.first().layers.run { update(activeId) { it.copy(locked = true) } }
+        assertTrue(transfer.begin(blue))
+        transfer.move(Offset(200f, 320f), final = true)
+        finish()
+        assertNull(leftShape.fillRgba)
+        assertFalse(left.canUndo || left.active)
+    }
+
+    @Test fun freehandFillsStayOnTheActiveLayerAndOutdatedProbesCannotWriteOtherLayers() = exercise {
+        for (kind in listOf(LiteKind.NOTE, LiteKind.CANVAS)) {
+            open(file("Fill-$kind", kind))
+            val model = window.focused.editor!!
+            val canvas = model.session.canvas
+            val page = model.session.note?.pages?.first()
+            val layers = canvas?.layers ?: page!!.layers
+            val originalLayer = layers.activeId
+            val inkLayer = layers.create("Lines")
+            val path = listOf(Pt(30.0, 30.0), Pt(180.0, 30.0), Pt(180.0, 180.0), Pt(30.0, 180.0), Pt(30.0, 30.0), Pt(60.0, 30.0))
+            val samples = path.zipWithNext().flatMap { (start, end) -> (0..75).map {
+                val p = start + (end - start) * (it / 75.0)
+                Sample(p.x, p.y, 1.0)
+            } }
+            val ink = Stroke(Tool.PEN, ToolConfig(baseWidth = 4.0, rgba = black), samples)
+            if (canvas != null) canvas.add(ink) else page!!.items.add(ink)
+            val edit = ColorDropEdit(model, 0, Rect(0.0, 0.0, 240.0, 240.0), 1.0, 2.0)
+            val decision = assertIs<DropAction.AddFill>(edit.decide(Pt(105.0, 105.0), blue))
+            layers.select(originalLayer)
+            assertFalse(edit.valid())
+            assertNull(edit.command(decision, blue))
+            layers.select(inkLayer.id)
+            val command = assertNotNull(edit.command(decision, blue))
+            command.redo()
+            fun items() = canvas?.items ?: page!!.items
+            assertSame(ink, items().last())
+            assertEquals(inkLayer.id, items().first().layerId)
+            command.undo()
+            assertSame(ink, items().single())
+            command.redo()
+            val fill = assertIs<ShapeItem>(items().first())
+            assertTrue(fill.isFill)
+            assertEquals(blue, fill.fillRgba)
+        }
     }
 }

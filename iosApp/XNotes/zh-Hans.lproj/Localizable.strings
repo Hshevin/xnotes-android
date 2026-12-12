@@ -856,3 +856,5 @@
 "show_minimap" = "显示画布小地图";
 "minimap_go" = "在画布小地图中跳转";
 "tray_paused" = "已暂停";
+"colour_drop_not_closed" = "此区域未封闭。";
+"color_drop_failed" = "未能应用此颜色。";

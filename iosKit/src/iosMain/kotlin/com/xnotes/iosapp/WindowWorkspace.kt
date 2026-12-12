@@ -64,6 +64,7 @@ internal class WindowWorkspace(
 ) {
     val tabs = DocumentTabs(scene, defaults, root).also(leases::register)
     val tray = WindowTray(scene, defaults)
+    val colors = ColorTransfers(scope, this)
     private val last = LastPresentationStore(defaults, root)
     private val secondary = "$scene.secondary"
     private val layoutKey = "scene.$scene.stacked"
@@ -93,6 +94,7 @@ internal class WindowWorkspace(
 
     fun close() {
         disposed = true
+        colors.cancel()
         leases.unregister(tabs)
         panes.forEach { it.release() }
     }

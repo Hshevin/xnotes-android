@@ -85,6 +85,8 @@ internal class InkEditor(
     var invalidate: (() -> Unit)? = null
     /** Optional targeted single-page invalidation so finishing ink only redraws the touched page. */
     var invalidatePage: ((Int) -> Unit)? = null
+    var dropSpace: InkSpace? = null
+    var dropBounds = androidx.compose.ui.geometry.Rect.Zero
     var visibleCanvas by mutableStateOf<com.xnotes.core.geometry.Rect?>(null)
     var centerCanvas: ((Pt) -> Unit)? = null
     var liveCanvasView: MetalViewport? = null

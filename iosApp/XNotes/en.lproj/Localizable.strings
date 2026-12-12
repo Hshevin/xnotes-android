@@ -856,3 +856,5 @@
 "show_minimap" = "Show canvas minimap";
 "minimap_go" = "Jump on the canvas";
 "tray_paused" = "Paused";
+"colour_drop_not_closed" = "This area isn’t closed.";
+"color_drop_failed" = "Couldn’t apply this color.";

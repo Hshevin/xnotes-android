@@ -11,6 +11,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -148,6 +150,7 @@ private fun DocumentsHome(sceneId: String) {
                     }
                 }
             }
+            ColorTransferOverlay(window.colors)
         }
     }
 }
@@ -207,7 +210,7 @@ private fun ColumnScope.Viewer(
                             surface
                         } catch (_: Exception) { renderFailed = true; UIView() }
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().onGloballyPositioned { model.dropBounds = it.boundsInWindow() },
                     properties = UIKitInteropProperties(interactionMode = UIKitInteropInteractionMode.NonCooperative),
                     update = { view ->
                         model.readingMode; model.tool; model.zoomLocked; model.replacing
