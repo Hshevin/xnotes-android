@@ -5,6 +5,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.xnotes.explorer.ExplorerLayout
 import com.xnotes.pen.pencil.PencilBinding
+import com.xnotes.core.model.Orientation
+import com.xnotes.core.model.PageSize
+import com.xnotes.core.model.PageSizeChoice
+import com.xnotes.core.tools.ToolbarItem
+import com.xnotes.core.tools.ToolbarLayout
+import com.xnotes.core.tools.ToolbarSection
+import com.xnotes.core.util.NameTemplate
+import com.xnotes.settings.ToolbarLook
+import com.xnotes.settings.ToolbarPosition
+import com.xnotes.settings.ToolbarSize
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 import platform.Foundation.NSUserDefaults
 
 internal enum class FingerAction(val label: String) {
@@ -74,6 +86,42 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     var autoScrollSpeed by mutableStateOf(loadInt(AUTOSCROLL, DEFAULT_AUTOSCROLL).coerceIn(AUTOSCROLL_RANGE))
         private set
 
+    private val kept = ArrayList<Kept<*>>()
+
+    /** "system", "dark" or "light". */
+    var appearance by choice("app.appearance", "system", APPEARANCES)
+    /** Where a note opened beside another goes: "left", "right", "top" or "bottom". */
+    var splitPosition by choice("app.splitPosition", "right", SPLIT_POSITIONS)
+    /** How many fingers move the page while its zoom is locked: "single", "double" or "none". */
+    var zoomLockPan by choice("editor.zoomLockPan", "single", LOCK_PANS)
+    var noteNameTemplate by keep("note.nameTemplate", NameTemplate.DEFAULT, { stringForKey(it) }) { key, v -> setObject(v, key) }
+    var newPage by keep("note.newPage", PageSizeChoice(PageSize.A4), { key -> dictionaryForKey(key)?.let(::readPage) }) { key, v -> setObject(writePage(v), key) }
+    var hidePageBorders by flag("note.hidePageBorders", false)
+    var pdfHeadingBookmarks by flag("note.pdfHeadingBookmarks", true)
+    /** Where home starts: "top", "last" or "shelves". */
+    var homeOpensTo by choice("home.opensTo", "top", HOME_STARTS)
+    var tapPreviews by flag("home.tapPreviews", false)
+    var showFolderCounts by flag("home.showFolderCounts", true)
+    var toolbarLook by keep("toolbar.look", ToolbarLook(), { key -> dictionaryForKey(key)?.let(::readLook) }) { key, v ->
+        setObject(mapOf("position" to v.position.id, "size" to v.size.id, "floating" to if (v.floating) 1 else 0), key)
+    }
+    var toolbarColors by keep("toolbar.colors", ToolSettings.SWATCHES, { key -> objectForKey(key)?.let { integerForKey(key).toInt() } }) { key, v -> setInteger(v.toLong(), key) }
+    /** The bars hold only [IPAD_ITEMS]; what is left out of them never shows here. */
+    var noteToolbar by keep("toolbar.note", ToolbarLayout.DEFAULT.on(NOTE_BAR), { key -> arrayForKey(key)?.let { readLayout(it, NOTE_BAR, ToolbarLayout.DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
+    var canvasToolbar by keep("toolbar.canvas", ToolbarLayout.CANVAS_DEFAULT.on(CANVAS_BAR), { key -> arrayForKey(key)?.let { readLayout(it, CANVAS_BAR, ToolbarLayout.CANVAS_DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
+
+    /** One setting: read once, watched by the screens that show it, and written as it changes. */
+    private inner class Kept<T>(private val key: String, private val default: T, read: NSUserDefaults.(String) -> T?, private val write: NSUserDefaults.(String, T) -> Unit) : ReadWriteProperty<Any?, T> {
+        private val state = mutableStateOf(defaults.read(key) ?: default)
+        init { kept += this }
+        override fun getValue(thisRef: Any?, property: KProperty<*>): T = state.value
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) { state.value = value; defaults.write(key, value) }
+        fun reset() { state.value = default; defaults.removeObjectForKey(key) }
+    }
+    private fun <T> keep(key: String, default: T, read: NSUserDefaults.(String) -> T?, write: NSUserDefaults.(String, T) -> Unit) = Kept(key, default, read, write)
+    private fun flag(key: String, default: Boolean) = keep(key, default, { k -> objectForKey(k)?.let { boolForKey(k) } }) { k, v -> setBool(v, k) }
+    private fun choice(key: String, default: String, among: List<String>) = keep(key, default, { k -> stringForKey(k)?.takeIf { it in among } }) { k, v -> setObject(v, k) }
+
     fun updateFingerDrawing(on: Boolean) { fingerDrawing = on; defaults.setBool(on, FINGER) }
     fun updateDoubleTap(action: String) { if (action in PENCIL_ACTIONS) { doubleTapAction = action; defaults.setObject(action, DOUBLE_TAP) } }
     fun updateSqueeze(action: String) { if (action in PENCIL_ACTIONS) { squeezeAction = action; defaults.setObject(action, SQUEEZE) } }
@@ -130,6 +178,7 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         updateZoomLimits(null, null, minMoved = true)
         updateAutoScrollSpeed(DEFAULT_AUTOSCROLL)
         NoteViews(defaults).defaults = NoteView()
+        kept.forEach { it.reset() }
     }
 
     val doubleTapBinding: PencilBinding get() = bindingOf(doubleTapAction)
@@ -151,6 +200,48 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     }
 
     companion object {
+        val APPEARANCES = listOf("system", "dark", "light")
+        val SPLIT_POSITIONS = listOf("left", "right", "top", "bottom")
+        val LOCK_PANS = listOf("single", "double", "none")
+        val HOME_STARTS = listOf("top", "last", "shelves")
+
+        /** The pen styles live in the pen's own popup, the wand in select's, and layers in the side panel. */
+        private val IPAD_ITEMS = ToolbarItem.entries.toSet() - setOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY,
+            ToolbarItem.SPEED, ToolbarItem.TAPER, ToolbarItem.WAND, ToolbarItem.LAYERS)
+        val NOTE_BAR: Set<ToolbarItem> = ToolbarLayout.NOTE_ITEMS intersect IPAD_ITEMS
+        val CANVAS_BAR: Set<ToolbarItem> = (ToolbarLayout.CANVAS_ITEMS intersect IPAD_ITEMS) - ToolbarItem.TEXT_BOX
+
+        /** This layout with only the [among] items, and no section left empty by it. */
+        fun ToolbarLayout.on(among: Set<ToolbarItem>): ToolbarLayout =
+            ToolbarLayout(sections.map { s -> ToolbarSection(s.entries.filter { it.item in among }) }.filter { it.entries.isNotEmpty() })
+
+        private fun writeLayout(layout: ToolbarLayout): List<List<String>> =
+            layout.sections.map { s -> s.entries.map { (if (it.visible) "+" else "-") + it.item.id } }
+
+        private fun readLayout(saved: List<*>, among: Set<ToolbarItem>, default: ToolbarLayout): ToolbarLayout = ToolbarLayout.fromRaw(
+            saved.map { section -> (section as? List<*>).orEmpty().filterIsInstance<String>().map { it.drop(1) to it.startsWith("+") } },
+            among, default.on(among),
+        )
+
+        private fun writePage(page: PageSizeChoice): Map<Any?, *> = mapOf(
+            "size" to page.size.displayName, "landscape" to if (page.orientation == Orientation.LANDSCAPE) 1 else 0,
+            "width" to page.customWidthMm, "height" to page.customHeightMm,
+        )
+
+        private fun readPage(saved: Map<Any?, *>): PageSizeChoice? {
+            fun mm(key: String, default: Double) = ((saved[key] as? Number)?.toDouble() ?: default).coerceIn(PageSize.CUSTOM_MIN_MM, PageSize.CUSTOM_MAX_MM)
+            return PageSizeChoice(
+                PageSize.entries.firstOrNull { it.displayName == saved["size"] } ?: return null,
+                if ((saved["landscape"] as? Number)?.toInt() == 1) Orientation.LANDSCAPE else Orientation.PORTRAIT,
+                mm("width", PageSize.A4.shortMm), mm("height", PageSize.A4.longMm),
+            )
+        }
+
+        private fun readLook(saved: Map<Any?, *>) = ToolbarLook(
+            ToolbarPosition.fromId(saved["position"] as? String ?: ""), ToolbarSize.fromId(saved["size"] as? String ?: ""),
+            (saved["floating"] as? Number)?.toInt() == 1,
+        )
+
         const val ACTION_SYSTEM = "system"
         const val ACTION_NONE = "none"
         val ZOOM_LIMITS = 20..1600
