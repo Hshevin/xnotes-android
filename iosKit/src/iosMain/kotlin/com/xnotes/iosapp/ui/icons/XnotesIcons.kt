@@ -257,6 +257,9 @@ internal object XnotesIcons {
         circle(15.0, 5.0, 1.0), circle(15.0, 12.0, 1.0), circle(15.0, 19.0, 1.0),
     )
 
+    /** Two ticks: select every one. */
+    val selectAll = icon("M18 6 7 17l-5-5", "M22 10l-7.5 7.5L13 16")
+
     val link = icon(
         "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
         "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",

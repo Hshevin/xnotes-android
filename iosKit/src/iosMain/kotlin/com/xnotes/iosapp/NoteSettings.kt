@@ -45,9 +45,7 @@ internal fun NoteSettings(editor: InkEditor, pin: (Boolean) -> Unit, close: () -
     var allPages by remember { mutableStateOf(true) }
     // Each template keeps the settings it was given for as long as the panel is open.
     val memory = remember(editor) { TemplateMemory() }
-    val catalog by produceState(TemplateCatalog(emptyList())) {
-        value = withContext(Dispatchers.Default) { runCatching { store.templates() }.getOrElse { TemplateCatalog(emptyList()) } }
-    }
+    val catalog = rememberTemplateCatalog()
     editor.revision
     PanelPages(page, { it.depth }) { shown ->
         val home = { page = NotePage.HOME }
@@ -474,4 +472,13 @@ private fun ColumnScope.LimitsPage(back: () -> Unit) {
     Limit("caption_min_zoom", prefs.minZoom, 50) { prefs.updateZoomLimits(it, prefs.maxZoom, minMoved = true) }
     CardDivider()
     Limit("caption_max_zoom", prefs.maxZoom, 400) { prefs.updateZoomLimits(prefs.minZoom, it, minMoved = false) }
+}
+
+/** The bundled and imported templates, read off the main thread; empty until they are in. */
+@Composable
+internal fun rememberTemplateCatalog(): TemplateCatalog {
+    val catalog by produceState(TemplateCatalog(emptyList())) {
+        value = withContext(Dispatchers.Default) { runCatching { store.templates() }.getOrElse { TemplateCatalog(emptyList()) } }
+    }
+    return catalog
 }

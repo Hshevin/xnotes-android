@@ -15,6 +15,7 @@ import okio.Path
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
+import platform.UIKit.UIDocumentPickerViewController
 import platform.UIKit.UIViewController
 import platform.UIKit.popoverPresentationController
 
@@ -42,6 +43,13 @@ internal object IosShare {
         }
         val top = topPresenter(controller)
         top.presentViewController(activity, animated = true, completion = null)
+    }
+
+    /** Files' own sheet for choosing where copies of [paths] go. */
+    fun saveFiles(controller: UIViewController, paths: List<Path>) {
+        val urls = paths.filter { KFiles.system.exists(it) }.map { NSURL.fileURLWithPath(it.toString()) }
+        if (urls.isEmpty()) return
+        topPresenter(controller).presentViewController(UIDocumentPickerViewController(forExportingURLs = urls, asCopy = true), animated = true, completion = null)
     }
 
     private fun topPresenter(root: UIViewController): UIViewController {
