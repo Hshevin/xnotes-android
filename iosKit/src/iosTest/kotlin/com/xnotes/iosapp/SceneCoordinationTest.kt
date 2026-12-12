@@ -23,6 +23,40 @@ class SceneCoordinationTest {
         fs.deleteRecursively(root)
     }
 
+    @Test fun tabsTrackPageAndMovesAcrossRelaunchWithoutOwningSessions() {
+        val prefs = IosPreferencesState(defaults)
+        assertFalse(prefs.tabsEnabled)
+        prefs.updateTabs(true)
+        assertTrue(IosPreferencesState(defaults).tabsEnabled)
+        val tabs = DocumentTabs("one", defaults, root)
+        val a = FileTab(root / "Week 1" / "A.xnote", "a")
+        val b = FileTab(root / "B.xcanvas", "b")
+        val c = FileTab(root / "C.xnote", "c")
+        tabs.shown(a)
+        tabs.shown(b)
+        tabs.shown(c)
+        tabs.shown(b)
+        assertEquals(listOf(a, b, c), tabs.open)
+        assertEquals(c, tabs.neighbour(b.path))
+        tabs.rememberPage(a.path, 8)
+        tabs.followMove(root / "Week 1", root / "Study")
+        val moved = FileTab(root / "Study" / "A.xnote", "a", 8)
+        tabs.close(b.path)
+        assertEquals(b, tabs.closed.single())
+        tabs.shown(b)
+        assertTrue(tabs.closed.isEmpty())
+        tabs.followMove(c.path, null)
+        assertEquals(listOf(moved, b), DocumentTabs("one", defaults, root).open)
+        assertTrue(DocumentTabs("two", defaults, root).open.isEmpty())
+        assertEquals(moved, tabs.neighbour(b.path))
+        tabs.close(b.path)
+        assertNull(tabs.neighbour(moved.path))
+        tabs.clear()
+        assertTrue(DocumentTabs("one", defaults, root).open.isEmpty())
+        prefs.reset()
+        assertFalse(prefs.tabsEnabled)
+    }
+
     @Test fun twoWindowsEditDifferentFilesWhileSameFileFallsBackToReadOnly() {
         val ids = mapOf(
             "/docs/A.xnote".toPath() to FileIdentity(1L, 101L),

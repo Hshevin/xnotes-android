@@ -40,7 +40,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okio.Path
 import okio.Path.Companion.toPath
@@ -68,7 +67,9 @@ private fun DocumentsHome(sceneId: String) {
     val nameStyle = TextStyle(color = foreground, fontSize = TextSize.title)
     val detailStyle = TextStyle(color = secondary, fontSize = TextSize.bodyLarge)
     val prefs = AppPreferences
-    val home = remember(sceneId) { HomeState(prefs = prefs) }
+    val tabs = remember(sceneId) { DocumentTabs(sceneId) }
+    LaunchedEffect(prefs.tabsEnabled) { if (!prefs.tabsEnabled) tabs.clear() }
+    val home = remember(sceneId) { HomeState(prefs = prefs, onMove = tabs::followMove) }
     val lastStore = remember { LastPresentationStore() }
     val sourceTrip = remember(sceneId) { SourceTrip() }
     var tripBookmarkId by remember(sceneId) { mutableStateOf<String?>(null) }
@@ -80,6 +81,7 @@ private fun DocumentsHome(sceneId: String) {
     var incoming by remember { mutableStateOf<LiteOpen.Opened?>(null) }
     var incomingSource by remember { mutableStateOf<Path?>(null) }
     var openGeneration by remember { mutableLongStateOf(0L) }
+    var tabRequest by remember { mutableStateOf<TabRequest?>(null) }
     var incomingFailed by remember { mutableStateOf(false) }
     var recovery by remember { mutableStateOf<LiteRecovery?>(null) }
     val now = { (NSDate().timeIntervalSince1970 * 1000).toLong() }
@@ -115,6 +117,7 @@ private fun DocumentsHome(sceneId: String) {
     // Files opened from the iPadOS Files app or AirDrop.
     DisposableEffect(sceneId) {
         val unbindUrl = SceneUrlOpener.bind(sceneId) { url ->
+            tabRequest = null
             val generation = ++openGeneration
             incomingFailed = false
             incoming?.session?.close()
@@ -178,6 +181,40 @@ private fun DocumentsHome(sceneId: String) {
         key(path, recovery) {
             Viewer(
                 sceneId = sceneId,
+                tabs = tabs,
+                request = tabRequest,
+                requestTab = { tab, close ->
+                    if (selected == path && incoming == null && tabRequest == null) {
+                        tabRequest = TabRequest(tab, close, ++openGeneration)
+                    }
+                },
+                completeTab = { request, opened, page ->
+                    if (tabRequest !== request || selected != path || request.generation != openGeneration) false
+                    else {
+                        tabRequest = null
+                        tabs.rememberPage(path, page)
+                        if (request.close) tabs.close(path)
+                        if (opened != null) tabs.toolbar.capture()
+                        clearTrip()
+                        recovery = null
+                        if (opened == null) {
+                            lastStore.clear(sceneId)
+                            selected = null
+                            initialPage = 0
+                            home.revision++
+                        } else {
+                            val target = opened.session.path
+                            request.target?.let { if (it.path != target) tabs.followMove(it.path, target) }
+                            created.adopt(opened)
+                            initialPage = request.target?.page ?: 0
+                            home.opened(target, now())
+                            lastStore.save(sceneId, target, initialPage)
+                            selected = target
+                        }
+                        true
+                    }
+                },
+                cancelTab = { if (tabRequest === it) tabRequest = null },
                 path = path,
                 initialPage = initialPage,
                 recovery = recovery,
@@ -194,18 +231,21 @@ private fun DocumentsHome(sceneId: String) {
                 restoreMap = mapRestoreForThisOpen,
                 tripBookmarkId = tripBookmarkId,
                 onFollowSource = { _, ref, from, editor ->
+                    val generation = openGeneration
                     scope.launch {
                         val status = withContext(Dispatchers.Default) {
                             runCatching { SourceResolver(documentIndex).resolve(ref) }.getOrNull()
                         }
+                        if (selected != path || generation != openGeneration || tabRequest != null) return@launch
                         if (status !is SourceStatus.Ready) {
                             val key = sourceProblemKey(status) ?: "map2_open_failed"
                             editor.notice = text(key)
                             return@launch
                         }
                         editor.saveAndThen {
-                            scope.launch {
+                            scope.launch navigate@{
                                 withContext(Dispatchers.Default) { runCatching { documentIndex.record(path) } }
+                                if (selected != path || generation != openGeneration || tabRequest != null) return@navigate
                                 sourceTrip.leave(from)
                                 tripBookmarkId = from.canvasDocumentId
                                 pendingMapReturn = null
@@ -221,6 +261,7 @@ private fun DocumentsHome(sceneId: String) {
                     }
                 },
                 onBackToMap = { editor ->
+                    val generation = openGeneration
                     val pending = sourceTrip.pending
                     if (pending != null) {
                         editor.saveAndThen {
@@ -232,6 +273,7 @@ private fun DocumentsHome(sceneId: String) {
                                             ?.documentId
                                     }.getOrNull()
                                 }
+                                if (selected != path || generation != openGeneration || tabRequest != null) return@launch
                                 val check = sourceTrip.back { loc -> actualCanvasId.takeIf { loc == pending.canvasLocation } }
                                 tripBookmarkId = null
                                 when (check) {
@@ -251,6 +293,8 @@ private fun DocumentsHome(sceneId: String) {
                     }
                 },
                 back = {
+                    openGeneration++
+                    tabRequest = null
                     clearTrip()
                     lastStore.clear(sceneId)
                     selected = null
@@ -301,6 +345,11 @@ private fun DocumentsHome(sceneId: String) {
 @Composable
 private fun Viewer(
     sceneId: String,
+    tabs: DocumentTabs,
+    request: TabRequest?,
+    requestTab: (FileTab?, Boolean) -> Unit,
+    completeTab: (TabRequest, LiteOpen.Opened?, Int) -> Boolean,
+    cancelTab: (TabRequest) -> Unit,
     path: Path,
     initialPage: Int,
     recovery: LiteRecovery?,
@@ -399,19 +448,35 @@ private fun Viewer(
         }
     }
     val model = editor
-    if (incoming != null && result != null) {
-        LaunchedEffect(incoming, model) {
-            while (model != null) {
-                when (model.prepareReplacement()) {
-                    InkEditor.Replacement.READY -> break
-                    InkEditor.Replacement.FAILED -> {
-                        finishIncoming(incoming, false)
+    val showTabs = AppPreferences.tabsEnabled && model != null
+    if (model != null && showTabs) {
+        DisposableEffect(model) {
+            tabs.shown(FileTab(path, model.session.documentId, activePage))
+            onDispose { tabs.rememberPage(path, model.pageIndex()) }
+        }
+        if (request != null) LaunchedEffect(request, model) {
+            var owned: LiteOpen.Opened? = null
+            try {
+                val target = request.target
+                if (target != null) {
+                    withContext(Dispatchers.Default) {
+                        owned = target.openForSwitch(store, path) { id -> documentIndex.locations(id).singleOrNull()?.toPath() }
+                    }
+                    if (owned == null) {
+                        model.notice = text("tab_unavailable")
                         return@LaunchedEffect
                     }
-                    InkEditor.Replacement.WAIT -> snapshotFlow { model.replacementIdle }.first { it }
                 }
+                if (model.awaitReplacement() && completeTab(request, owned, model.pageIndex())) owned = null
+            } finally {
+                owned?.session?.close()
+                cancelTab(request)
             }
-            finishIncoming(incoming, true)
+        }
+    }
+    if (incoming != null && result != null) {
+        LaunchedEffect(incoming, model) {
+            finishIncoming(incoming, model == null || model.awaitReplacement())
         }
     }
     if (model != null) {
@@ -453,13 +518,21 @@ private fun Viewer(
     val showBackToMap = model != null && tripBookmarkId != null && tripBookmarkId != openDocId
     val shownTitle = if (AppPreferences.showExtensions) path.name else DocumentKind.stripSuffix(path.name)
     Column(Modifier.fillMaxSize().background(background).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        EditorToolbar(
-            filename = shownTitle,
-            editor = model,
-            dark = dark,
-            titleStyle = nameStyle,
-            backToMap = if (showBackToMap) ({ onBackToMap(model!!) }) else null,
-        ) { if (model == null) back() else model.save(back = true) }
+        if (model != null && showTabs && !model.readingMode) {
+            DocumentTabBar(tabs, path, ToolbarPalette.forTheme(dark),
+                enabled = request == null && incoming == null && model.replacementIdle,
+                switch = requestTab,
+                home = { model.save(back = true) })
+        }
+        TabToolbar(if (showTabs && model?.readingMode == false) tabs.toolbar else null, ToolbarPalette.forTheme(dark)) {
+            EditorToolbar(
+                filename = if (showTabs) "" else shownTitle,
+                editor = model,
+                dark = dark,
+                titleStyle = nameStyle,
+                backToMap = if (showBackToMap) ({ onBackToMap(model!!) }) else null,
+            ) { if (model == null) back() else model.save(back = true) }
+        }
         val opened = result
         if (model != null) {
             DocumentSearchBar(model, ToolbarPalette.forTheme(dark))

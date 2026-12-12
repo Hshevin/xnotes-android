@@ -120,11 +120,13 @@ internal fun EditorToolbar(
         if (backToMap != null) {
             BackToMapPill(editor, palette, titleStyle, backToMap)
         }
-        val titleWidth = if (editor == null) Modifier.weight(1f) else Modifier.widthIn(max = ToolbarSize.maxFilename)
-        BasicText(
-            filename, titleWidth.padding(end = Space.s12),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
-        )
+        if (filename.isNotEmpty()) {
+            val titleWidth = if (editor == null) Modifier.weight(1f) else Modifier.widthIn(max = ToolbarSize.maxFilename)
+            BasicText(
+                filename, titleWidth.padding(end = Space.s12),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
+            )
+        }
         if (editor != null) {
             if (editor.readOnly) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -262,6 +264,7 @@ internal fun ToolbarIcon(
     onClick: () -> Unit,
 ) {
     val label = text(button.labelKey)
+    val motion = LocalToolbarMotion.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -271,6 +274,7 @@ internal fun ToolbarIcon(
     )
     Box(
         Modifier.size(ToolbarSize.button)
+            .then(motion?.button(button) ?: Modifier)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = label

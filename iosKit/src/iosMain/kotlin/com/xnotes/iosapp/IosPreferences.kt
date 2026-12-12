@@ -23,6 +23,8 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private set
     var dateStyle by mutableStateOf(defaults.stringForKey(DATE_STYLE)?.takeIf { it in DATE_STYLES } ?: "day")
         private set
+    var tabsEnabled by mutableStateOf(defaults.boolForKey(TABS))
+        private set
     var showExtensions by mutableStateOf(defaults.boolForKey(SHOW_EXT))
         private set
     var perFolderViews by mutableStateOf(defaults.boolForKey(PER_FOLDER))
@@ -47,6 +49,7 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     fun updateSqueeze(action: String) { if (action in PENCIL_ACTIONS) { squeezeAction = action; defaults.setObject(action, SQUEEZE) } }
     fun updateTrashDays(days: Int) { if (days in TRASH_CHOICES) { trashDays = days; defaults.setInteger(days.toLong(), TRASH_DAYS_KEY) } }
     fun updateDateStyle(style: String) { if (style in DATE_STYLES) { dateStyle = style; defaults.setObject(style, DATE_STYLE) } }
+    fun updateTabs(on: Boolean) { tabsEnabled = on; defaults.setBool(on, TABS) }
     fun updateShowExtensions(on: Boolean) { showExtensions = on; defaults.setBool(on, SHOW_EXT) }
     fun updatePerFolderViews(on: Boolean) { perFolderViews = on; defaults.setBool(on, PER_FOLDER) }
     fun updateSwitcherLayouts(layouts: List<ExplorerLayout>) {
@@ -70,6 +73,7 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         updateSqueeze(ACTION_SYSTEM)
         updateTrashDays(DEFAULT_TRASH_DAYS)
         updateDateStyle("day")
+        updateTabs(false)
         updateShowExtensions(false)
         updatePerFolderViews(false)
         updateSwitcherLayouts(ExplorerLayout.entries)
@@ -134,6 +138,7 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private const val SQUEEZE = "pencil.squeeze"
         private const val TRASH_DAYS_KEY = "home.trashDays"
         private const val DATE_STYLE = "home.dateStyle"
+        private const val TABS = "home.openInTabs"
         private const val SHOW_EXT = "home.showExtensions"
         private const val PER_FOLDER = "home.perFolderViews"
         private const val SWITCHER = "home.switcherLayouts"

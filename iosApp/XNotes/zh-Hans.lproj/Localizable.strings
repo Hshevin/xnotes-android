@@ -785,3 +785,7 @@
 "shape_from_centre" = "从中心绘制";
 "screenshot_duplicate" = "将截图贴到旁边";
 "screenshot_insert_failed" = "无法插入截图。";
+"pref_tabs" = "在标签页中打开文件";
+"reopen_tab" = "重新打开已关闭的标签页";
+"open_another" = "打开其他文件";
+"tab_unavailable" = "无法重新打开此文件，请检查文件位置和待恢复的笔记。";

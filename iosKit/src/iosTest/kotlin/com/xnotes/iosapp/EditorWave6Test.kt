@@ -107,6 +107,46 @@ class EditorWave6Test {
         }
     }
 
+    @Test fun tabSwitchRefusesReplacementsAndResolvesAMovedFileByIdentity() {
+        val editor = openNote(1)
+        val other = openCanvas()
+        val store = LiteStore(fs, root / "Documents", root / "Private", CgImageCodec, CgTextMeasurer)
+        val target = FileTab(other.session.path, other.session.documentId)
+        val current = editor.session.path
+        assertNull(target.copy(id = editor.session.documentId).openForSwitch(store, current) { error("Unexpected lookup") })
+        assertNull(target.copy(path = current).openForSwitch(store, current) { error("Unexpected lookup") })
+        val missing = target.copy(path = root / "Documents" / "lost.xcanvas")
+        assertNull(missing.openForSwitch(store, current) { null })
+        val reopened = assertNotNull(missing.openForSwitch(store, current) { id ->
+            assertEquals(target.id, id)
+            target.path
+        })
+        reopened.session.use { assertEquals(other.session.documentId, it.documentId) }
+        assertFalse(editor.session.dirty)
+    }
+
+    @Test fun centredShapeCommitsSymmetricallyAndLinesStillUseEndpoints() {
+        val editor = openNote(1)
+        val shapes = ShapeDrawController(editor, pageSpace(1)) {}
+        val before = editor.tools.fromCentre
+        val kind = editor.tools.shapeKind
+        try {
+            editor.tools.setFromCentre(true)
+            for (type in listOf(ShapeKind.RECTANGLE, ShapeKind.LINE)) {
+                editor.tools.setShapeKind(type)
+                assertTrue(shapes.begin(Pt(200.0, 200.0)) {})
+                shapes.move(Pt(260.0, 280.0))
+                shapes.finish(false)
+                val item = assertIs<ShapeItem>(editor.session.note!!.pages.first().items.last())
+                assertEquals(if (type == ShapeKind.LINE) Pt(200.0, 200.0) else Pt(140.0, 120.0), item.start)
+                assertEquals(Pt(260.0, 280.0), item.end)
+            }
+        } finally {
+            editor.tools.setFromCentre(before)
+            editor.tools.setShapeKind(kind)
+        }
+    }
+
     @Test fun shapeAndTapeDrawCommitAndPeelCleanly() {
         val editor = openNote(1)
         val space = pageSpace(1)
@@ -190,6 +230,24 @@ class EditorWave6Test {
         assertEquals(0.8, img.part!!.w, 0.001)
         editor.replay(undo = true)
         assertNull(img.part)
+
+        val destination = Rect(140.0, 160.0, 80.0, 40.0)
+        val layer = page.layers.create("Highlights")
+        assertTrue(IosImageInserter.insert(editor, bytes, ScreenshotPlacement(page, destination)))
+        val pasted = assertIs<ImageItem>(page.items.last())
+        assertEquals(layer.id, pasted.layerId)
+        assertEquals(destination, pasted.rect)
+        editor.replay(true)
+        assertSame(img, page.items.single())
+        page.layers.update(layer.id) { it.copy(locked = true) }
+        assertFalse(IosImageInserter.insert(editor, bytes, ScreenshotPlacement(page, destination)))
+        assertSame(img, page.items.single())
+
+        val canvas = openCanvas()
+        assertTrue(IosImageInserter.insert(canvas, bytes, ScreenshotPlacement(null, destination)))
+        assertEquals(destination, assertIs<ImageItem>(canvas.session.canvas!!.items.single()).rect)
+        canvas.replay(true)
+        assertTrue(canvas.session.canvas!!.items.isEmpty())
     }
 
     @Test fun canvasCropUndoAndRedoRefreshHitTestingAcrossCells() {

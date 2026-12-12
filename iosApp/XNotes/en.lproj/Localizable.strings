@@ -785,3 +785,7 @@
 "shape_from_centre" = "Draw from center";
 "screenshot_duplicate" = "Place a copy beside the capture";
 "screenshot_insert_failed" = "Couldn’t insert the screenshot.";
+"pref_tabs" = "Open files in tabs";
+"reopen_tab" = "Reopen closed tab";
+"open_another" = "Open another file";
+"tab_unavailable" = "Couldn’t reopen this file. Check its location and any pending recovery.";

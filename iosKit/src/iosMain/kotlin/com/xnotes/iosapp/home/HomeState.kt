@@ -34,6 +34,7 @@ internal val HomeLayouts: List<ExplorerLayout> = ExplorerLayout.entries
 internal class HomeState(
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
     val prefs: IosPreferencesState = IosPreferencesState(defaults),
+    private val onMove: (Path, Path?) -> Unit = { _, _ -> },
 ) {
     val root: Path = IosStorageLocations.documents
     /** The folders opened under [root], outermost first. */
@@ -92,6 +93,7 @@ internal class HomeState(
     /** Pins, per-folder views and Recent follow what moved from [from] to [to], or forget it when [to] is null. */
     fun followMove(from: Path, to: Path?) {
         moved(from, to)
+        onMove(from, to)
         val prefix = "$from/"
         val nextPinned = pinnedFolders.mapNotNull { f ->
             val p = f.toString()
