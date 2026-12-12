@@ -67,6 +67,7 @@ private fun DocumentsHome(sceneId: String) {
         val unbind = SceneUrlOpener.bind(sceneId) { urls.trySend(it) }
         val center = NSNotificationCenter.defaultCenter
         val active = center.addObserverForName(UISceneDidActivateNotification, null, NSOperationQueue.mainQueue) {
+            window.tray.tick()
             window.panes.forEach { it.home.revision++ }
         }
         val background = center.addObserverForName(UISceneDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) {
@@ -92,6 +93,7 @@ private fun DocumentsHome(sceneId: String) {
         com.xnotes.iosapp.home.LocalHome provides com.xnotes.iosapp.ui.theme.HomePalette.forTheme(dark),
         LocalWorkspace provides window,
     ) {
+        TrayPreferences(window)
         BoxWithConstraints(Modifier.fillMaxSize().background(palette.fill).windowInsetsPadding(WindowInsets.safeDrawing)) {
             val extent = constraints
             var drop by remember { mutableStateOf<Boolean?>(null) }

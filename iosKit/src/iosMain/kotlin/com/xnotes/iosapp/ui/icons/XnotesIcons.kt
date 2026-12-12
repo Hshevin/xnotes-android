@@ -93,6 +93,14 @@ internal object XnotesIcons {
         "M20 3v4", "M22 5h-4", "M4 17v2", "M5 18H3",
     )
     val restore = icon("M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5")
+    val hourglass = icon(
+        "M5 22h14", "M5 2h14",
+        "M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22",
+        "M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2",
+    )
+    val stopwatch = icon("M10 2h4", "M12 14l3-3", circle(12.0, 14.0, 8.0))
+    val pomodoro = icon(circle(12.0, 13.5, 8.0), "M12 5.5V2.5", "M12 5.5c-1.4-1.8-3.6-2.3-5.5-1.7", "M12 5.5c1.4-1.8 3.6-2.3 5.5-1.7")
+    val toolbarHide = icon(roundRect(3.0, 3.0, 18.0, 18.0, 2.0), "M3 9h18", "M9 16l3-3 3 3")
     val clock = icon(circle(12.0, 12.0, 10.0), "M12 6v6l4 2")
     val info = icon(circle(12.0, 12.0, 10.0), "M12 16v-4", "M12 8h.01")
     val menu = icon("M4 6h16", "M4 12h16", "M4 18h16")

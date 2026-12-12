@@ -329,7 +329,8 @@ internal fun DocumentTabBar(
             }
         }
         if (tabs.closed.isNotEmpty()) PanelIconAction(text("reopen_tab"), XnotesIcons.undo, enabled, palette, window::reopen)
-        PanelIconAction(text("open_another"), XnotesIcons.plus, enabled, palette) { window.homeAll() }
+        val maxTrayWidth = with(androidx.compose.ui.platform.LocalDensity.current) { extent.maxWidth.toDp() * 0.48f }
+        TrayControls(window, palette, maxTrayWidth)
     }
 }
 

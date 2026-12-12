@@ -71,7 +71,7 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
         }
         return
     }
-    if (editor.readingMode) return
+    if (editor.readingMode || window.showTabs && window.tray.toolbarHidden) return
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < MinTouchTarget * 14
         key(editor) {

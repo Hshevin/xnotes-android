@@ -61,6 +61,7 @@ internal class WindowWorkspace(
     private val record: (Path) -> Unit = { documentIndex.record(it) },
 ) {
     val tabs = DocumentTabs(scene, defaults, root)
+    val tray = WindowTray(scene, defaults)
     private val last = LastPresentationStore(defaults, root)
     private val secondary = "$scene.secondary"
     private val layoutKey = "scene.$scene.stacked"
