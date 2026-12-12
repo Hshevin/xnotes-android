@@ -34,9 +34,9 @@ internal val HomeLayouts: List<ExplorerLayout> = ExplorerLayout.entries
 internal class HomeState(
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
     val prefs: IosPreferencesState = IosPreferencesState(defaults),
+    val root: Path = IosStorageLocations.documents,
     private val onMove: (Path, Path?) -> Unit = { _, _ -> },
 ) {
-    val root: Path = IosStorageLocations.documents
     /** The folders opened under [root], outermost first. */
     var folders by mutableStateOf(emptyList<Path>())
     var pane by mutableStateOf(HomePane.FILES)

@@ -26,6 +26,7 @@ import com.xnotes.core.model.Rgba
 import com.xnotes.explorer.ExplorerLayout
 import com.xnotes.explorer.clockText
 import com.xnotes.iosapp.IosPreferencesState
+import com.xnotes.iosapp.FingerAction
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
@@ -87,9 +88,22 @@ internal fun PreferencesPane(state: HomeState) {
         PrefCard {
             OptionSwitch(text("finger_drawing"), prefs.fingerDrawing) { prefs.updateFingerDrawing(it) }
             PrefDivider()
-            PencilActionRow(text("pencil_double_tap"), prefs.doubleTapAction) { prefs.updateDoubleTap(it) }
+            GestureRow(text("pencil_double_tap"), prefs.doubleTapAction) { prefs.updateDoubleTap(it) }
             PrefDivider()
-            PencilActionRow(text("pencil_squeeze"), prefs.squeezeAction) { prefs.updateSqueeze(it) }
+            GestureRow(text("pencil_squeeze"), prefs.squeezeAction) { prefs.updateSqueeze(it) }
+            for (count in 2..4) {
+                PrefDivider()
+                GestureRow(text("finger_tap_$count"), prefs.tap(count).name,
+                    choices = FingerAction.entries.filter { it != FingerAction.TABS || prefs.tabsEnabled }.map { it.name },
+                    describe = { text(FingerAction.valueOf(it).label) },
+                ) { prefs.updateTap(count, FingerAction.valueOf(it)) }
+            }
+            PrefDivider()
+            OptionSwitch(text("keep_screen_on"), prefs.keepAwake, prefs::updateKeepAwake)
+            PrefDivider()
+            OptionSwitch(text("scroll_momentum"), prefs.momentum, prefs::updateMomentum)
+            PrefDivider()
+            OptionSwitch(text("show_minimap"), prefs.minimap, prefs::updateMinimap)
         }
 
         SectionTitle(text("ai_label"))
@@ -184,10 +198,6 @@ internal fun PreferencesPane(state: HomeState) {
             OptionSwitch(text("pref_per_folder_views"), prefs.perFolderViews) { state.setEveryFolder(!it) }
             PrefDivider()
             OptionSwitch(text("pref_tabs"), prefs.tabsEnabled) { prefs.updateTabs(it) }
-            if (prefs.tabsEnabled) {
-                PrefDivider()
-                OptionSwitch(text("pref_four_finger"), prefs.fourFingerTabs) { prefs.updateFourFingerTabs(it) }
-            }
             PrefDivider()
             OptionSwitch(text("pref_show_extensions"), prefs.showExtensions) { prefs.updateShowExtensions(it) }
         }
@@ -230,7 +240,10 @@ private fun FieldTitle(label: String) =
     Label(label, LocalHome.current.textDim, TextSize.body, weight = FontWeight.Medium)
 
 @Composable
-private fun PencilActionRow(label: String, current: String, onPick: (String) -> Unit) {
+private fun GestureRow(
+    label: String, current: String, choices: List<String> = IosPreferencesState.PENCIL_ACTIONS.toList(),
+    describe: (String) -> String = ::pencilActionLabel, onPick: (String) -> Unit,
+) {
     val p = LocalHome.current
     var open by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(HomeSize.chipCorner)
@@ -247,12 +260,12 @@ private fun PencilActionRow(label: String, current: String, onPick: (String) -> 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s6),
             ) {
-                Label(pencilActionLabel(current), p.text, TextSize.body)
+                Label(describe(current), p.text, TextSize.body)
                 Icon(if (open) XnotesIcons.chevronUp else XnotesIcons.chevronDown, p.textDim, 14.dp)
             }
             if (open) HomeMenu({ open = false }, width = 260.dp) {
-                IosPreferencesState.PENCIL_ACTIONS.forEach { option ->
-                    MenuRow(pencilActionLabel(option), chosen = option == current) { open = false; onPick(option) }
+                choices.forEach { option ->
+                    MenuRow(describe(option), chosen = option == current) { open = false; onPick(option) }
                 }
             }
         }

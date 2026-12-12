@@ -30,28 +30,46 @@ internal val LocalWorkspace = staticCompositionLocalOf<WindowWorkspace?> { null 
 
 /** Observe UIKit touches too. Reject them here so scrolling, Pencil and text retain the original event. */
 internal class PaneTouches(private val editor: InkEditor) : NSObject(), UIGestureRecognizerDelegateProtocol {
-    private val tabs = UITapGestureRecognizer(this, NSSelectorFromString("toggle:")).apply {
-        numberOfTouchesRequired = 4uL
-        cancelsTouchesInView = false
-        allowedTouchTypes = listOf(UITouchTypeDirect)
-    }
-
-    @ObjCAction fun toggle(sender: UITapGestureRecognizer) {
-        if (sender.state == UIGestureRecognizerStateEnded && AppPreferences.fourFingerTabs && !editor.active) {
-            editor.onToggleTabs?.invoke()
+    private val taps = (2..4).associateWith { count ->
+        UITapGestureRecognizer(this, NSSelectorFromString("tapped:")).apply {
+            numberOfTouchesRequired = count.toULong()
+            cancelsTouchesInView = false
+            delaysTouchesBegan = false
+            delaysTouchesEnded = false
+            allowedTouchTypes = fingerTypes
         }
+    }
+    var onTouch: () -> Unit = {}
+
+    @ObjCAction fun tapped(sender: UITapGestureRecognizer) {
+        if (sender.state == UIGestureRecognizerStateEnded) editor.fingerTap(sender.numberOfTouchesRequired.toInt())
     }
 
     fun observe(view: UIView) {
-        tabs.delegate = this
-        view.addGestureRecognizer(tabs)
+        for (tap in taps.values) {
+            tap.delegate = this
+            view.addGestureRecognizer(tap)
+        }
         val observer = UITapGestureRecognizer(target = null, action = null)
         observer.delegate = this
         observer.cancelsTouchesInView = false
         view.addGestureRecognizer(observer)
     }
+    fun deferTo(vararg navigation: UIGestureRecognizer?) {
+        for (tap in taps.values) for (other in navigation) if (other != null) tap.requireGestureRecognizerToFail(other)
+    }
+
     override fun gestureRecognizer(gestureRecognizer: UIGestureRecognizer, shouldReceiveTouch: UITouch): Boolean {
-        if (gestureRecognizer === tabs) return AppPreferences.fourFingerTabs && AppPreferences.tabsEnabled
+        val count = taps.entries.firstOrNull { it.value === gestureRecognizer }?.key
+        if (count != null) {
+            val action = AppPreferences.tap(count)
+            return !editor.active && when (action) {
+                FingerAction.NONE -> false
+                FingerAction.TABS -> AppPreferences.tabsEnabled
+                else -> !editor.effectiveReadOnly
+            }
+        }
+        onTouch()
         editor.onFocus?.invoke()
         return false
     }
@@ -95,7 +113,7 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
 private fun SplitControls(window: WindowWorkspace, pane: WindowPane, palette: ToolbarPalette) {
     var open by remember { mutableStateOf(false) }
     Box {
-        PanelIconAction(text("split_workspace"), XnotesIcons.split, !window.busy, palette) { open = true }
+        PanelIconAction(text("split_workspace"), XnotesIcons.split, window.canResize, palette) { open = true }
         if (open) HomeMenu({ open = false }) {
             if (!window.split) {
                 MenuRow(text("open_beside"), XnotesIcons.split) { open = false; window.openSide() }
@@ -159,7 +177,7 @@ internal fun PaneLayout(window: WindowWorkspace, palette: ToolbarPalette, conten
                 else Modifier.align(Alignment.CenterStart).offset(x = boundary - MinTouchTarget / 2)
             Box(handle.size(MinTouchTarget).semantics {
                 contentDescription = text("resize_panes")
-                setProgress { window.ratio = it.coerceIn(0.18f, 0.82f); window.saveRatio(); true }
+                setProgress { if (!window.canResize) return@setProgress false; window.ratio = it.coerceIn(0.18f, 0.82f); window.saveRatio(); true }
                 progressBarRangeInfo = ProgressBarRangeInfo(window.ratio, 0.18f..0.82f)
             }.pointerInput(vertical, pixels) {
                 var initial = window.ratio
@@ -170,6 +188,7 @@ internal fun PaneLayout(window: WindowWorkspace, palette: ToolbarPalette, conten
                     onDragEnd = { window.saveRatio() },
                 ) { change, delta ->
                     change.consume()
+                    if (!window.canResize) return@detectDragGestures
                     window.ratio = drag.move((if (vertical) delta.y else delta.x) / pixels.coerceAtLeast(1))
                 }
             }, contentAlignment = Alignment.Center) {

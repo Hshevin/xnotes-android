@@ -55,6 +55,7 @@ private fun DocumentsHome(sceneId: String) {
     val window = remember(sceneId) { WindowWorkspace(sceneId, scope) }
     val urls = remember(sceneId) { kotlinx.coroutines.channels.Channel<NSURL>(kotlinx.coroutines.channels.Channel.UNLIMITED) }
     val controller = LocalUIViewController.current
+    KeepScreenAwake(window, controller)
     LaunchedEffect(sceneId) {
         val days = AppPreferences.trashDays
         if (days > 0) withContext(Dispatchers.Default) { runCatching { library.purgeExpired(days) } }
@@ -168,7 +169,7 @@ private fun ColumnScope.Viewer(
     DocumentSearchBar(model, palette)
     model.warning?.let { message ->
         BasicText(message, Modifier.padding(horizontal = Space.s12), style = detailStyle)
-        if (model.canLeaveProtected) Action("leave_protected", nameStyle, enabled = !model.active) { model.leaveProtected() }
+        if (model.canLeaveProtected) Action("leave_protected", nameStyle, enabled = !model.active && !window.busy) { model.leaveProtected() }
     }
     model.notice?.let { BasicText(it, Modifier.padding(horizontal = Space.s16, vertical = Space.s4), style = detailStyle) }
     if (renderFailed) {
@@ -218,7 +219,7 @@ private fun ColumnScope.Viewer(
                 dark = dark,
                 titleStyle = nameStyle,
                 backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
-                back = { model.save(back = true) },
+                back = { if (!window.busy) model.save(back = true) },
             )
         }
     }

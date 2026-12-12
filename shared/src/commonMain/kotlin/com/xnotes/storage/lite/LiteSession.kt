@@ -32,6 +32,11 @@ class LiteSession internal constructor(
     // A restored model describes the private copy, not the original file's stored prefix.
     private var savedAssets = if (recovery == null) original.assets else emptyList()
     val dirty get() = lock.locked { refreshDirty() }
+
+    /** A candidate opened before awaiting another editor must still represent the same file. */
+    fun sourceIsCurrent(): Boolean = lock.locked {
+        !closed && !writing && runCatching { fileStamp(path) == base }.getOrDefault(false)
+    }
     val note: Document? get() = lock.locked { refreshDirty(); (original.body as? LiteBody.Note)?.doc }
     val canvas: InfiniteDocument? get() = lock.locked { refreshDirty(); (original.body as? LiteBody.Canvas)?.doc }
     val registeredRecoveryCopy: Path? get() = lock.locked { recovery?.record?.parent?.recoveryBody(kind) }

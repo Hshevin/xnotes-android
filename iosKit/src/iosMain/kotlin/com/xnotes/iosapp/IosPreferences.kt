@@ -7,6 +7,11 @@ import com.xnotes.explorer.ExplorerLayout
 import com.xnotes.pen.pencil.PencilBinding
 import platform.Foundation.NSUserDefaults
 
+internal enum class FingerAction(val label: String) {
+    NONE("none"), UNDO("undo"), REDO("redo"), PAN("pan"), ERASER("eraser"), LASSO("lasso"),
+    PREVIOUS("previous_tool"), TABS("toggle_tabs"),
+}
+
 /**
  * App-wide user preferences on iPad, persisted in [NSUserDefaults]. Only settings this iPad
  * actually honours live here; editor and home both observe the same instance so toggles take
@@ -23,8 +28,21 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private set
     var dateStyle by mutableStateOf(defaults.stringForKey(DATE_STYLE)?.takeIf { it in DATE_STYLES } ?: "day")
         private set
-    var fourFingerTabs by mutableStateOf(defaults.boolForKey(FOUR_FINGER))
+    var keepAwake by mutableStateOf(defaults.boolForKey(KEEP_AWAKE))
         private set
+    var momentum by mutableStateOf(loadBool(MOMENTUM, true))
+        private set
+    var minimap by mutableStateOf(loadBool(MINIMAP, true))
+        private set
+    private var taps by mutableStateOf((2..4).associateWith { count ->
+        FingerAction.entries.firstOrNull { it.name == defaults.stringForKey("gesture.tap.$count") } ?: FingerAction.NONE
+    })
+    fun tap(count: Int) = taps[count] ?: FingerAction.NONE
+    fun updateTap(count: Int, action: FingerAction) {
+        require(count in 2..4)
+        taps = taps + (count to action)
+        defaults.setObject(action.name, "gesture.tap.$count")
+    }
     var tabsEnabled by mutableStateOf(defaults.boolForKey(TABS))
         private set
     var showExtensions by mutableStateOf(defaults.boolForKey(SHOW_EXT))
@@ -51,7 +69,9 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     fun updateSqueeze(action: String) { if (action in PENCIL_ACTIONS) { squeezeAction = action; defaults.setObject(action, SQUEEZE) } }
     fun updateTrashDays(days: Int) { if (days in TRASH_CHOICES) { trashDays = days; defaults.setInteger(days.toLong(), TRASH_DAYS_KEY) } }
     fun updateDateStyle(style: String) { if (style in DATE_STYLES) { dateStyle = style; defaults.setObject(style, DATE_STYLE) } }
-    fun updateFourFingerTabs(on: Boolean) { fourFingerTabs = on; defaults.setBool(on, FOUR_FINGER) }
+    fun updateKeepAwake(on: Boolean) { keepAwake = on; defaults.setBool(on, KEEP_AWAKE) }
+    fun updateMomentum(on: Boolean) { momentum = on; defaults.setBool(on, MOMENTUM) }
+    fun updateMinimap(on: Boolean) { minimap = on; defaults.setBool(on, MINIMAP) }
     fun updateTabs(on: Boolean) { tabsEnabled = on; defaults.setBool(on, TABS) }
     fun updateShowExtensions(on: Boolean) { showExtensions = on; defaults.setBool(on, SHOW_EXT) }
     fun updatePerFolderViews(on: Boolean) { perFolderViews = on; defaults.setBool(on, PER_FOLDER) }
@@ -77,7 +97,10 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         updateTrashDays(DEFAULT_TRASH_DAYS)
         updateDateStyle("day")
         updateTabs(false)
-        updateFourFingerTabs(false)
+        updateKeepAwake(false)
+        updateMomentum(true)
+        updateMinimap(true)
+        for (count in 2..4) updateTap(count, FingerAction.NONE)
         updateShowExtensions(false)
         updatePerFolderViews(false)
         updateSwitcherLayouts(ExplorerLayout.entries)
@@ -142,7 +165,9 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private const val SQUEEZE = "pencil.squeeze"
         private const val TRASH_DAYS_KEY = "home.trashDays"
         private const val DATE_STYLE = "home.dateStyle"
-        private const val FOUR_FINGER = "gesture.fourFingerTabs"
+        private const val KEEP_AWAKE = "editor.keepAwake"
+        private const val MOMENTUM = "editor.scrollMomentum"
+        private const val MINIMAP = "canvas.minimap"
         private const val TABS = "home.openInTabs"
         private const val SHOW_EXT = "home.showExtensions"
         private const val PER_FOLDER = "home.perFolderViews"

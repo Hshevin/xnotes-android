@@ -28,7 +28,7 @@ internal class WindowPane(val home: HomeState) {
     val file get() = editor?.let { FileTab(it.session.path, it.session.documentId, it.pageIndex()) }
     fun release() {
         editor?.releaseOwner()
-        lease?.close()
+        // The editor keeps the writing lease through its last save or recovery write.
         lease = null
     }
 
@@ -56,11 +56,13 @@ internal class WindowWorkspace(
     private val prefs: IosPreferencesState = AppPreferences,
     private val storage: LiteStore = store,
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
-    root: Path = IosStorageLocations.documents,
+    private val root: Path = IosStorageLocations.documents,
     private val leases: DocumentLeases = ActiveDocuments,
+    private val worker: SaveWorker = SaveWorker.Background,
+    private val locate: (String) -> Path? = { id -> documentIndex.locations(id).singleOrNull()?.toPath() },
     private val record: (Path) -> Unit = { documentIndex.record(it) },
 ) {
-    val tabs = DocumentTabs(scene, defaults, root)
+    val tabs = DocumentTabs(scene, defaults, root).also(leases::register)
     val tray = WindowTray(scene, defaults)
     private val last = LastPresentationStore(defaults, root)
     private val secondary = "$scene.secondary"
@@ -70,7 +72,7 @@ internal class WindowWorkspace(
     private var started = false
     var importing by mutableStateOf<String?>(null)
         private set
-    private fun home() = HomeState(defaults, prefs, onMove = tabs::followMove)
+    private fun home() = HomeState(defaults, prefs, root, leases::followMove)
     var panes by mutableStateOf(listOf(WindowPane(home())))
         private set
     var focused by mutableStateOf(panes.first())
@@ -89,6 +91,7 @@ internal class WindowWorkspace(
 
     fun close() {
         disposed = true
+        leases.unregister(tabs)
         panes.forEach { it.release() }
     }
 
@@ -148,7 +151,8 @@ internal class WindowWorkspace(
         val path = session.path
         val held = lease ?: leases.acquire(pane.owner, path)
         pane.lease = held
-        val editor = InkEditor(session, readOnly = !held.writable) { back(pane) }
+        val editor = InkEditor(session, worker, readOnly = !held.writable, prefs = prefs) { back(pane) }
+        editor.onClosed = held::close
         pane.editor = editor
         fun index() { scope.launch(Dispatchers.Default) { runCatching { record(path) } } }
         index()
@@ -167,20 +171,22 @@ internal class WindowWorkspace(
         commit(panes.map { if (it === pane) empty else it }, empty)
     }
 
+    val canResize get() = !busy && !disposed && panes.none { it.editor?.active == true }
+
     fun openSide() {
-        if (busy || split || disposed) return
+        if (!canResize || split) return
         val empty = WindowPane(home().apply { go(focused.home.current) })
         commit(panes + empty, empty)
     }
 
     fun rotate() {
-        if (!split || busy) return
+        if (!split || !canResize) return
         stacked = !stacked
         defaults.setBool(stacked, layoutKey)
     }
 
     fun swap() {
-        if (!split || busy) return
+        if (!split || !canResize) return
         val next = tabs.strip.a?.let { tabs.strip.swapSides(it) }
         commit(panes.reversed(), focused, next)
     }
@@ -215,12 +221,13 @@ internal class WindowWorkspace(
     fun open(pane: WindowPane, path: Path, recovery: LiteRecovery? = null) {
         if (pane !in panes) return
         val existing = tabs.keyOf(path)
-        if (existing != null && !split && recovery == null && prefs.tabsEnabled) {
-            return changeTabs(tabs.strip.select(existing))
-        }
         runChange {
-            val page = existing?.let { tabs[it]?.page } ?: 0
-            replace(pane, path, page, recovery = recovery)
+            val old = existing?.let(tabs::get)
+            if (existing != null && !split && recovery == null && prefs.tabsEnabled) {
+                // An explicit Home selection is still valid when a saved partner has disappeared.
+                if (realize(tabs.strip.select(existing)) != Outcome.UNAVAILABLE) return@runChange
+            }
+            replace(pane, path, old?.page ?: 0, recovery = recovery, pageOwner = old?.id)
         }
     }
 
@@ -234,12 +241,29 @@ internal class WindowWorkspace(
         }
     }
 
+    /** A writer can finish, release its lease and leave a protected copy while another pane is waiting. */
+    private suspend fun readyToBind(editors: List<InkEditor>, candidates: Collection<LiteOpen.Opened>, revision: Int): Boolean {
+        var checked = revision
+        while (awaitWorkspaceEditors(editors) && !disposed) {
+            if (candidates.isEmpty()) return true
+            if (checked == leases.revision) return candidates.all { it.session.sourceIsCurrent() }
+            checked = leases.revision
+            val paths = candidates.map { it.session.path }.toSet()
+            val clear = withContext(Dispatchers.Default) {
+                runCatching { storage.pendingRecoveries().none { it.original in paths } }.getOrDefault(false)
+            }
+            if (!clear) return false
+        }
+        return false
+    }
+
     private suspend fun replace(
         pane: WindowPane, path: Path, page: Int, recovery: LiteRecovery? = null,
         supplied: LiteOpen.Opened? = null, expected: String? = null, append: Boolean = false,
-        returnTo: MapReturn? = null, restoreMap: MapReturn? = null,
+        returnTo: MapReturn? = null, restoreMap: MapReturn? = null, pageOwner: String? = null,
     ): Boolean {
         val ready = WindowPane(pane.home)
+        val initialRevision = leases.revision
         var owned = supplied
         var reserved: DocumentLeases.Lease? = null
         try {
@@ -272,10 +296,15 @@ internal class WindowWorkspace(
                 (if (append) focused else pane).say(text(if (opened != null) "tab_unavailable" else error))
                 return false
             }
-            if (disposed || (!append && pane !in panes) || !awaitWorkspaceEditors(listOfNotNull(pane.editor))) return false
+            val check = if (recovery == null) listOf(opened) else emptyList()
+            if (disposed || (!append && pane !in panes)) return false
+            if (!readyToBind(listOfNotNull(pane.editor), check, initialRevision)) {
+                if (!disposed && pane.editor?.warning == null) pane.say(text("tab_unavailable"))
+                return false
+            }
             ready.returnTo = returnTo
             ready.restoreMap = restoreMap
-            bind(ready, opened, page, reserved)
+            bind(ready, opened, if (pageOwner == null || pageOwner == opened.session.documentId) page else 0, reserved)
             owned = null
             reserved = null
             commit(if (append) panes + ready else panes.map { if (it === pane) ready else it }, ready)
@@ -291,7 +320,12 @@ internal class WindowWorkspace(
             val pending = runCatching { storage.pendingRecoveries().map { it.original }.toSet() }.getOrNull()
                 ?: return@withContext emptyList()
             val first = last.load(scene, pending) ?: return@withContext emptyList()
-            listOfNotNull(first, last.load(secondary, pending))
+            var needsRecovery = false
+            val second = last.load(secondary, pending) { needsRecovery = true }
+            if (needsRecovery) {
+                last.clear(scene)
+                emptyList()
+            } else listOfNotNull(first, second)
         }
         if (started || disposed || entries.isEmpty()) return
         runChange {
@@ -323,7 +357,7 @@ internal class WindowWorkspace(
         try {
             val pane = focused
             val path = withContext(Dispatchers.Default) {
-                val (file, opened) = SceneUrlOpener.resolveIncomingUrl(url, pane.home.current)
+                val (file, opened) = SceneUrlOpener.resolveIncomingUrl(url, pane.home.current, root, storage)
                 owned = opened
                 published = opened != null
                 file
@@ -340,7 +374,7 @@ internal class WindowWorkspace(
                     val supplied = owned
                     owned = null
                     val tab = tabs.keyOf(path)?.let(tabs::get)
-                    replace(pane, path, tab?.page ?: 0, supplied = supplied, expected = tab?.id)
+                    replace(pane, path, tab?.page ?: 0, supplied = supplied, pageOwner = tab?.id)
                 }
             }
         } finally {
@@ -376,8 +410,11 @@ internal class WindowWorkspace(
 
     fun changeTabs(next: TabStrip) {
         if (!prefs.tabsEnabled || busy || next == tabs.strip) return
-        if (next.shown == tabs.strip.shown && next.order == tabs.strip.order && next.pairs == tabs.strip.pairs) {
-            panes.firstOrNull { it.path == next.current?.let(tabs::get)?.path }?.let(::focus)
+        if (next.order.any { tabs[it] == null }) return
+        if (next.shown == tabs.strip.shown) {
+            val switchFocus = next.current != tabs.strip.current
+            tabs.apply(next)
+            if (switchFocus) panes.firstOrNull { it.path == next.current?.let(tabs::get)?.path }?.let(::focus)
             return
         }
         runChange {
@@ -400,14 +437,17 @@ internal class WindowWorkspace(
 
     private suspend fun realize(next: TabStrip?, reopening: FileTab? = null): Outcome {
         val targets = if (next == null) listOfNotNull(reopening) else next.shown.map { tabs[it] ?: return Outcome.UNAVAILABLE }
-        val retained = targets.mapNotNull { target -> panes.firstOrNull { it.path == target.path && it.file?.id == target.id } }
+        val retained = targets.mapNotNull { target ->
+            panes.filter { it.path == target.path && it.file?.id == target.id }.minByOrNull { it.editor?.readOnly == true }
+        }
+        val initialRevision = leases.revision
         val owned = mutableMapOf<FileTab, LiteOpen.Opened>()
         val before = tabs.open
         try {
             for (target in targets) {
                 if (retained.any { it.path == target.path }) continue
                 withContext(Dispatchers.Default) {
-                    target.openForSwitch(storage, null) { id -> documentIndex.locations(id).singleOrNull()?.toPath() }
+                    target.openForSwitch(storage, null, locate)
                         ?.let { owned[target] = it }
                 }
                 if (target !in owned) return Outcome.UNAVAILABLE
@@ -415,8 +455,12 @@ internal class WindowWorkspace(
             val resolved = targets.map { owned[it]?.session?.path ?: it.path }
             if (resolved.distinct().size != resolved.size) return Outcome.UNAVAILABLE
             val outgoing = panes - retained.toSet()
-            if (!awaitWorkspaceEditors(outgoing.mapNotNull { it.editor }) || disposed ||
-                !prefs.tabsEnabled || tabs.open != before) return Outcome.BLOCKED
+            // Retained surfaces must also finish a stroke before changing size or side.
+            val editors = panes.mapNotNull { it.editor }
+            if (!readyToBind(editors, owned.values, initialRevision)) {
+                return if (disposed || editors.any { it.warning != null }) Outcome.BLOCKED else Outcome.UNAVAILABLE
+            }
+            if (!prefs.tabsEnabled || tabs.open != before) return Outcome.BLOCKED
             val result = targets.mapIndexed { index, target ->
                 retained.firstOrNull { it.path == target.path } ?: run {
                     val pane = WindowPane(outgoing.getOrNull(index)?.home ?: home())
@@ -429,7 +473,7 @@ internal class WindowWorkspace(
             targets.zip(result).forEach { (old, pane) ->
                 if (old.path != pane.path) tabs.followMove(old.path, pane.path)
             }
-            commit(result, focus, next)
+            commit(result, focus, next?.retain { tabs[it] != null })
             return Outcome.APPLIED
         } finally {
             owned.values.forEach { it.session.close() }
@@ -480,13 +524,14 @@ internal class WindowWorkspace(
     }
 
     private suspend fun reload(pane: WindowPane, ref: FileTab): Boolean {
+        val initialRevision = leases.revision
         var owned: LiteOpen.Opened? = null
         try {
             withContext(Dispatchers.Default) {
                 owned = ref.openForSwitch(storage, null) { null }
             }
             val opened = owned ?: return false
-            if (disposed || pane !in panes || !awaitWorkspaceEditors(listOfNotNull(pane.editor))) return false
+            if (disposed || pane !in panes || !readyToBind(listOfNotNull(pane.editor), listOf(opened), initialRevision)) return false
             val next = WindowPane(pane.home)
             next.restoreMap = pane.restoreMap
             next.returnTo = pane.returnTo

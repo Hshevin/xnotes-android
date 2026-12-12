@@ -73,7 +73,8 @@ private val INSERT_SPACE_PAPERS: List<Rgba> = listOf(
 internal fun ToolButton(editor: InkEditor, button: ToolbarButton, palette: ToolbarPalette) {
     val tool = checkNotNull(button.tool)
     val popup = ToolPopup.of(tool)
-    val chosen = when (tool) {
+    val focused = LocalWorkspace.current?.let { it.focused.editor === editor } ?: true
+    val chosen = focused && when (tool) {
         Tool.PEN -> editor.tool in PEN_STYLES
         Tool.IMAGE -> editor.popup == ToolPopup.IMAGE
         else -> tool == editor.tool
@@ -503,6 +504,7 @@ private fun SettingsPopupSection(editor: InkEditor, palette: ToolbarPalette, sty
         Spacer(Modifier.height(Space.s8))
         PopupRule(palette)
         Spacer(Modifier.height(Space.s8))
+        SwitchRow("show_minimap", AppPreferences.minimap, true, palette, style) { AppPreferences.updateMinimap(!AppPreferences.minimap) }
         CanvasBackgroundSection(editor, palette, style)
         Spacer(Modifier.height(Space.s8))
         ModeChip("map2_copy_canvas_link", false, palette, style) {

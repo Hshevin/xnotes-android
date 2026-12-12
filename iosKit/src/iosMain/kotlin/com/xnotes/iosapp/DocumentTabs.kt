@@ -4,10 +4,14 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerInputChange
+import com.xnotes.core.tabs.StripLayout
 import androidx.compose.ui.input.pointer.pointerInput
 import com.xnotes.iosapp.home.HomeMenu
 import com.xnotes.iosapp.home.MenuRow
-import kotlin.math.roundToInt
+import kotlin.math.abs
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -216,6 +220,17 @@ internal class DocumentTabs(
     }
 }
 
+/** Both halves of a pair cross the next unit's midpoint together. */
+internal fun TabStrip.dragged(id: Long, distance: Float, pitch: Float): TabStrip {
+    if (pitch <= 0f || id !in order) return this
+    val layout = StripLayout(0f, 0f, 0f, pitch, pitch)
+    val widths = order.associateWith { pitch }
+    val units = units()
+    val origin = layout.place(units, widths).units.first { id in it.ids }.x
+    val slot = layout.insertionIndex(units.filterNot { id in it }, widths, origin + distance)
+    return moveUnit(id, slot)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DocumentTabBar(
@@ -241,6 +256,9 @@ internal fun DocumentTabBar(
                 .coerceIn(MinTouchTarget * 3, MinTouchTarget * 5)
             val density = androidx.compose.ui.platform.LocalDensity.current
             val pitch = with(density) { (width + Space.s2).toPx() }
+            val overflow = width * entries.size + Space.s2 * (entries.size - 1).coerceAtLeast(0) > maxWidth
+            var moving by remember { mutableStateOf<Long?>(null) }
+            var offset by remember { mutableFloatStateOf(0f) }
             LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
                 items(entries, key = { it }) { id ->
                     val tab = tabs[id] ?: return@items
@@ -249,54 +267,67 @@ internal fun DocumentTabBar(
                     val title = if (AppPreferences.showExtensions) tab.path.name else DocumentKind.stripSuffix(tab.path.name)
                     val ink = if (active) palette.selectionForeground else palette.text
                     var menu by remember { mutableStateOf(false) }
-                    var offset by remember { mutableFloatStateOf(0f) }
                     val shape = RoundedCornerShape(
                         topStart = if (id in strip.pairs.values) Space.s2 else Space.s8,
                         topEnd = if (id in strip.pairs.keys) Space.s2 else Space.s8,
                     )
-                    Box(Modifier.width(width).fillMaxHeight().graphicsLayer { translationX = offset }) {
+                    Box(Modifier.width(width).fillMaxHeight().graphicsLayer {
+                        translationX = if (moving == id || paired && strip.mateOf(id) == moving) offset else 0f
+                    }) {
                         Row(Modifier.fillMaxSize().clip(shape)
                             .background(if (active) palette.selectionBackground else palette.fill)
                             .then(if (paired) Modifier.border(Space.s2, palette.text, shape) else Modifier)
                             .semantics { selected = active }
                             .combinedClickable(enabled = enabled, role = Role.Tab,
-                                onLongClick = { menu = true }, onClick = { window.changeTabs(strip.select(id)) })
+                                onLongClick = if (overflow) null else ({ menu = true }), onClick = { window.changeTabs(strip.select(id)) })
                             .padding(start = Space.s12), verticalAlignment = Alignment.CenterVertically) {
-                            BasicText(title, Modifier.weight(1f).fillMaxHeight().pointerInput(id, enabled, strip, extent, pitch, window.stacked) {
+                            BasicText(title, Modifier.weight(1f).fillMaxHeight().pointerInput(id, enabled, strip, extent, pitch, window.stacked, overflow) {
                                 if (!enabled) return@pointerInput
                                 var drop: Boolean? = null
                                 var inside = false
                                 var x = 0f
                                 var y = 0f
-                                try {
-                                    detectDragGestures(
-                                        onDragStart = { point ->
-                                            x = (list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.offset ?: 0) + point.x
-                                            y = point.y
-                                        },
-                                        onDragEnd = {
-                                            val side = drop
-                                            if (side != null) window.changeTabs(strip.join(id, side))
-                                            else if (inside) {
-                                                val target = (entries.indexOf(id) + (offset / pitch).roundToInt()).coerceIn(entries.indices)
-                                                window.changeTabs(strip.moveUnit(id, strip.unitIndexOf(entries[target])))
-                                            }
-                                            offset = 0f
-                                            drop = null
-                                            onDropPreview(null)
-                                        },
-                                        onDragCancel = { offset = 0f; drop = null; onDropPreview(null) },
-                                    ) { change, delta ->
-                                        change.consume()
-                                        x += delta.x
-                                        y += delta.y
-                                        inside = y in 0f..size.height.toFloat() && x in 0f..extent.maxWidth.toFloat()
-                                        offset = if (inside) offset + delta.x else 0f
-                                        drop = if (y <= size.height || y > extent.maxHeight || x < 0 || x > extent.maxWidth) null
-                                            else if (window.stacked) y > extent.maxHeight / 2f else x > extent.maxWidth / 2f
-                                        onDropPreview(drop)
+                                var moved = false
+                                fun reset() {
+                                    if (moving == id) {
+                                        moving = null
+                                        offset = 0f
+                                        drop = null
+                                        onDropPreview(null)
                                     }
-                                } finally { offset = 0f; onDropPreview(null) }
+                                }
+                                val start: (Offset) -> Unit = { point ->
+                                    moving = id
+                                    moved = false
+                                    inside = false
+                                    x = (list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.offset ?: 0) + point.x
+                                    y = point.y
+                                }
+                                val finish: () -> Unit = {
+                                    val side = drop
+                                    when {
+                                        !moved && overflow -> menu = true
+                                        side != null -> window.changeTabs(strip.join(id, side))
+                                        inside -> window.changeTabs(strip.dragged(id, offset, pitch))
+                                    }
+                                    reset()
+                                }
+                                val drag: (PointerInputChange, Offset) -> Unit = { change, delta ->
+                                    change.consume()
+                                    x += delta.x
+                                    y += delta.y
+                                    offset += delta.x
+                                    moved = moved || abs(offset) > viewConfiguration.touchSlop || y !in 0f..size.height.toFloat()
+                                    inside = y in 0f..size.height.toFloat() && x in 0f..extent.maxWidth.toFloat()
+                                    val side = if (window.stacked) y > extent.maxHeight / 2f else x > extent.maxWidth / 2f
+                                    drop = side.takeIf { y > size.height && y <= extent.maxHeight &&
+                                        x in 0f..extent.maxWidth.toFloat() && strip.join(id, it) != strip }
+                                    onDropPreview(drop)
+                                }
+                                try {
+                                    if (overflow) detectDragGesturesAfterLongPress(start, finish, ::reset, drag)
+                                    else detectDragGestures(start, finish, ::reset, drag)
+                                } finally { reset() }
                             }.wrapContentHeight(), style = TextStyle(color = ink, fontSize = TextSize.bodyLarge),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Box(Modifier.size(MinTouchTarget).clickable(enabled, role = Role.Button) {
@@ -309,7 +340,7 @@ internal fun DocumentTabBar(
                             if (paired) MenuRow(text("tab_separate"), XnotesIcons.split) {
                                 menu = false
                                 window.changeTabs(strip.separate(id))
-                            } else if (entries.size > 1) MenuRow(text("tab_beside"), XnotesIcons.split) {
+                            } else if (strip.beside(id) != strip) MenuRow(text("tab_beside"), XnotesIcons.split) {
                                 menu = false
                                 window.changeTabs(strip.beside(id))
                             }

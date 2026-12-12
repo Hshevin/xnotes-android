@@ -813,7 +813,6 @@
 "tab_close_others" = "Close other tabs";
 "tab_close_right" = "Close tabs to the right";
 "tab_show_folder" = "Show in folder";
-"pref_four_finger" = "Four-finger tap to show or hide tabs";
 "open_in_tab" = "Open in a tab";
 "tray_add" = "Add to the bar";
 "tray_timer" = "Timer";
@@ -847,3 +846,12 @@
 "tray_close_preferences" = "Close Preferences";
 "tray_show_toolbar" = "Show toolbar";
 "tray_minutes_set" = "Duration (minutes)";
+"previous_tool" = "Previous tool";
+"toggle_tabs" = "Show or hide tabs";
+"finger_tap_2" = "Two-finger tap";
+"finger_tap_3" = "Three-finger tap";
+"finger_tap_4" = "Four-finger tap";
+"keep_screen_on" = "Keep screen on while a document is open";
+"scroll_momentum" = "Scroll momentum";
+"show_minimap" = "Show canvas minimap";
+"minimap_go" = "Jump on the canvas";

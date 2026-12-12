@@ -85,6 +85,13 @@ internal class DocumentLeases(private val identityOf: (Path) -> FileIdentity? = 
         } finally { lock.unlock() }
     }
 
+    private val tabs = mutableSetOf<DocumentTabs>()
+
+    // A file operation can be initiated by either pane in any connected scene.
+    fun register(strip: DocumentTabs) { tabs += strip }
+    fun unregister(strip: DocumentTabs) { tabs -= strip }
+    fun followMove(from: Path, to: Path?) { tabs.forEach { it.followMove(from, to) } }
+
     fun notifyChange() {
         revision++
     }
@@ -117,13 +124,14 @@ internal class LastPresentationStore(
         defaults.removeObjectForKey(key(sceneId) + ".id")
     }
 
-    fun load(sceneId: String, pendingRecoveryPaths: Set<Path> = emptySet()): Entry? {
+    fun load(sceneId: String, pendingRecoveryPaths: Set<Path> = emptySet(), onPending: () -> Unit = {}): Entry? {
         val raw = defaults.stringForKey(key(sceneId)) ?: return null
         val parts = raw.split('\t', limit = 2)
         if (parts.size != 2) return null
         val page = parts[0].toIntOrNull()?.coerceAtLeast(0) ?: 0
         val rel = parts[1].takeIf { it.isNotBlank() && !it.startsWith("/") && ".." !in it.split('/') } ?: return null
         val target = root / rel
+        if (target in pendingRecoveryPaths) onPending()
         val meta = fs.metadataOrNull(target)
         if (meta == null || !meta.isRegularFile || meta.symlinkTarget != null || target in pendingRecoveryPaths) {
             clear(sceneId)

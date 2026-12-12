@@ -110,6 +110,9 @@ internal class CanvasView(
             delaysTouchesBegan = false
             delaysTouchesEnded = false
         })
+        paneTouches.deferTo(panGesture, pinchGesture)
+        paneTouches.onTouch = ::stopCoasting
+        editor.centerCanvas = { point -> stopCoasting(); view.centerOn(point.x, point.y); redraw() }
         configure(editor.finger); editor.invalidate = invalidateItems
         editor.captureCurrentPageForAi = { captureViewAsPng(this)?.second }
         input.layered = LayeredInk({ doc.layers.writable && (doc.layers.entries.size > 1 || doc.map.state.nodes.isNotEmpty()) }) { next ->
@@ -128,6 +131,29 @@ internal class CanvasView(
         mapSession.controller.tapBlank(content, mapTool = editor.tool == Tool.MAP)
     }
 
+    private var coast: platform.QuartzCore.CADisplayLink? = null
+    private var velocity = Pt.ZERO
+    private var tickTime = 0.0
+    private var pinchedDuringPan = false
+
+    private fun stopCoasting() {
+        coast?.invalidate()
+        coast = null
+        tickTime = 0.0
+    }
+
+    @ObjCAction fun glide(link: platform.QuartzCore.CADisplayLink) {
+        if (link !== coast || window == null || editor.active || !AppPreferences.momentum) return stopCoasting()
+        val dt = if (tickTime == 0.0) link.duration else link.timestamp - tickTime
+        tickTime = link.timestamp
+        if (dt > 0.1 || dt <= 0.0) return stopCoasting()
+        val delta = coastStep(velocity, dt)
+        velocity = delta.remaining
+        view.panByViewport(delta.offset.x, delta.offset.y)
+        redraw()
+        if (velocity.length() < 12.0 * contentScaleFactor) stopCoasting()
+    }
+
     private fun refreshItems() {
         val currentNight = night
         if (currentNight != lastNight) {
@@ -137,6 +163,8 @@ internal class CanvasView(
         items = doc.layers.stacked(doc.items + mapSession.parts); setNeedsLayout()
     }
     fun configure(finger: Boolean) {
+        if (!AppPreferences.momentum) stopCoasting()
+        if (AppPreferences.minimap && view.widthPx > 0) editor.visibleCanvas = view.visibleContentRect()
         textInput.configure()
         val busy = editor.selection?.tracking == true || input.shapeDraw.tracking || input.tapeDraw.tracking || input.screenshotCtrl.tracking || editor.tool == Tool.SCREENSHOT || mapSession.controller.gestureActive
         val freePan = editor.effectiveReadOnly || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE
@@ -148,10 +176,16 @@ internal class CanvasView(
         view.insetRight = if (editor.panels.shown == Panel.LAYERS) Space.sidebar.value * (window?.screen?.scale ?: contentScaleFactor) else 0.0
     }
     fun close() {
+        stopCoasting()
+        paneTouches.onTouch = {}
         textInput.close(); input.close(); mapSession.close()
         if (editor.mapSession === mapSession) editor.mapSession = null
         if (doc.listener === geometry) doc.listener = null
-        if (editor.invalidate === invalidateItems) editor.invalidate = null
+        if (editor.invalidate === invalidateItems) {
+            editor.invalidate = null
+            editor.visibleCanvas = null
+            editor.centerCanvas = null
+        }
         editor.captureCurrentPageForAi = null
     }
 
@@ -197,15 +231,28 @@ internal class CanvasView(
 
     @ObjCAction fun pan(sender: UIPanGestureRecognizer) {
         val density = window?.screen?.scale ?: return
-        if (pinchGesture.state != UIGestureRecognizerStateBegan && pinchGesture.state != UIGestureRecognizerStateChanged)
-            sender.translationInView(this).useContents { view.panByViewport(x * density, y * density) }
+        if (sender.state == UIGestureRecognizerStateBegan) pinchedDuringPan = false
+        if (pinchGesture.state == UIGestureRecognizerStateBegan || pinchGesture.state == UIGestureRecognizerStateChanged)
+            pinchedDuringPan = true
+        else sender.translationInView(this).useContents { view.panByViewport(x * density, y * density) }
         sender.setTranslation(CGPointZero.readValue(), this); redraw()
+        if (sender.state == UIGestureRecognizerStateEnded && AppPreferences.momentum &&
+            !pinchedDuringPan && !editor.active) {
+            val speed = sender.velocityInView(this).useContents { Pt(x * density, y * density) }
+            if (speed.length() > 80.0 * density) {
+                stopCoasting()
+                velocity = speed
+                coast = platform.QuartzCore.CADisplayLink.displayLinkWithTarget(this, NSSelectorFromString("glide:")).also {
+                    it.addToRunLoop(platform.Foundation.NSRunLoop.mainRunLoop, platform.Foundation.NSRunLoopCommonModes)
+                }
+            }
+        }
     }
 
     @ObjCAction fun pinch(sender: UIPinchGestureRecognizer) {
         val density = window?.screen?.scale ?: return
         val center = sender.locationInView(this).useContents { Pt(x * density, y * density) }
-        if (sender.state == UIGestureRecognizerStateBegan) focus = center
+        if (sender.state == UIGestureRecognizerStateBegan) { pinchedDuringPan = true; stopCoasting(); focus = center }
         if (!editor.zoomLocked) view.zoomAround(focus.x, focus.y, view.zoom * sender.scale)
         editor.showZoom(view.zoom / density)
         view.panByViewport(center.x - focus.x, center.y - focus.y)
@@ -225,6 +272,7 @@ internal class CanvasView(
         if (editor.tool.selectsItems) input.setNeedsDisplay()
         try {
             val area = view.visibleContentRect()
+            if (AppPreferences.minimap) editor.visibleCanvas = area
             val parts = mutableListOf<MetalPart>()
             grid(area)?.let(parts::add)
             val visible = items.filter { it.paintBounds().intersects(area) }

@@ -42,6 +42,7 @@ internal class InkEditor(
     private val gestures = PencilGestures(Tool.PEN.id)
     var tool by mutableStateOf(Tool.PEN); private set
     private var previousTool: Tool = Tool.PEN
+    private var lastSelection: Tool = Tool.PEN
     var active by mutableStateOf(false); private set
     var revision by mutableIntStateOf(0); private set
     var canUndo by mutableStateOf(false); private set
@@ -84,6 +85,8 @@ internal class InkEditor(
     var invalidate: (() -> Unit)? = null
     /** Optional targeted single-page invalidation so finishing ink only redraws the touched page. */
     var invalidatePage: ((Int) -> Unit)? = null
+    var visibleCanvas by mutableStateOf<com.xnotes.core.geometry.Rect?>(null)
+    var centerCanvas: ((Pt) -> Unit)? = null
     var liveCanvasView: MetalViewport? = null
     var liveCanvasWaypoint: Waypoint? = null
     var selection by mutableStateOf<ItemSelection?>(null)
@@ -221,6 +224,8 @@ internal class InkEditor(
         }
     }
 
+    var onClosed: (() -> Unit)? = null
+
     fun releaseOwner() {
         if (released) return
         onFocus = null
@@ -255,13 +260,20 @@ internal class InkEditor(
         }
         closeIfDone()
     }
-    private fun closeIfDone() { if (surfaces == 0 && released && !saving) session.close() }
+    private fun closeIfDone() {
+        if (surfaces != 0 || !released || saving) return
+        try { session.close() } finally {
+            onClosed?.invoke()
+            onClosed = null
+        }
+    }
 
     fun select(next: Tool) {
         if (effectiveReadOnly) return
         val resolved = if (next == Tool.PEN) tools.penStyle else next
         if (resolved in PEN_STYLES && resolved != tools.penStyle) tools.setPenStyle(resolved)
         if (resolved != tool) {
+            lastSelection = tool
             if (tool != Tool.SCREENSHOT && tool != Tool.ERASER) previousTool = tool
             cancelPointer?.invoke()
             if (!active) leaveTool()
@@ -280,6 +292,23 @@ internal class InkEditor(
         mapSession?.controller?.commitTitle()
         textSurface?.close()
     }
+    fun fingerTap(count: Int) {
+        val action = prefs.tap(count)
+        if (active || replacing || released) return
+        if (action == FingerAction.TABS && prefs.tabsEnabled) { onToggleTabs?.invoke(); return }
+        if (effectiveReadOnly) return
+        fun toggle(target: Tool) = select(if (tool == target) lastSelection else target)
+        when (action) {
+            FingerAction.NONE, FingerAction.TABS -> Unit
+            FingerAction.UNDO -> replay(true)
+            FingerAction.REDO -> replay(false)
+            FingerAction.PAN -> toggle(Tool.PAN)
+            FingerAction.ERASER -> toggle(Tool.ERASER)
+            FingerAction.LASSO -> toggle(Tool.LASSO)
+            FingerAction.PREVIOUS -> select(lastSelection)
+        }
+    }
+
     fun toggleFinger() { if (!active) prefs.updateFingerDrawing(!prefs.fingerDrawing) }
     fun gesture(event: PencilGesture, action: PencilPreferredAction) {
         if (effectiveReadOnly) return
@@ -290,7 +319,7 @@ internal class InkEditor(
     }
     private fun apply(outcome: PencilOutcome) {
         val next = Tool.fromId(outcome.tool) ?: tool
-        if (tool != next) { leaveTool(); popup = null }
+        if (tool != next) { lastSelection = tool; leaveTool(); popup = null }
         tool = next
         for (cmd in outcome.commands) {
             when (cmd) {

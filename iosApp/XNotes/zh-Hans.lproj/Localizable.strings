@@ -813,7 +813,6 @@
 "tab_close_others" = "关闭其他标签页";
 "tab_close_right" = "关闭右侧标签页";
 "tab_show_folder" = "在文件夹中显示";
-"pref_four_finger" = "四指轻点显示或隐藏标签页";
 "open_in_tab" = "已在标签页中打开";
 "tray_add" = "添加到顶栏";
 "tray_timer" = "计时器";
@@ -847,3 +846,12 @@
 "tray_close_preferences" = "关闭设置";
 "tray_show_toolbar" = "显示工具栏";
 "tray_minutes_set" = "时长（分钟）";
+"previous_tool" = "上一个工具";
+"toggle_tabs" = "显示或隐藏标签页";
+"finger_tap_2" = "双指轻点";
+"finger_tap_3" = "三指轻点";
+"finger_tap_4" = "四指轻点";
+"keep_screen_on" = "打开文档时保持亮屏";
+"scroll_momentum" = "滚动惯性";
+"show_minimap" = "显示画布小地图";
+"minimap_go" = "在画布小地图中跳转";

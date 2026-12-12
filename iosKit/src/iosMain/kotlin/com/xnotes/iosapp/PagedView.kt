@@ -214,6 +214,16 @@ internal class PagedView(
             sharpDirty = true
             refreshSharpTiles()
         }
+        override fun scrollViewWillEndDragging(
+            scrollView: UIScrollView, withVelocity: CValue<CGPoint>, targetContentOffset: CPointer<CGPoint>?,
+        ) {
+            if (targetContentOffset != null && !AppPreferences.momentum) {
+                contentOffset.useContents {
+                    targetContentOffset.pointed.x = x
+                    targetContentOffset.pointed.y = y
+                }
+            }
+        }
         override fun scrollViewDidEndDecelerating(scrollView: UIScrollView) {
             sharpDirty = true
             refreshSharpTiles()
@@ -287,6 +297,7 @@ internal class PagedView(
             allowedTouchTypes = if (editor.effectiveReadOnly) listOf(UITouchTypeDirect, UITouchTypePencil) else fingerTypes
         }
         addSubview(input); addSubview(textInput.view); addGestureRecognizer(passiveTap)
+        touches.deferTo(panGestureRecognizer, pinchGestureRecognizer)
         configure(editor.finger)
         editor.invalidate = invalidatePages
         editor.invalidatePage = invalidateSinglePage
