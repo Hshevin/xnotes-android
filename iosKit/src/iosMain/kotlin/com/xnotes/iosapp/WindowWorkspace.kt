@@ -85,7 +85,9 @@ internal class WindowWorkspace(
     val split get() = panes.size == 2
     val singleBar get() = !stacked && split && panes.all { it.editor != null }
     val hasDocument get() = panes.any { it.editor != null }
-    val showTabs get() = prefs.tabsEnabled && !tabs.hidden && hasDocument && focused.editor?.readingMode != true
+    val showTabs get() = prefs.tabsEnabled && !tabs.hidden && hasDocument
+    val showTray get() = hasDocument && tray.items.isNotEmpty()
+    val hideTools get() = showTray && tray.has(com.xnotes.core.tray.TrayItem.HIDE_TOOLBAR) && tray.toolbarHidden
 
     fun saveRatio() = defaults.setFloat(ratio, ratioKey)
 
@@ -113,8 +115,8 @@ internal class WindowWorkspace(
     }
 
     fun syncTabs() {
-        if (prefs.tabsEnabled) tabs.sync(panes.mapNotNull { it.file }, focused.path)
-        else tabs.clear()
+        tabs.sync(panes.mapNotNull { it.file }, focused.path)
+        if (!prefs.tabsEnabled) tabs.keepVisible()
     }
 
     fun rememberPosition() {
@@ -139,6 +141,7 @@ internal class WindowWorkspace(
         removed.forEach { pane -> pane.file?.let { tabs.rememberPage(it.path, it.page) } }
         strip?.let(tabs::apply)
         panes = next
+        if (!hasDocument) tray.preferencesOpen = false
         focused = focus
         removed.forEach { it.release() }
         syncTabs()

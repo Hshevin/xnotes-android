@@ -28,6 +28,27 @@ class HomeStateTest {
 
     @AfterTest fun clear() { defaults.removePersistentDomainForName(suite) }
 
+    @Test fun layoutChangeFromAnotherWindowDoesNotRollBackNewSortingOrOtherFolders() {
+        val prefs = IosPreferencesState(defaults)
+        val a = HomeState(defaults, prefs)
+        val b = HomeState(defaults, prefs)
+        a.setEveryFolder(true)
+        b.setView(b.view.copy(sortKey = ExplorerSortKey.NAME, descending = false))
+        a.setDefaultLayout(ExplorerLayout.LIST)
+        assertEquals(ExplorerLayout.LIST, b.view.layout)
+        assertEquals(ExplorerSortKey.NAME, a.view.sortKey)
+        assertFalse(b.view.descending)
+        a.setEveryFolder(false)
+        a.go(a.root / "First")
+        b.go(b.root / "Second")
+        a.setView(a.view.copy(layout = ExplorerLayout.GRID))
+        b.setView(b.view.copy(layout = ExplorerLayout.LIST))
+        b.go(a.current)
+        assertEquals(ExplorerLayout.GRID, b.view.layout)
+        b.resetAllViews()
+        assertEquals(b.view, a.view)
+    }
+
     @Test fun viewOptionsAndRailSurviveARelaunch() {
         val first = HomeState(defaults)
         assertEquals(ExplorerLayout.GRID, first.view.layout)

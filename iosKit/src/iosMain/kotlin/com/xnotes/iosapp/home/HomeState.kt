@@ -42,9 +42,9 @@ internal class HomeState(
     var pane by mutableStateOf(HomePane.FILES)
     var rail by mutableStateOf(defaults.boolForKey(RAIL))
         private set
-    var defaultView by mutableStateOf(loadDefaultView())
-        private set
-    private var folderViews by mutableStateOf(loadFolderViews())
+    // All panes share preferences. The last folder or ordering change must survive a later edit in another window.
+    val defaultView by derivedStateOf { prefs.viewRevision; loadDefaultView() }
+    private val folderViews by derivedStateOf { prefs.viewRevision; loadFolderViews() }
 
     val view: ExplorerView
         get() = if (prefs.perFolderViews && pane == HomePane.FILES) {
@@ -88,7 +88,7 @@ internal class HomeState(
     var recents by mutableStateOf(loadRecents())
         private set
 
-    fun refresh() { recents = loadRecents(); revision++ }
+    fun refresh() { recents = loadRecents(); pinnedFolders = loadPinned(); revision++ }
 
     fun opened(path: Path, now: Long) = setRecents((listOf(RecentDoc(path, now)) + loadRecents().filter { it.path != path }).take(RECENT_MAX))
 
@@ -124,7 +124,6 @@ internal class HomeState(
             }
         }
         if (updatedViews != folderViews) {
-            folderViews = updatedViews
             saveFolderViews(updatedViews)
         }
     }
@@ -132,7 +131,7 @@ internal class HomeState(
     /** Recent follows what moved from [from] to [to], or forgets it when [to] is null. */
     fun moved(from: Path, to: Path?) {
         val prefix = "$from/"
-        setRecents(recents.mapNotNull { r ->
+        setRecents(loadRecents().mapNotNull { r ->
             val p = r.path.toString()
             when {
                 r.path == from -> to?.let { RecentDoc(it, r.opened) }
@@ -166,7 +165,6 @@ internal class HomeState(
     fun setView(v: ExplorerView) {
         if (prefs.perFolderViews && pane == HomePane.FILES) {
             val next = folderViews + (folderKey(current) to v)
-            folderViews = next
             saveFolderViews(next)
         } else {
             saveDefaultView(v)
@@ -184,7 +182,6 @@ internal class HomeState(
             saveDefaultView(active)
         } else {
             val next = folderViews + (folderKey(current) to active)
-            folderViews = next
             saveFolderViews(next)
         }
     }
@@ -193,7 +190,6 @@ internal class HomeState(
         val fresh = ExplorerView()
         if (prefs.perFolderViews && pane == HomePane.FILES) {
             val next = folderViews - folderKey(current)
-            folderViews = next
             saveFolderViews(next)
         } else {
             saveDefaultView(fresh)
@@ -201,18 +197,17 @@ internal class HomeState(
     }
 
     fun resetAllViews() {
-        folderViews = emptyMap()
         defaults.removeObjectForKey(FOLDER_VIEWS)
         saveDefaultView(ExplorerView())
     }
 
     private fun saveDefaultView(v: ExplorerView) {
-        defaultView = v
         defaults.setObject(v.layout.id, LAYOUT)
         defaults.setObject(v.sortKey.id, SORT)
         defaults.setBool(v.descending, DESCENDING)
         defaults.setObject(v.groupBy.id, GROUP)
         defaults.setObject(encodeView(v), VIEW_BLOB)
+        prefs.viewsChanged()
     }
 
     fun say(message: String, action: String? = null, run: (() -> Unit)? = null) { notice = Notice(message, action, run) }
@@ -246,6 +241,7 @@ internal class HomeState(
 
     private fun saveFolderViews(views: Map<String, ExplorerView>) {
         defaults.setObject(views.entries.map { (k, v) -> "$k\n${encodeView(v)}" }, FOLDER_VIEWS)
+        prefs.viewsChanged()
     }
 
     private companion object {

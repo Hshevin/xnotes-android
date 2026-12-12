@@ -855,3 +855,4 @@
 "scroll_momentum" = "Scroll momentum";
 "show_minimap" = "Show canvas minimap";
 "minimap_go" = "Jump on the canvas";
+"tray_paused" = "Paused";

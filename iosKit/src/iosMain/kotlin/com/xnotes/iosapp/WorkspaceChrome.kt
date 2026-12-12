@@ -89,7 +89,7 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
         }
         return
     }
-    if (editor.readingMode || window.showTabs && window.tray.toolbarHidden) return
+    if (editor.readingMode || window.hideTools) return
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < MinTouchTarget * 14
         key(editor) {
@@ -102,7 +102,10 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
                     dark = dark,
                     titleStyle = titleStyle,
                     backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
-                    trailing = { SplitControls(window, pane, palette) },
+                    trailing = {
+                        if (!window.showTabs && !window.showTray && window.focused === pane) AddToTray(window, palette)
+                        SplitControls(window, pane, palette)
+                    },
                 ) { if (!window.busy) editor.save(back = true) }
             }
         }

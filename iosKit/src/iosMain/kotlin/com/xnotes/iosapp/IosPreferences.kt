@@ -18,6 +18,10 @@ internal enum class FingerAction(val label: String) {
  * effect immediately across open windows.
  */
 internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults) {
+    var viewRevision by mutableStateOf(0)
+        private set
+    fun viewsChanged() { viewRevision++ }
+
     var fingerDrawing by mutableStateOf(defaults.boolForKey(FINGER))
         private set
     var doubleTapAction by mutableStateOf(defaults.stringForKey(DOUBLE_TAP)?.takeIf { it in PENCIL_ACTIONS } ?: ACTION_SYSTEM)

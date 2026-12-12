@@ -404,4 +404,24 @@ class WindowWorkspaceTest {
         finish()
         assertSame(original, window.focused.editor)
     }
+    @Test fun trayStaysReachableWhenTabsAreTurnedOffOrReaderIsOpen() = exercise {
+        open(file("Old"))
+        val a = file("Current")
+        open(a)
+        window.tray.toggle(com.xnotes.core.tray.TrayItem.TIMER)
+        window.tray.startTimer()
+        prefs.updateTabs(false)
+        window.syncTabs()
+        assertTrue(window.showTray)
+        assertFalse(window.showTabs)
+        assertEquals(a, window.tabs.open.single().path)
+        window.focused.editor!!.toggleReadingMode()
+        assertTrue(window.showTray)
+        assertEquals(com.xnotes.core.tray.Run.RUNNING, window.tray.timer.run)
+        window.tray.preferencesOpen = true
+        window.homeAll()
+        finish()
+        assertFalse(window.tray.preferencesOpen)
+        assertFalse(window.showTray)
+    }
 }

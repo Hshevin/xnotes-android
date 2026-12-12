@@ -51,6 +51,25 @@ internal class WindowTray(
     var now by mutableLongStateOf(clock())
         private set
 
+    var clockRevision by mutableLongStateOf(0)
+        private set
+
+    fun resume() {
+        clockRevision++
+        tick()
+    }
+
+    val displayTimerMinutes get() = (timer.span.lengthMs / MINUTE_MS).toInt()
+
+    fun nextTickDelay(): Long? {
+        val period = when {
+            busy -> 500L
+            has(TrayItem.CLOCK) -> MINUTE_MS
+            else -> return null
+        }
+        return period - now.mod(period)
+    }
+
     init {
         restore()
     }
@@ -110,6 +129,7 @@ internal class WindowTray(
     fun resetStopwatch() = act { stopwatch = stopwatch.reset() }
 
     fun toggleToolbar() {
+        if (!has(TrayItem.HIDE_TOOLBAR)) return
         toolbarHidden = !toolbarHidden
         persist()
     }
@@ -155,22 +175,21 @@ internal class WindowTray(
         fun run(prefix: String) = Run.entries.firstOrNull { it.name == field("$prefix.run") } ?: Run.IDLE
         fun span(prefix: String, fallback: Long): Span {
             val length = long("$prefix.length", fallback).takeIf { it > 0 } ?: fallback
-            return Span(length, run(prefix), long("$prefix.end"), long("$prefix.left", length), long("$prefix.done"))
+            return Span(length, run(prefix), long("$prefix.end"), long("$prefix.left", length).coerceAtLeast(0), long("$prefix.done"))
         }
         items = field("items").orEmpty().split(',').mapNotNull(TrayItem::of).distinct()
         toolbarHidden = has(TrayItem.HIDE_TOOLBAR) && field("toolbarHidden") == "true"
         showBattery = field("battery") != "false"
-        if (has(TrayItem.TIMER)) {
-            val duration = long("duration", Countdown.DEFAULT_MS).coerceIn(Countdown.MIN_MS, Countdown.MAX_MS)
-            timer = Countdown(duration, span("timer", duration))
-        }
+        val duration = long("duration", Countdown.DEFAULT_MS).coerceIn(Countdown.MIN_MS, Countdown.MAX_MS)
+        timer = Countdown(duration, if (has(TrayItem.TIMER)) span("timer", duration) else Span(duration))
+        val base = Pomodoro().withLengths(int("focus", 25), int("break", 5), int("long", 15))
+        pomodoro = base
         if (has(TrayItem.POMODORO)) {
-            val base = Pomodoro().withLengths(int("focus", 25), int("break", 5), int("long", 15))
             val phase = Phase.entries.firstOrNull { it.name == field("phase") } ?: Phase.FOCUS
             pomodoro = base.copy(phase = phase, round = int("round", 1).coerceIn(1, Pomodoro.ROUNDS),
                 span = span("pomodoro", base.minutes(phase) * MINUTE_MS))
         }
-        if (has(TrayItem.STOPWATCH)) {
+        if (has(TrayItem.STOPWATCH) && run("watch") != Run.DONE) {
             stopwatch = Stopwatch(run("watch"), long("watch.start"), long("watch.acc").coerceAtLeast(0))
         }
         tick()

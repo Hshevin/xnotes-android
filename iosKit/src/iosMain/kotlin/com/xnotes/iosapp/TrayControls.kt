@@ -17,9 +17,9 @@ import com.xnotes.iosapp.home.*
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
 import kotlinx.coroutines.delay
-import platform.Foundation.NSDate
-import platform.Foundation.NSDateFormatter
+import platform.Foundation.*
 import platform.UIKit.UIDevice
+import platform.UIKit.UIDeviceBatteryLevelDidChangeNotification
 import kotlin.math.roundToInt
 
 private val TrayItem.title get() = text(if (this == TrayItem.PREFERENCES) "preferences" else "tray_$id")
@@ -59,19 +59,28 @@ private object BatteryReadings {
 internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxWidth: Dp) {
     val tray = window.tray
     var menu by remember { mutableStateOf<TrayItem?>(null) }
-    var adding by remember { mutableStateOf(false) }
     val showBattery = tray.has(TrayItem.CLOCK) && tray.showBattery
-    if (showBattery) DisposableEffect(Unit) { BatteryReadings.acquire(); onDispose { BatteryReadings.release() } }
-    val clock = remember { NSDateFormatter().apply { setLocalizedDateFormatFromTemplate("jm") } }
-    LaunchedEffect(tray, tray.items, tray.busy, menu, showBattery) {
-        do {
+    var level by remember { mutableFloatStateOf(-1f) }
+    if (showBattery) DisposableEffect(tray.clockRevision) {
+        BatteryReadings.acquire()
+        val center = NSNotificationCenter.defaultCenter
+        val device = UIDevice.currentDevice
+        val token = center.addObserverForName(UIDeviceBatteryLevelDidChangeNotification, device, NSOperationQueue.mainQueue) {
+            level = device.batteryLevel
+        }
+        level = device.batteryLevel
+        onDispose {
+            center.removeObserver(token)
+            BatteryReadings.release()
+        }
+    }
+    val clock = remember(tray.clockRevision) { NSDateFormatter().apply { setLocalizedDateFormatFromTemplate("jm") } }
+    LaunchedEffect(tray, tray.clockRevision, tray.items, tray.busy) {
+        tray.tick()
+        while (true) {
+            delay(tray.nextTickDelay() ?: break)
             tray.tick()
-            delay(when {
-                menu == TrayItem.STOPWATCH && tray.stopwatch.run == Run.RUNNING -> 100L
-                tray.busy -> 500L
-                else -> MINUTE_MS - tray.now % MINUTE_MS
-            })
-        } while (tray.busy || tray.has(TrayItem.CLOCK))
+        }
     }
     if (tray.items.isNotEmpty()) Row(
         Modifier.widthIn(max = maxWidth).horizontalScroll(rememberScrollState()).fillMaxHeight(),
@@ -85,22 +94,28 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
             }
             val now = tray.now
             val lit = when {
+                item == TrayItem.PREFERENCES -> tray.preferencesOpen
                 item == TrayItem.HIDE_TOOLBAR -> tray.toolbarHidden
                 span?.run == Run.DONE -> !span.blinking(now) || now / 500 % 2 == 0L
                 else -> menu == item
             }
-            val tint = if (lit) palette.selectionForeground else palette.text
-            val level = if (showBattery) UIDevice.currentDevice.batteryLevel else -1f
+            val paused = span?.run == Run.PAUSED || item == TrayItem.STOPWATCH && tray.stopwatch.run == Run.PAUSED
+            val tint = if (lit) palette.selectionForeground else if (paused) palette.secondary else palette.text
+            val battery = if (item == TrayItem.CLOCK && showBattery && level >= 0) (level * 100).roundToInt() else null
+            val time = if (item == TrayItem.CLOCK) clock.stringFromDate(NSDate.dateWithTimeIntervalSince1970(now / 1000.0)) else null
             val display = when {
-                item == TrayItem.CLOCK -> clock.stringFromDate(NSDate()) +
-                    if (level >= 0) "  ${(level * 100).roundToInt()}%" else ""
+                time != null -> time + (battery?.let { "  $it%" } ?: "")
                 item == TrayItem.STOPWATCH && tray.stopwatch.run != Run.IDLE -> TrayTime.elapsed(tray.stopwatch.elapsed(now))
-                span != null && span.run != Run.IDLE -> TrayTime.countdown(span.left(now))
+                span != null && span.run != Run.IDLE -> TrayTime.countdown(span.left(now)).let {
+                    if (item == TrayItem.POMODORO && tray.pomodoro.phase != Phase.FOCUS) fmt("tray_break_time", it) else it
+                }
                 else -> null
             }
             val description = when {
                 item == TrayItem.HIDE_TOOLBAR && lit -> text("tray_show_toolbar")
                 span?.run == Run.DONE -> fmt("tray_went_off", item.title)
+                time != null -> battery?.let { fmt("tray_cell", time, fmt("tray_battery", it)) } ?: time
+                paused -> fmt("tray_cell", item.title, text("tray_paused") + " " + display)
                 display != null -> fmt("tray_cell", item.title, display)
                 else -> item.title
             }
@@ -112,7 +127,10 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
                     .clickable(role = Role.Button) {
                         tray.tick()
                         when {
-                            item == TrayItem.PREFERENCES -> tray.preferencesOpen = true
+                            item == TrayItem.PREFERENCES -> {
+                                window.focused.editor?.textSurface?.finishEditing()
+                                tray.preferencesOpen = true
+                            }
                             item == TrayItem.HIDE_TOOLBAR -> tray.toggleToolbar()
                             item == TrayItem.TIMER && tray.timer.run == Run.DONE -> tray.resetTimer()
                             item == TrayItem.POMODORO && tray.pomodoro.run == Run.DONE -> tray.acknowledgePomodoro()
@@ -121,7 +139,7 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
                     }.padding(horizontal = Space.s8),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
                 ) {
-                    if (item != TrayItem.CLOCK) Icon(item.icon, tint, ToolbarSize.icon)
+                    if (item != TrayItem.CLOCK) Icon(if (paused) XnotesIcons.pause else item.icon, tint, ToolbarSize.icon)
                     if (display != null) Label(display, tint, TextSize.bodyLarge, Modifier.padding(start = Space.s4), FontWeight.Medium)
                 }
                 if (menu == item) HomeMenu({ menu = null }, width = HomeSize.dialogWidth) {
@@ -139,6 +157,13 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
             }
         }
     }
+    AddToTray(window, palette)
+}
+
+@Composable
+internal fun AddToTray(window: WindowWorkspace, palette: ToolbarPalette) {
+    val tray = window.tray
+    var adding by remember { mutableStateOf(false) }
     Box {
         PanelIconAction(text("tray_add"), XnotesIcons.plus, !window.busy, palette) { adding = true }
         if (adding) HomeMenu({ adding = false }) {
@@ -171,7 +196,7 @@ private fun TimeLabel(title: String, value: String) {
 @Composable
 private fun TimerPanel(tray: WindowTray) {
     val timer = tray.timer
-    val minutes = (timer.setMs / MINUTE_MS).toInt()
+    val minutes = tray.displayTimerMinutes
     TimeLabel(fmt("tray_timer_caption", minutes), TrayTime.countdown(timer.span.left(tray.now)))
     if (timer.run == Run.IDLE) {
         DurationRow(text("tray_minutes_set"), minutes, 1..180) { tray.setTimer(it * MINUTE_MS) }
@@ -191,7 +216,7 @@ private fun TimerPanel(tray: WindowTray) {
 @Composable
 private fun PomodoroPanel(tray: WindowTray) {
     val p = tray.pomodoro
-    TimeLabel(fmt("tray_round", p.phase.label, p.round, Pomodoro.ROUNDS), TrayTime.countdown(p.span.left(tray.now)))
+    TimeLabel(fmt("tray_round", if (p.run == Run.IDLE) text("tray_ready") else p.phase.label, p.round, Pomodoro.ROUNDS), TrayTime.countdown(p.span.left(tray.now)))
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
         if (p.run != Run.IDLE) DialogButton(text("reset"), false, true, tray::resetPomodoro)
         if (p.run == Run.RUNNING || p.run == Run.PAUSED) DialogButton(text("tray_skip"), false, true, tray::skipPomodoro)
@@ -205,7 +230,14 @@ private fun PomodoroPanel(tray: WindowTray) {
 @Composable
 private fun StopwatchPanel(tray: WindowTray) {
     val watch = tray.stopwatch
-    TimeLabel(text("tray_stopwatch"), TrayTime.elapsed(watch.elapsed(tray.now), tenths = true))
+    val elapsed by produceState(watch.elapsed(tray.now), watch, tray.clockRevision) {
+        do {
+            value = watch.elapsed(nowMillis())
+            if (watch.run != Run.RUNNING) break
+            delay(100L - value.mod(100L))
+        } while (true)
+    }
+    TimeLabel(text("tray_stopwatch"), TrayTime.elapsed(elapsed, tenths = true))
     Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
         DialogButton(text("reset"), false, watch.run != Run.IDLE, tray::resetStopwatch)
         DialogButton(watch.run.action, true, true, tray::toggleStopwatch)
@@ -215,9 +247,9 @@ private fun StopwatchPanel(tray: WindowTray) {
 @Composable
 internal fun TrayPreferences(window: WindowWorkspace) {
     val tray = window.tray
-    if (!tray.preferencesOpen) return
-    val state = window.focused.home
     val scope = rememberCoroutineScope()
+    if (!tray.preferencesOpen) return
+    val state = remember(window) { window.panes.firstOrNull { it.editor == null }?.home ?: window.focused.home }
     val actions = remember(state) { HomeActions(state, scope) }
     val sheet = remember(state) { mutableStateOf<HomeSheet?>(null) }
     LaunchedEffect(actions) { actions.reload() }

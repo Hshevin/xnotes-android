@@ -82,4 +82,32 @@ class WindowTrayTest {
         assertEquals(2, tray().pomodoro.round)
         assertEquals(7 * MINUTE_MS, tray().pomodoro.span.left(now))
     }
+    @Test fun hiddenControlsKeepTheirConfigurationButDoNotStartOrHideTools() {
+        val a = tray()
+        a.toggleToolbar()
+        assertFalse(a.toolbarHidden)
+        a.toggle(TrayItem.TIMER)
+        a.setTimer(45 * MINUTE_MS)
+        a.startTimer()
+        a.addMinute()
+        assertEquals(46, a.displayTimerMinutes)
+        a.toggle(TrayItem.TIMER)
+        a.toggle(TrayItem.POMODORO)
+        a.setPomodoro(50, 10, 20)
+        a.togglePomodoro()
+        a.toggle(TrayItem.POMODORO)
+        val reloaded = tray()
+        assertNull(reloaded.nextTickDelay())
+        reloaded.toggle(TrayItem.TIMER)
+        reloaded.toggle(TrayItem.POMODORO)
+        assertEquals(45, reloaded.displayTimerMinutes)
+        assertEquals(Run.IDLE, reloaded.timer.run)
+        assertEquals(Pomodoro().withLengths(50, 10, 20), reloaded.pomodoro)
+        reloaded.toggle(TrayItem.CLOCK)
+        now += 123_400L
+        reloaded.resume()
+        assertEquals(56_600L, reloaded.nextTickDelay())
+        reloaded.startTimer()
+        assertEquals(100L, reloaded.nextTickDelay())
+    }
 }

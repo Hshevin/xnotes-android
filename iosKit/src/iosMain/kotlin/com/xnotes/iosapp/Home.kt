@@ -68,8 +68,14 @@ private fun DocumentsHome(sceneId: String) {
         val unbind = SceneUrlOpener.bind(sceneId) { urls.trySend(it) }
         val center = NSNotificationCenter.defaultCenter
         val active = center.addObserverForName(UISceneDidActivateNotification, null, NSOperationQueue.mainQueue) {
-            window.tray.tick()
-            window.panes.forEach { it.home.revision++ }
+            if (it?.`object` == controller.view.window?.windowScene) {
+                window.tray.resume()
+                window.panes.forEach { it.home.refresh() }
+            }
+        }
+        val changes = listOf(NSCurrentLocaleDidChangeNotification, NSSystemTimeZoneDidChangeNotification,
+            platform.UIKit.UIApplicationSignificantTimeChangeNotification).map { name ->
+            center.addObserverForName(name, null, NSOperationQueue.mainQueue) { window.tray.resume() }
         }
         val background = center.addObserverForName(UISceneDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) {
             if (it?.`object` == controller.view.window?.windowScene) {
@@ -82,6 +88,7 @@ private fun DocumentsHome(sceneId: String) {
             urls.close()
             center.removeObserver(active)
             center.removeObserver(background)
+            changes.forEach { center.removeObserver(it) }
             window.close()
         }
     }
@@ -103,6 +110,12 @@ private fun DocumentsHome(sceneId: String) {
                     BasicText(text("import_title") + " · " + it, Modifier.padding(Space.s8), style = nameStyle, maxLines = 1)
                 }
                 if (window.showTabs) DocumentTabBar(window, palette, extent) { drop = it }
+                else if (window.showTray) {
+                    Row(Modifier.fillMaxWidth().height(MinTouchTarget), horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        TrayControls(window, palette, this@BoxWithConstraints.maxWidth - MinTouchTarget)
+                    }
+                }
                 val perPane = window.split && !window.singleBar
                 if (!perPane) WorkspaceToolbar(window, window.focused, nameStyle, dark)
                 Box(Modifier.weight(1f).fillMaxWidth()) {

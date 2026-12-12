@@ -110,9 +110,9 @@ internal class DocumentTabs(
         defaults.setBool(hidden, "$key.hidden")
     }
 
-    fun clear() {
-        files = emptyMap()
-        strip = TabStrip()
+    fun keepVisible() {
+        files = files.filterKeys { it in strip.shown }
+        strip = strip.retain { it in files }
         closed = emptyList()
         if (hidden) toggleHidden()
         persist()

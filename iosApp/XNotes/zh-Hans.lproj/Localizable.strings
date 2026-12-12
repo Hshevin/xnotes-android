@@ -855,3 +855,4 @@
 "scroll_momentum" = "滚动惯性";
 "show_minimap" = "显示画布小地图";
 "minimap_go" = "在画布小地图中跳转";
+"tray_paused" = "已暂停";
