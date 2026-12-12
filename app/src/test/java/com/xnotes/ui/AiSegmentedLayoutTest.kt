@@ -28,6 +28,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
+import java.time.Duration
 
 /**
  * Verifies that [AiSegmented] measures cleanly inside intrinsic-width containers (such as Material 3
@@ -49,8 +51,12 @@ class AiSegmentedLayoutTest {
     }
 
     @Test fun segmentedBarMeasuresInsideIntrinsicWidthColumnAndMaterialDropdownMenuWithoutThrowing() {
+        // An open Compose popup polls its anchor on every frame. Drive a bounded interval
+        // instead of waiting for it to stop requesting frames while the menu is still open.
+        val wasPaused = ShadowChoreographer.isPaused()
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
+            ShadowChoreographer.setPaused(true)
             val activity = controller.get()
             val view = ComposeView(activity).apply {
                 setContent {
@@ -94,11 +100,11 @@ class AiSegmentedLayoutTest {
             val heightSpec = View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.AT_MOST)
             view.measure(widthSpec, heightSpec)
             view.layout(0, 0, view.measuredWidth, view.measuredHeight)
-            shadowOf(Looper.getMainLooper()).idle()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(256))
             assertTrue("ComposeView should measure with positive width", view.measuredWidth > 0)
             assertTrue("ComposeView should measure with positive height", view.measuredHeight > 0)
         } finally {
-            controller.destroy()
+            try { controller.destroy() } finally { ShadowChoreographer.setPaused(wasPaused) }
         }
     }
 }
