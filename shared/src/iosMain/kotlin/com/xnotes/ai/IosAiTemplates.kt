@@ -25,7 +25,7 @@ class InvalidCoverImage : Exception()
 
 class IosAiTemplates internal constructor(
     private val chat: AiStream,
-    private val postImage: suspend (url: String, key: String, body: String, maxBytes: Int) -> String,
+    private val postImage: suspend (url: String, key: String, body: String, post: JsonPost) -> String,
 ) {
     constructor(client: IosAiClient = IosAiClient()) : this(client, client::postJson)
 
@@ -35,6 +35,7 @@ class IosAiTemplates internal constructor(
         writer: AiTemplateRoute,
         painter: AiTemplateRoute?,
         effort: String,
+        onCoverChecked: (AiTemplateSpec.CheckedCover) -> Unit = {},
         stage: (AiTemplateSpec.Stage) -> Unit,
     ): AiTemplateSpec.Generated {
         require(writer.model in writer.provider.modelChoices)
@@ -45,7 +46,7 @@ class IosAiTemplates internal constructor(
         return AiTemplateSpec.generate(request, kind, stage = {
             coroutineContext.ensureActive()
             stage(it)
-        }, paint = paint) { turns, attempt ->
+        }, paint = paint, onCoverChecked = onCoverChecked) { turns, attempt ->
             coroutineContext.ensureActive()
             val ask = AiAsk(writer.provider, writer.key, writer.model, instructions,
                 turns.map { AiRequestMessage(it.role, it.text) },
@@ -61,6 +62,11 @@ class IosAiTemplates internal constructor(
         }
     }
 
+    suspend fun retryCover(cover: AiTemplateSpec.CheckedCover, painter: AiTemplateRoute): AiTemplateSpec.Generated {
+        require(painter.model in painter.provider.imageChoices)
+        return cover.withImage(picture(painter, cover.description))
+    }
+
     private suspend fun picture(route: AiTemplateRoute, prompt: String): AiImage {
         coroutineContext.ensureActive()
         val base = validateBaseUrl(route.provider.baseUrl).normalizedBase
@@ -71,7 +77,7 @@ class IosAiTemplates internal constructor(
             .name("prompt").value(prompt.prefixCodePoints(AiImageSpec.MAX_PROMPT))
             .name("n").value(1).name("size").value(AiImageSpec.size(model))
         if (model.startsWith("dall-e")) body.name("response_format").value("b64_json")
-        val raw = postImage(url, route.key, body.endObject().toString(), AiImageSpec.MAX_RESPONSE)
+        val raw = postImage(url, route.key, body.endObject().toString(), JsonPost.COVER_IMAGE)
         coroutineContext.ensureActive()
         return decodePicture(raw)
     }

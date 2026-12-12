@@ -137,6 +137,14 @@ make pictures, and the app reads your reply directly.
     /** A made template: plain [json], or [json] and the [picture] it names at [src] in its package. */
     class Generated(val json: String, val picture: AiImage? = null, val src: String = PICTURE_SRC)
 
+    /** The validated text and picture description, independent of either provider's credentials. */
+    class CheckedCover internal constructor(private val json: String, internal val description: String) {
+        internal fun withImage(image: AiImage): Generated {
+            val src = PICTURE_SRC.substringBeforeLast('.') + "." + image.extension
+            return Generated(if (src == PICTURE_SRC) json else renameImage(json, src), image, src)
+        }
+    }
+
     data class Turn(val role: String, val text: String)
     class Invalid(val reason: String) : IllegalStateException(reason)
 
@@ -146,6 +154,7 @@ make pictures, and the app reads your reply directly.
         kind: TemplateKind,
         stage: suspend (Stage) -> Unit,
         paint: (suspend (String) -> AiImage)?,
+        onCoverChecked: (CheckedCover) -> Unit = {},
         write: suspend (List<Turn>, Int) -> String,
     ): Generated {
         val ask = request.trim()
@@ -168,9 +177,9 @@ make pictures, and the app reads your reply directly.
                 if (description == null) return Generated(json)
                 // Painted once, after the template holds; a failure here is the image service's, not the model's to fix.
                 stage(Stage.Painting)
-                val image = requireNotNull(paint)(description)
-                val src = PICTURE_SRC.substringBeforeLast('.') + "." + image.extension
-                return Generated(if (src == PICTURE_SRC) json else renameImage(json, src), image, src)
+                val cover = CheckedCover(json, description)
+                onCoverChecked(cover)
+                return cover.withImage(requireNotNull(paint)(description))
             }
             messages += Turn("assistant", text.ifBlank { "(empty reply)" })
             messages += Turn("user", "That template cannot be used. $reason Reply with the complete corrected template" +

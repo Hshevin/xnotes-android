@@ -41,6 +41,11 @@ internal data class ValidatedBaseUrl(
     val normalizedBase: String,
 )
 
+internal enum class JsonPost(val limit: Int, val timeoutSeconds: Double) {
+    SEARCH(4 * 1024 * 1024, 120.0),
+    COVER_IMAGE(AiImageSpec.MAX_RESPONSE, 240.0),
+}
+
 internal data class AiPreparedRequest(
     val url: String,
     val headers: Map<String, String>,
@@ -211,7 +216,7 @@ internal fun resolveThinkingFormat(format: String, baseUrl: String): String =
 
 internal fun maskAiSecrets(text: String, secrets: Collection<String>): String {
     var masked = text
-    val targets = secrets.map(String::trim).filter { it.length >= 8 }.distinct().sortedByDescending { it.length }
+    val targets = secrets.map(String::trim).filter(String::isNotEmpty).distinct().sortedByDescending { it.length }
     for (secret in targets) {
         masked = masked.replace(secret, "***")
     }
@@ -993,24 +998,25 @@ class IosAiClient : AiStream {
         }
     }
 
-    internal suspend fun postJson(url: String, key: String, body: String, limit: Int): String {
+    internal suspend fun postJson(url: String, key: String, body: String, post: JsonPost): String {
         require(key.isNotBlank() && key.none { it.isISOControl() })
         val request = NSMutableURLRequest.requestWithURL(requireNotNull(NSURL.URLWithString(url))).apply {
             setHTTPMethod("POST")
+            setTimeoutInterval(post.timeoutSeconds)
             setValue("Bearer $key", forHTTPHeaderField = "Authorization")
             setValue("application/json", forHTTPHeaderField = "Content-Type")
             val bytes = body.encodeToByteArray()
             setHTTPBody(bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.convert()) })
         }
         val config = NSURLSessionConfiguration.ephemeralSessionConfiguration.apply {
-            timeoutIntervalForRequest = 120.0
+            timeoutIntervalForRequest = post.timeoutSeconds
             timeoutIntervalForResource = 300.0
             HTTPCookieStorage = null
             URLCredentialStorage = null
             URLCache = null
         }
         return suspendCancellableCoroutine { waiting ->
-            val delegate = JsonDelegate(listOf(key), limit) { waiting.resumeWith(it) }
+            val delegate = JsonDelegate(listOf(key), post.limit) { waiting.resumeWith(it) }
             val session = NSURLSession.sessionWithConfiguration(config, delegate, null)
             val task = session.dataTaskWithRequest(request)
             delegate.bind(session, task)
@@ -1184,6 +1190,19 @@ private class StreamDelegate(
     }
 }
 
+internal fun readJsonReply(status: Int?, bytes: Buffer, failure: NSError?, secrets: List<String>): String {
+    if (status != null && status !in 200..299) {
+        throw AiRequestError(status, parseHttpErrorMessage(status, bytes.readUtf8(), secrets))
+    }
+    if (failure != null) {
+        val timeout = failure.domain == NSURLErrorDomain && failure.code == NSURLErrorTimedOut.toLong()
+        val detail = maskAiSecrets(failure.localizedDescription, secrets).ifBlank { "Network error" }
+        throw AiRequestError(null, detail, if (timeout) AiRequestError.Reason.TIMEOUT else AiRequestError.Reason.REQUEST)
+    }
+    if (status == null) throw AiRequestError(null, "Missing HTTP response")
+    return bytes.readUtf8()
+}
+
 private class JsonDelegate(
     private val secrets: List<String>,
     private val limit: Int,
@@ -1264,7 +1283,7 @@ private class JsonDelegate(
         }
         if (overflow) {
             invalidateSession()
-            onResult(Result.failure(IllegalStateException("Response too large")))
+            onResult(Result.failure(AiRequestError(null, "Response too large", AiRequestError.Reason.RESPONSE_TOO_LARGE)))
         }
     }
 
@@ -1272,19 +1291,7 @@ private class JsonDelegate(
         val result: Result<String>? = lock.locked {
             if (cancelled || finished) return@locked null
             finished = true
-            when {
-                didCompleteWithError != null -> {
-                    val desc = maskAiSecrets(didCompleteWithError.localizedDescription, secrets)
-                    Result.failure(IllegalStateException(desc.ifBlank { "Network error" }))
-                }
-                httpStatus == null || httpStatus !in 200..299 -> {
-                    val body = runCatching { bodyBytes.readUtf8() }.getOrDefault("")
-                    Result.failure(IllegalStateException(parseHttpErrorMessage(httpStatus, body, secrets)))
-                }
-                else -> runCatching {
-                    bodyBytes.readUtf8()
-                }
-            }
+            runCatching { readJsonReply(httpStatus, bodyBytes, didCompleteWithError, secrets) }
         }
         invalidateSession()
         if (result != null && !lock.locked { cancelled }) {

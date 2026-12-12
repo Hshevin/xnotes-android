@@ -900,6 +900,12 @@
 "ai_template_writer" = "文字模型";
 "ai_template_painter" = "图像模型";
 "ai_template_action" = "生成";
+"ai_template_retry_image" = "仅重试配图";
+"ai_template_retry_note" = "模板文字已保留。重试时只把画面描述发给所选的图像模型。";
+"ai_template_paint_failed" = "配图失败。%1$s";
+"ai_template_paint_refused" = "图像服务拒绝了配图请求。%1$s";
+"ai_template_paint_timeout" = "等待配图超时，请稍后重试。";
+"ai_template_paint_too_large" = "返回的配图过大，请换一个图像模型。";
 "ai_template_writing" = "正在生成模板 · %1$d 字";
 "ai_template_correcting" = "正在修正模板 · 第 %1$d 次，共可尝试 %2$d 次";
 "ai_template_checking" = "正在检查模板…";

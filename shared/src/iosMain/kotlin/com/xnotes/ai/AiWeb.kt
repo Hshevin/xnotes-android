@@ -19,7 +19,7 @@ fun interface SearchTransport {
 }
 
 fun IosAiClient.searchTransport() = SearchTransport { service, key, body ->
-    postJson(service.url, key, body, 4 * 1024 * 1024)
+    postJson(service.url, key, body, JsonPost.SEARCH)
 }
 
 private fun usableWebUrl(value: String): Boolean {

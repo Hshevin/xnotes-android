@@ -52,6 +52,13 @@ internal fun AiTemplateDialog(
     }
     val writer = selected(pickedWriter, writers, settings.activeProviderId, settings.activeModel)
     val painter = if (withImage) selected(pickedPainter, painters, settings.imageProviderId, settings.imageModel) else null
+    val ask = request.trim()
+    // Keep the checked text only in this form. Switching the painter or fixing its key does not rewrite it.
+    var checkedCover by remember(kind, ask, withImage, writer?.provider?.id, writer?.provider?.baseUrl,
+        writer?.provider?.protocol, writer?.model, settings.thinkingEffort) {
+        mutableStateOf<AiTemplateSpec.CheckedCover?>(null)
+    }
+    val retry = checkedCover
 
     fun generate() {
         if (job != null || writer == null || withImage && painter == null || request.isBlank()) return
@@ -59,18 +66,25 @@ internal fun AiTemplateDialog(
             require(controller.settings.providerOf(choice.provider.id) == choice.provider)
             return AiTemplateRoute(choice.provider, choice.model, controller.keyFor(choice.provider.id))
         }
-        val routes = try {
-            route(writer) to painter?.let(::route)
+        val writing: AiTemplateRoute?
+        val painting: AiTemplateRoute?
+        try {
+            writing = if (retry == null) route(writer) else null
+            painting = painter?.let(::route)
         } catch (_: Exception) {
             failure = text("ai_need_key")
             return
         }
-        val ask = request.trim()
         failure = null
         job = scope.launch(start = CoroutineStart.LAZY) {
+            var draft = retry
             try {
+                if (retry != null) progress.value = AiTemplateSpec.Stage.Painting
                 val entry = withContext(Dispatchers.Default) {
-                    val made = IosAiTemplates().generate(ask, kind, routes.first, routes.second, settings.thinkingEffort) {
+                    val engine = IosAiTemplates()
+                    val made = if (retry != null) engine.retryCover(retry, requireNotNull(painting))
+                    else engine.generate(ask, kind, requireNotNull(writing), painting, settings.thinkingEffort,
+                        onCoverChecked = { draft = it }) {
                         progress.value = it
                     }
                     ensureActive()
@@ -80,9 +94,19 @@ internal fun AiTemplateDialog(
             } catch (e: CancellationException) { throw e }
             catch (e: AiTemplateSpec.Invalid) { failure = text("ai_template_invalid") }
             catch (e: InvalidCoverImage) { failure = text("ai_template_bad_image") }
-            catch (e: AiRequestError) { failure = controller.humanizeError(e.status, e.message.orEmpty()) }
+            catch (e: AiRequestError) {
+                val reason = controller.humanizeError(e.status, e.message.orEmpty())
+                failure = if (draft == null) reason else when (e.reason) {
+                    AiRequestError.Reason.TIMEOUT -> text("ai_template_paint_timeout")
+                    AiRequestError.Reason.RESPONSE_TOO_LARGE -> text("ai_template_paint_too_large")
+                    AiRequestError.Reason.REQUEST -> if (e.status == 403) {
+                        fmt("ai_template_paint_refused", e.message.orEmpty())
+                    } else fmt("ai_template_paint_failed", reason)
+                }
+            }
             catch (_: Exception) { failure = text("ai_template_error") }
             finally {
+                checkedCover = draft
                 progress.value = null
                 job = null
             }
@@ -96,7 +120,7 @@ internal fun AiTemplateDialog(
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
             if (job != null) {
                 val label = when (val s = stage) {
-                    null -> fmt("ai_template_writing", 0)
+                    null -> if (retry != null) text("ai_template_painting") else fmt("ai_template_writing", 0)
                     is AiTemplateSpec.Stage.Writing -> if (s.attempt == 1) fmt("ai_template_writing", s.chars)
                         else fmt("ai_template_correcting", s.attempt, AiTemplateSpec.MAX_ATTEMPTS)
                     is AiTemplateSpec.Stage.Checking -> text("ai_template_checking")
@@ -117,10 +141,15 @@ internal fun AiTemplateDialog(
                 if (withImage) AiCompactPill(painter?.label ?: text("ai_template_painter"), palette, trailing = XnotesIcons.chevronDown) {
                     if (painters.isEmpty()) showSettings = true else chooseImage = true
                 }
-                BasicText(failure ?: text(if (withImage) "ai_template_image_note" else "ai_template_request_note"), style = detail)
+                BasicText(failure ?: text(when {
+                    retry != null -> "ai_template_retry_note"
+                    withImage -> "ai_template_image_note"
+                    else -> "ai_template_request_note"
+                }), style = detail)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                     AiActionButton(text("ai_settings"), palette, Modifier.weight(1f)) { showSettings = true }
-                    AiActionButton(text("ai_template_action"), palette, Modifier.weight(1f), primary = true,
+                    AiActionButton(text(if (retry != null) "ai_template_retry_image" else "ai_template_action"),
+                        palette, Modifier.weight(1f), primary = true,
                         enabled = request.isNotBlank() && writer != null && (!withImage || painter != null)) { generate() }
                 }
             }

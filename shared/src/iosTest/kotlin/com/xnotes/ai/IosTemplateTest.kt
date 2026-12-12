@@ -11,7 +11,11 @@ import com.xnotes.platform.ios.CgSurfaceFactory
 import com.xnotes.platform.ios.CgTextMeasurer
 import com.xnotes.storage.lite.*
 import kotlinx.coroutines.*
+import okio.Buffer
 import okio.use
+import platform.Foundation.NSError
+import platform.Foundation.NSURLErrorDomain
+import platform.Foundation.NSURLErrorTimedOut
 import platform.Foundation.base64EncodedStringWithOptions
 import platform.UIKit.UIImageJPEGRepresentation
 import kotlin.test.*
@@ -32,22 +36,26 @@ class IosTemplateTest {
     private val stages = mutableListOf<AiTemplateSpec.Stage>()
     private val replies = mutableListOf<String>()
     private var paints = 0
+    private var imageError: AiRequestError? = null
+    private var expectedImageKey = "paint-key"
     private val engine = IosAiTemplates(AiStream { ask, emit ->
         asks += ask
         emit(AiStreamEvent.TextDelta(replies.removeAt(0)))
         emit(AiStreamEvent.Done(null))
         object : AiCallHandle { override fun cancel() = Unit }
-    }) { url, key, body, max ->
+    }) { url, key, body, post ->
         paints++
         assertEquals("https://paint.example/v1/images/generations", url)
-        assertEquals("paint-key", key)
-        assertEquals(AiImageSpec.MAX_RESPONSE, max)
+        assertEquals(expectedImageKey, key)
+        assertEquals(240.0, post.timeoutSeconds)
+        assertEquals(AiImageSpec.MAX_RESPONSE, post.limit)
         val sent = parseAiJsonObject(body)!!
         assertEquals("dall-e-3", sent.string("model"))
         assertEquals("Portrait plum tree.", sent.string("prompt"))
         assertEquals("b64_json", sent.string("response_format"))
         assertEquals("1024x1792", sent.string("size"))
         assertEquals(1, sent.intOrNull("n"))
+        imageError?.let { throw it }
         val surface = CgSurfaceFactory.opaqueArgb(IntArray(64) { 0xFFBBBBBB.toInt() }, 8, 8)
         try {
             val encoded = checkNotNull(UIImageJPEGRepresentation(surface.image(), 0.95)).base64EncodedStringWithOptions(0u)
@@ -60,6 +68,63 @@ class IosTemplateTest {
 
     private suspend fun make(kind: TemplateKind) =
         engine.generate(" plum tree ", kind, writer, painter, "") { stages += it }
+
+    @Test fun imageFailuresKeepTheirStatusWithoutExposingKeysOrErrorPages() {
+        assertEquals(120.0, JsonPost.SEARCH.timeoutSeconds)
+        assertEquals(4 * 1024 * 1024, JsonPost.SEARCH.limit)
+        for (status in listOf(400, 401, 403, 429, 503)) {
+            val reply = Buffer().writeUtf8("""{"error":{"message":"Rejected\npaint-key"}}""")
+            val error = assertFailsWith<AiRequestError> { readJsonReply(status, reply, null, listOf(painter.key)) }
+            assertEquals(status, error.status)
+            assertEquals("HTTP $status: Rejected ***", error.message)
+        }
+        val refusal = Buffer().writeUtf8("""{"error":{"message":"Content policy (key-A)"}}""")
+        assertEquals("HTTP 403: Content policy (***)", assertFailsWith<AiRequestError> {
+            readJsonReply(403, refusal, null, listOf("key-A"))
+        }.message)
+        val html = Buffer().writeUtf8("<html>paint-key</html>")
+        assertEquals("HTTP 502", assertFailsWith<AiRequestError> {
+            readJsonReply(502, html, null, listOf(painter.key))
+        }.message)
+        val timeout = NSError.errorWithDomain(NSURLErrorDomain, NSURLErrorTimedOut.toLong(), null)
+        val interrupted = assertFailsWith<AiRequestError> { readJsonReply(200, Buffer(), timeout, emptyList()) }
+        assertEquals(AiRequestError.Reason.TIMEOUT, interrupted.reason)
+        assertNull(interrupted.status)
+        assertEquals("{}", readJsonReply(200, Buffer().writeUtf8("{}"), null, emptyList()))
+    }
+
+    @Test fun failedPaintingCanRetryWithTheNewImageKeyWithoutRewriting() = runBlocking {
+        replies += prompt
+        imageError = AiRequestError(401, "Rejected")
+        var draft: AiTemplateSpec.CheckedCover? = null
+        val error = assertFailsWith<AiRequestError> {
+            engine.generate("plum tree", TemplateKind.COVER, writer, painter, "",
+                onCoverChecked = { draft = it }) { stages += it }
+        }
+        assertEquals(401, error.status)
+        assertEquals(1, paints)
+        assertTrue(TemplateCatalog.imported(docs).isEmpty())
+        val checked = assertNotNull(draft)
+        assertFailsWith<IllegalArgumentException> { engine.retryCover(checked, writer) }
+        assertEquals(1, paints)
+        imageError = null
+        expectedImageKey = "new-image-key"
+        val result = engine.retryCover(checked, AiTemplateRoute(painter.provider, painter.model, expectedImageKey))
+        assertEquals(1, asks.size)
+        assertEquals(2, paints)
+        assertContains(result.json, """"name":"images/cover.png"""")
+        assertContains(result.json, """"src":"images/cover.jpg"""")
+        assertEquals(TemplateKind.COVER, library.install(result).template.kind)
+    }
+
+    @Test fun invalidIllustratedCoversNeverBecomeRetryable() = runBlocking {
+        repeat(AiTemplateSpec.MAX_ATTEMPTS) { replies += cover }
+        assertFailsWith<AiTemplateSpec.Invalid> {
+            engine.generate("plum tree", TemplateKind.COVER, writer, painter, "",
+                onCoverChecked = { fail("A cover without a picture description cannot be retried") }) {}
+        }
+        assertEquals(0, paints)
+    }
 
     @Test fun correctedTemplatePaintsOnceThenEmbedsBothTemplatesInANewNote() = runBlocking {
         replies += listOf(page, cover, prompt, page)

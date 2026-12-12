@@ -29,7 +29,9 @@ data class AiReply(
         reasoning = reasoning, reasoningItems = terminal.reasoningItems)
 }
 
-class AiRequestError(val status: Int?, detail: String) : Exception(detail)
+class AiRequestError(val status: Int?, detail: String, val reason: Reason = Reason.REQUEST) : Exception(detail) {
+    enum class Reason { REQUEST, TIMEOUT, RESPONSE_TOO_LARGE }
+}
 
 /** Cancellation owns only this HTTP task. The caller owns the whole multi-turn job. */
 internal suspend fun AiStream.collectReply(request: AiAsk, delta: (AiStreamEvent) -> Unit = {}): AiReply {

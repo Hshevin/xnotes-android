@@ -900,6 +900,12 @@
 "ai_template_writer" = "Text model";
 "ai_template_painter" = "Image model";
 "ai_template_action" = "Generate";
+"ai_template_retry_image" = "Retry image only";
+"ai_template_retry_note" = "Your template text is ready. Retrying sends only the picture description to the selected image model.";
+"ai_template_paint_failed" = "Couldn’t generate the cover image. %1$s";
+"ai_template_paint_refused" = "The image provider declined the request. %1$s";
+"ai_template_paint_timeout" = "The cover image request timed out. Try again later.";
+"ai_template_paint_too_large" = "The cover image response was too large. Try another image model.";
 "ai_template_writing" = "Writing template · %1$d characters";
 "ai_template_correcting" = "Revising template · Attempt %1$d of %2$d";
 "ai_template_checking" = "Checking template…";
