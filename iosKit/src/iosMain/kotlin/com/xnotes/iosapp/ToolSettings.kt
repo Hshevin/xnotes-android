@@ -51,7 +51,7 @@ internal val PEN_STYLES: List<Tool> = listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGR
 
 /** Ink colour and per-tool width and modes, kept across launches; the swatches follow the Android set for the theme. */
 internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.standardUserDefaults) {
-    var colorIndex by mutableIntStateOf(store.integerForKey(COLOR_KEY).toInt().coerceIn(0, SWATCHES - 1)); private set
+    var colorIndex by mutableIntStateOf(store.integerForKey(COLOR_KEY).toInt().coerceIn(InkPalette.light.indices)); private set
     var customColor by mutableStateOf(store.stringForKey(CUSTOM_COLOR_KEY)?.toIntOrNull()?.let(Rgba::fromArgb)); private set
     var penStyle by mutableStateOf(Tool.fromId(store.stringForKey(PEN_STYLE_KEY))?.takeIf { it in PEN_STYLES } ?: Tool.PEN); private set
     var neon by mutableStateOf(store.boolForKey(NEON_KEY)); private set
@@ -98,7 +98,7 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     }
 
     fun pickColor(index: Int) {
-        colorIndex = index.coerceIn(0, SWATCHES - 1)
+        colorIndex = index.coerceIn(InkPalette.light.indices)
         customColor = null
         store.setInteger(colorIndex.toLong(), COLOR_KEY)
         store.removeObjectForKey(CUSTOM_COLOR_KEY)
@@ -179,7 +179,7 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
     }
 
     companion object {
-        /** As many swatches as Android's bar shows by default. */
+        /** As many swatches as the bar shows until told otherwise, as on Android. */
         const val SWATCHES = 5
         private val WIDTH_TOOLS = listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER, Tool.ERASER, Tool.TAPE)
         private const val COLOR_KEY = "activeColor"
@@ -276,7 +276,6 @@ internal class ToolSettings(private val store: NSUserDefaults = NSUserDefaults.s
             )
         }
 
-        fun swatches(dark: Boolean): List<Rgba> = (if (dark) InkPalette.dark else InkPalette.light).take(SWATCHES)
-        fun extendedSwatches(dark: Boolean): List<Rgba> = if (dark) InkPalette.dark else InkPalette.light
+        fun swatches(dark: Boolean): List<Rgba> = if (dark) InkPalette.dark else InkPalette.light
     }
 }

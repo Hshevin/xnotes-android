@@ -233,6 +233,7 @@ internal fun GalleryBody(
     look: EntryLook,
     state: HomeState,
     chips: @Composable () -> Unit,
+    top: (@Composable () -> Unit)?,
     open: (IosDocumentEntry) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize().pinchTileSize(state)) {
@@ -248,6 +249,7 @@ internal fun GalleryBody(
             verticalArrangement = Arrangement.spacedBy(Space.s24),
         ) {
             item(key = "chips", span = { GridItemSpan(maxLineSpan) }) { chips() }
+            if (top != null) item(key = "shelves", span = { GridItemSpan(maxLineSpan) }) { top() }
             if (arranged.folders.isNotEmpty()) {
                 item(key = "folders", span = { GridItemSpan(maxLineSpan) }) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
@@ -301,7 +303,7 @@ private fun GalleryFolderChip(e: IosDocumentEntry, look: EntryLook, open: () -> 
     ) {
         Icon(XnotesIcons.folder, if (active) fg else (code ?: p.textDim), 20.dp)
         Label(e.name, fg, TextSize.bodyLarge)
-        e.childCount?.let { Label("$it", if (active) fg else p.textDim, TextSize.label) }
+        e.childCount?.takeIf { state.prefs.showFolderCounts }?.let { Label("$it", if (active) fg else p.textDim, TextSize.label) }
     }
 }
 
@@ -455,46 +457,9 @@ internal fun ColumnsBody(
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                     val file = picked?.takeIf { KFiles.system.exists(it.path) }
                     if (file == null) Label(text("pick_note_hint"), p.textDim, TextSize.bodyLarge)
-                    else ColumnPreviewPane(file, look, state) { open(file.path) }
+                    else FilePreview(file, look.dark, Modifier.fillMaxSize())
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ColumnPreviewPane(e: IosDocumentEntry, look: EntryLook, state: HomeState, onOpen: () -> Unit) {
-    val p = LocalHome.current
-    val preview = rememberPreview(e, look.dark)
-    val kind = kindOf(e, preview)
-    val sheet = LocalSheet.current
-    val controller = androidx.compose.ui.uikit.LocalUIViewController.current
-    Column(
-        Modifier.fillMaxSize().padding(Space.s24),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        val ratio = pageRatio(preview?.image, if (kind == EntryKind.CANVAS) CANVAS_RATIO else A4_RATIO)
-        val (w, h) = pageFit(ratio, 260.dp, 320.dp)
-        val frameShape = RoundedCornerShape(HomeSize.chipCorner)
-        Box(
-            Modifier.size(w, h).clip(frameShape).border(HomeSize.hairline, p.border, frameShape)
-                .clickable(role = Role.Button, onClick = onOpen),
-        ) {
-            Thumb(preview, Modifier.fillMaxSize(), whole = true)
-        }
-        Spacer(Modifier.height(Space.s16))
-        EntryTitle(e, p.text, TextSize.heading, weight = FontWeight.SemiBold)
-        Spacer(Modifier.height(Space.s4))
-        val pages = preview?.pages?.takeIf { it > 0 }?.let { plural("pages_count", it) }
-        val meta = listOfNotNull(kindLabel(kind), pages, formatSize(e.size), look.whenText(e).ifEmpty { null }).joinToString(" · ")
-        Label(meta, p.textDim, TextSize.body)
-        Spacer(Modifier.height(Space.s20))
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
-            HomeChip(text("open_doc"), true, XnotesIcons.edit) { onOpen() }
-            HomeChip(text("export_pdf"), false, XnotesIcons.pdfFile) { sheet.value = HomeSheet.ExportPdf(e.path) }
-            HomeChip(text("share"), false, XnotesIcons.share) { IosShare.shareFiles(controller, listOf(e.path)) }
-            EntryMenuButton(e, p.textDim, 36.dp)
         }
     }
 }

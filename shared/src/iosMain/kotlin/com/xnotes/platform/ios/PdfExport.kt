@@ -9,9 +9,11 @@ import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.infinite.isFinite
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.Renderer
+import com.xnotes.core.pdf.FlowHeadings
 import com.xnotes.core.pdf.MarkupPainter
 import com.xnotes.core.pdf.Outline
 import com.xnotes.core.pdf.OutlineNode
+import com.xnotes.core.text.FlowFrame
 import com.xnotes.core.text.FlowPainter
 import com.xnotes.kio.fileIdentity
 import com.xnotes.map.ui.MapPaint
@@ -42,6 +44,7 @@ object PdfExport {
         out: Path,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        headingBookmarks: Boolean = true,
     ): Boolean {
         if (isCancelled()) return false
         val note = session.note
@@ -49,7 +52,7 @@ object PdfExport {
             require(target != fileIdentity(session.path) && target != note?.pdfFile?.let(::fileIdentity))
         }
         return writePdf(out, isCancelled) { context ->
-            if (note != null) paintNote(context, note, onProgress, isCancelled)
+            if (note != null) paintNote(context, note, onProgress, isCancelled, headingBookmarks = headingBookmarks)
             else paintCanvas(context, checkNotNull(session.canvas), onProgress, isCancelled)
         }
     }
@@ -57,20 +60,26 @@ object PdfExport {
     /** Keep flow layout in the original note, even when exporting disjoint pages. */
     fun exportPages(
         doc: Document, indices: List<Int>, out: Path,
-        progress: (Int, Int) -> Unit, cancelled: () -> Boolean,
+        progress: (Int, Int) -> Unit, cancelled: () -> Boolean, headingBookmarks: Boolean = true,
     ): Boolean {
         require(indices.isNotEmpty() && fileIdentity(out) == null)
         return writePdf(out, cancelled) { context ->
-            if (!paintNote(context, doc, progress, cancelled, indices) || cancelled()) return@writePdf false
-            val sources = indices.map { doc.pages[it].pdfPage }
-            if (sources.any { it != null }) {
-                checkNotNull(IosPdfDocument.open(checkNotNull(doc.pdfFile))).use { pdf ->
-                    val outline = Outline.remap(pdf.outlineForNote(sources)) { it.takeIf { b -> b.pageIndex >= 0 } }
-                    if (outline.isNotEmpty()) writeOutline(context.ref, outline)
-                }
-            }
-            true
+            paintNote(context, doc, progress, cancelled, indices, headingBookmarks) && !cancelled()
         }
+    }
+
+    /** The source PDF's own bookmarks, each on the exported page that shows its page. */
+    private fun sourceBookmarks(doc: Document, indices: List<Int>): List<OutlineNode<PdfBookmark>> {
+        val sources = indices.map { doc.pages[it].pdfPage }
+        if (sources.all { it == null }) return emptyList()
+        return checkNotNull(IosPdfDocument.open(checkNotNull(doc.pdfFile))).use { pdf ->
+            Outline.remap(pdf.outlineForNote(sources)) { it.takeIf { b -> b.pageIndex >= 0 } }
+        }
+    }
+
+    private fun headings(doc: Document, flow: FlowFrame, indices: List<Int>): List<OutlineNode<PdfBookmark>> {
+        val found = FlowHeadings.find(doc.flow, flow).filter { it.page in indices }
+        return Outline.remap(Outline.nest(found) { it.level }) { PdfBookmark(it.title, indices.indexOf(it.page)) }
     }
 
     private fun writeOutline(context: CGContextRef, roots: List<OutlineNode<PdfBookmark>>) {
@@ -88,7 +97,7 @@ object PdfExport {
 
     private fun paintNote(
         context: OwnedContext, doc: Document, progress: (Int, Int) -> Unit, cancelled: () -> Boolean,
-        indices: List<Int> = doc.pages.indices.toList(),
+        indices: List<Int> = doc.pages.indices.toList(), headingBookmarks: Boolean,
     ): Boolean {
         require(doc.pages.isNotEmpty() && doc.dpi > 0)
         val total = indices.size
@@ -117,6 +126,8 @@ object PdfExport {
                 }
                 progress(done + 1, total)
             }
+            val outline = sourceBookmarks(doc, indices) + if (flow != null && headingBookmarks) headings(doc, flow, indices) else emptyList()
+            if (outline.isNotEmpty()) writeOutline(context.ref, outline)
         }
         return true
     }

@@ -37,7 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xnotes.ai.*
-import com.xnotes.iosapp.home.FixedPagePicker
+import com.xnotes.iosapp.home.FilePicker
 import androidx.compose.ui.uikit.LocalUIViewController
 import kotlinx.coroutines.*
 import okio.Path
@@ -891,15 +891,15 @@ private fun AiSessionList(
 }
 
 @Composable
-private fun rememberAiPicker(): FixedPagePicker {
-    val picker = remember { FixedPagePicker() }
+private fun rememberAiPicker(): FilePicker {
+    val picker = remember { FilePicker() }
     DisposableEffect(picker) { onDispose { picker.dispose() } }
     return picker
 }
 
 @Composable
 private fun AiChatArea(
-    picker: FixedPagePicker,
+    picker: FilePicker,
     controller: AiController.Chat,
     palette: ToolbarPalette,
     onAttachPage: (() -> Unit)?,
@@ -933,7 +933,7 @@ private fun AiChatArea(
                 attachmentMenu = false
                 val id = controller.activeSessionId
                 val ticket = controller.pdfTicket(id)
-                picker.pick(ui, pdfOnly = true) { files ->
+                picker.pickPages(ui, pdfOnly = true) { files ->
                     controller.importPdf(id, ticket, files.first()) {
                         files.forEach { runCatching { KFiles.system.delete(it) } }
                     }

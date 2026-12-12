@@ -159,6 +159,7 @@ internal class PagedView(
     }
 
     private val visible = mutableMapOf<Int, UIImageView>()
+    private var bordered = !AppPreferences.hidePageBorders
     private fun clearSharpTiles() {
         sharpViews.values.forEach { it.second.removeFromSuperview() }
         sharpViews.clear()
@@ -250,7 +251,7 @@ internal class PagedView(
     /** One hairline round each sheet at any zoom: white paper lies on a white desk in light. */
     private fun outline(image: UIImageView) {
         image.layer.borderColor = (if (dark) UIColor.colorWithWhite(0.30, 1.0) else UIColor.colorWithWhite(0.86, 1.0)).CGColor
-        image.layer.borderWidth = 1.0 / zoomScale.coerceAtLeast(0.01)
+        image.layer.borderWidth = if (AppPreferences.hidePageBorders) 0.0 else 1.0 / zoomScale.coerceAtLeast(0.01)
     }
     private fun baseEdge(page: Rect): Int =
         (maxOf(page.w, page.h) * fitZoom * (window?.screen?.scale ?: contentScaleFactor)).roundToInt().coerceIn(1, 2560)
@@ -380,7 +381,7 @@ internal class PagedView(
                 } else if (color.luminance() > 0.5) black else white
             }
         }
-        input = InkInput(editor, spaceRef, touches) { enabled -> configure(editor.finger); panGestureRecognizer.enabled = enabled; pinchGestureRecognizer?.enabled = enabled && !editor.zoomLocked }
+        input = InkInput(editor, spaceRef, touches) { enabled -> configure(editor.finger); panGestureRecognizer.enabled = enabled && scrollEnabled; pinchGestureRecognizer?.enabled = enabled && !editor.zoomLocked }
         pdfController = PdfPageController(editor, spaceRef, painter, input::setNeedsDisplay)
         spaceController = InsertSpaceController(editor, spaceRef, input::setNeedsDisplay)
         input.pdf = pdfController
@@ -599,12 +600,18 @@ internal class PagedView(
         if (sidebar != editor.sidebarCover(bounds.useContents { size.width })) setNeedsLayout()
         if (editor.ruler.visible) editor.ruler.zoom = spaceRef.zoom
         textInput.configure()
+        val lockedPan = if (editor.zoomLocked) AppPreferences.zoomLockPan else "single"
+        if (scrollEnabled != (lockedPan != "none")) scrollEnabled = lockedPan != "none"
         pinchGestureRecognizer?.enabled = panGestureRecognizer.enabled && !editor.zoomLocked
         passiveTap.allowedTouchTypes = if (editor.effectiveReadOnly || editor.tool == Tool.PAN) listOf(UITouchTypeDirect, UITouchTypePencil) else fingerTypes
         val freePan = editor.effectiveReadOnly || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE
         val toolHoldsTouch = editor.selection?.tracking == true || pdfController.tracking || spaceController.tracking ||
             input.shapeDraw.tracking || input.tapeDraw.tracking || input.screenshotCtrl.tracking || editor.tool == Tool.SCREENSHOT
-        panGestureRecognizer.minimumNumberOfTouches = if (!freePan && (finger || toolHoldsTouch || !textInput.view.hidden)) 2u else 1u
+        if (bordered == AppPreferences.hidePageBorders) {
+            bordered = !bordered
+            visible.values.forEach(::outline)
+        }
+        panGestureRecognizer.minimumNumberOfTouches = if (!freePan && (finger || toolHoldsTouch || !textInput.view.hidden) || lockedPan == "double") 2u else 1u
     }
     fun close() {
         if (closed) return

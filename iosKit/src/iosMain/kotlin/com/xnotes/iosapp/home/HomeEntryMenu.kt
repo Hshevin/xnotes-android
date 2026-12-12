@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.util.DocumentKind
+import com.xnotes.iosapp.ActiveDocuments
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
@@ -33,11 +34,11 @@ import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.storage.ios.IosDocumentEntry
 import com.xnotes.storage.ios.listIosDocuments
 import com.xnotes.storage.library.TrashItem
+import kotlin.concurrent.Volatile
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.Path
-import kotlin.concurrent.Volatile
-import kotlin.math.roundToInt
 
 internal val LocalActions = staticCompositionLocalOf<HomeActions> { error("No home actions") }
 internal val LocalHomeState = staticCompositionLocalOf<HomeState> { error("No home state") }
@@ -51,6 +52,8 @@ internal sealed interface HomeSheet {
     class DeleteForever(val item: TrashItem) : HomeSheet
     class DeleteDirect(val items: List<Path>) : HomeSheet
     class ExportPdf(val item: Path) : HomeSheet
+    class Preview(val item: IosDocumentEntry) : HomeSheet
+    class Merge(val items: List<Path>) : HomeSheet
 }
 
 internal val LocalSheet = staticCompositionLocalOf<MutableState<HomeSheet?>> { error("No sheet") }
@@ -119,6 +122,7 @@ private fun EntryMenu(e: IosDocumentEntry, dismiss: () -> Unit) {
             ColorCodeChoices { c -> dismiss(); actions.color(listOf(e.path), c) }
             return@HomeMenu
         }
+        if (!e.isFolder) MenuRow(text("preview"), XnotesIcons.eye) { dismiss(); sheet.value = HomeSheet.Preview(e) }
         MenuRow(text("rename"), XnotesIcons.edit) { dismiss(); sheet.value = HomeSheet.Rename(e.path) }
         MenuRow(text("move_to_folder_ellipsis"), XnotesIcons.moveToFolder) { dismiss(); sheet.value = HomeSheet.MoveTo(listOf(e.path)) }
         MenuRow(text("copy"), XnotesIcons.copy) { dismiss(); actions.copy(listOf(e.path), cut = false) }
@@ -134,6 +138,7 @@ private fun EntryMenu(e: IosDocumentEntry, dismiss: () -> Unit) {
                 MenuRow(text("export_pdf"), XnotesIcons.pdfFile) { dismiss(); sheet.value = HomeSheet.ExportPdf(e.path) }
             }
             MenuRow(text("share"), XnotesIcons.share) { dismiss(); IosShare.shareFiles(controller, listOf(e.path)) }
+            MenuRow(text("save_copy_ellipsis"), XnotesIcons.save) { dismiss(); IosShare.saveFiles(controller, listOf(e.path)) }
         }
         MenuRow(text(if (trashOff) "delete_permanently" else "move_to_trash"), XnotesIcons.trash) {
             dismiss()
@@ -185,6 +190,14 @@ internal fun SelectionBar(all: List<Path>) {
                 IosShare.shareFiles(controller, picked)
             }
         }
+        val opener = LocalOpener.current
+        if (onlyFiles && picked.size == 2) opener.pair?.let { pair ->
+            HomeIconButton(XnotesIcons.split, text("open_side_by_side")) { state.selected = emptySet(); pair(picked[0], picked[1]) }
+        }
+        if (picked.size >= 2 && picked.all { DocumentKind.ofName(it.name) == DocumentKind.NOTE }) {
+            HomeIconButton(XnotesIcons.layers, text("merge_ellipsis")) { sheet.value = HomeSheet.Merge(picked) }
+        }
+        if (onlyFiles) HomeIconButton(XnotesIcons.save, text("save_copy_ellipsis")) { state.selected = emptySet(); IosShare.saveFiles(controller, picked) }
         HomeIconButton(XnotesIcons.moveToFolder, text("move_to_folder_ellipsis")) { sheet.value = HomeSheet.MoveTo(picked) }
         HomeIconButton(XnotesIcons.copy, text("copy")) { actions.copy(picked, cut = false) }
         HomeIconButton(XnotesIcons.cut, text("cut")) { actions.copy(picked, cut = true) }
@@ -237,10 +250,11 @@ internal fun RenameDialog(item: Path, dismiss: () -> Unit, rename: (String, (Str
 
 /** The sheets the explorer opens: rename, move to a folder, name a colour, PDF export, empty Trash, or delete permanently. */
 @Composable
-internal fun HomeSheets(state: HomeState) {
+internal fun HomeSheets(state: HomeState, dark: Boolean) {
     val sheet = LocalSheet.current
     val actions = LocalActions.current
     val controller = LocalUIViewController.current
+    val opener = LocalOpener.current
     when (val s = sheet.value) {
         null -> Unit
         is HomeSheet.Rename -> RenameDialog(s.item, { sheet.value = null }) { full, done ->
@@ -270,6 +284,24 @@ internal fun HomeSheets(state: HomeState) {
                 onConfirm = { sheet.value = null; actions.deleteDirect(s.items) },
             ) { sheet.value = null }
         }
+        is HomeSheet.Preview -> FilePreviewDialog(s.item, dark) { if (sheet.value === s) sheet.value = null }
+        is HomeSheet.Merge -> MergeDialog(s.items, done = { result ->
+            sheet.value = null
+            when (result) {
+                is NoteMerge.Result.Made -> {
+                    state.selected = emptySet()
+                    state.revision++
+                    ActiveDocuments.notifyChange()
+                    state.say(fmt("merged_into", shownName(result.path, state.prefs.showExtensions)), text("open_doc")) { opener.open(result.path) }
+                }
+                is NoteMerge.Result.Failed -> state.say(text(when (result.reason) {
+                    NoteMerge.Reason.PENDING_RECOVERY -> "err_pending_recovery"
+                    NoteMerge.Reason.BUSY -> "file_busy"
+                    else -> "err_merge_notes"
+                }))
+                NoteMerge.Result.Cancelled -> Unit
+            }
+        }) { sheet.value = null }
         is HomeSheet.ExportPdf -> ExportPdfDialog(
             source = s.item,
             onFinished = { out ->

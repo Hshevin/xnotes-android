@@ -357,7 +357,7 @@ internal class PageEdits(private val editor: InkEditor, private val panels: Docu
                     }
                 } else {
                     val out = dir / "${snapshot.title}.pdf"
-                    if (!PdfExport.exportPages(snapshot, indices, out, onProgress, stop)) throw CancellationException()
+                    if (!PdfExport.exportPages(snapshot, indices, out, onProgress, stop, AppPreferences.pdfHeadingBookmarks)) throw CancellationException()
                     listOf(out)
                 }
             }

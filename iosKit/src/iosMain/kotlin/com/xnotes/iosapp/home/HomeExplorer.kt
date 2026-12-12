@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xnotes.explorer.*
+import com.xnotes.iosapp.AppPreferences
 import com.xnotes.iosapp.LocalWorkspace
 import com.xnotes.iosapp.PanelIconAction
 import com.xnotes.iosapp.text
@@ -44,8 +45,8 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.storage.ios.IosDocumentEntry
-import kotlinx.datetime.TimeZone
 import kotlin.math.roundToInt
+import kotlinx.datetime.TimeZone
 
 /**
  * A folder's listing as drawn: its folders, its files in groups, and the top folder's [pinned] notes on a shelf of
@@ -126,7 +127,7 @@ internal class EntryLook(
     /** The folder an item is in, where items come from many folders (Recent, search, a colour); null elsewhere. */
     fun where(e: IosDocumentEntry): String? = if (!flat) null else e.path.parent?.let { if (it == root) text("app_name") else it.name }
 
-    fun folderMeta(e: IosDocumentEntry): String = e.childCount?.let { itemsLabel(HomeWords, it) } ?: whenText(e)
+    fun folderMeta(e: IosDocumentEntry): String = e.childCount?.takeIf { AppPreferences.showFolderCounts }?.let { itemsLabel(HomeWords, it) } ?: whenText(e)
 }
 
 internal fun kindIcon(k: EntryKind): ImageVector = when (k) {
@@ -401,7 +402,7 @@ internal fun FolderCardTile(e: IosDocumentEntry, look: EntryLook, open: () -> Un
 }
 
 @Composable
-internal fun GridBody(arranged: Arranged, look: EntryLook, state: HomeState, columns: Int, chips: @Composable () -> Unit, open: (IosDocumentEntry) -> Unit) {
+internal fun GridBody(arranged: Arranged, look: EntryLook, state: HomeState, columns: Int, chips: @Composable () -> Unit, top: (@Composable () -> Unit)?, open: (IosDocumentEntry) -> Unit) {
     LazyVerticalGrid(
         GridCells.Fixed(columns),
         Modifier.fillMaxSize().pinchTileSize(state),
@@ -410,6 +411,7 @@ internal fun GridBody(arranged: Arranged, look: EntryLook, state: HomeState, col
         verticalArrangement = Arrangement.spacedBy(Space.s12),
     ) {
         item(key = "chips", span = { GridItemSpan(maxLineSpan) }) { chips() }
+        if (top != null) item(key = "shelves", span = { GridItemSpan(maxLineSpan) }) { top() }
         if (arranged.folders.isNotEmpty()) {
             items(arranged.folders, key = { it.path.toString() }) { FolderChip(it, look) { open(it) } }
             item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(Space.s4)) }
@@ -500,7 +502,7 @@ private fun ListRow(e: IosDocumentEntry, look: EntryLook, wide: Boolean, open: (
             val pages = if (e.isFolder || kind == EntryKind.CANVAS) "–" else preview?.pages?.takeIf { it > 0 }?.toString() ?: ""
             Label(pages, fg, TextSize.body, Modifier.width(HomeSize.listPages), align = TextAlign.End)
             Label(
-                if (e.isFolder) e.childCount?.let { itemsLabel(HomeWords, it) } ?: "" else formatSize(e.size),
+                if (e.isFolder) e.childCount?.takeIf { AppPreferences.showFolderCounts }?.let { itemsLabel(HomeWords, it) } ?: "" else formatSize(e.size),
                 if (e.isFolder) dim else fg, TextSize.body, Modifier.width(HomeSize.listSize), align = TextAlign.End,
             )
             Label(look.whenText(e, forceTime = true), dim, TextSize.body, Modifier.width(HomeSize.listWhen).padding(start = Space.s32))
@@ -510,11 +512,12 @@ private fun ListRow(e: IosDocumentEntry, look: EntryLook, wide: Boolean, open: (
 }
 
 @Composable
-internal fun ListBody(arranged: Arranged, look: EntryLook, state: HomeState, wide: Boolean, chips: @Composable () -> Unit, open: (IosDocumentEntry) -> Unit) {
+internal fun ListBody(arranged: Arranged, look: EntryLook, state: HomeState, wide: Boolean, chips: @Composable () -> Unit, top: (@Composable () -> Unit)?, open: (IosDocumentEntry) -> Unit) {
     val byCreated = state.view.sortKey == ExplorerSortKey.CREATED
     val thumbInset = if (look.view.compactRows) 28.dp else HomeSize.listThumb
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = HomeSize.gutter, end = HomeSize.gutter, bottom = HomeSize.bottomClearance)) {
         item(key = "chips") { chips() }
+        if (top != null) item(key = "shelves") { top() }
         item(key = "heads") {
             Row(Modifier.fillMaxWidth().height(HomeSize.listHeader).padding(end = Space.s4), verticalAlignment = Alignment.CenterVertically) {
                 ColumnHead(text("sort_name"), ExplorerSortKey.NAME, state, Modifier.weight(1f).padding(start = Space.s8 + thumbInset + Space.s16))

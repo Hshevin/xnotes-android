@@ -3,8 +3,7 @@ package com.xnotes.iosapp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.xnotes.explorer.ExplorerLayout
-import com.xnotes.pen.pencil.PencilBinding
+import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageSizeChoice
@@ -12,6 +11,8 @@ import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.core.tools.ToolbarSection
 import com.xnotes.core.util.NameTemplate
+import com.xnotes.explorer.ExplorerLayout
+import com.xnotes.pen.pencil.PencilBinding
 import com.xnotes.settings.ToolbarLook
 import com.xnotes.settings.ToolbarPosition
 import com.xnotes.settings.ToolbarSize
@@ -105,10 +106,10 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     var toolbarLook by keep("toolbar.look", ToolbarLook(), { key -> dictionaryForKey(key)?.let(::readLook) }) { key, v ->
         setObject(mapOf("position" to v.position.id, "size" to v.size.id, "floating" to if (v.floating) 1 else 0), key)
     }
-    var toolbarColors by keep("toolbar.colors", ToolSettings.SWATCHES, { key -> objectForKey(key)?.let { integerForKey(key).toInt() } }) { key, v -> setInteger(v.toLong(), key) }
+    var toolbarColors by keep("toolbar.colors", ToolSettings.SWATCHES, { key -> objectForKey(key)?.let { integerForKey(key).toInt().coerceIn(1, InkPalette.MAX_SWATCHES) } }) { key, v -> setInteger(v.toLong(), key) }
     /** The bars hold only [IPAD_ITEMS]; what is left out of them never shows here. */
-    var noteToolbar by keep("toolbar.note", ToolbarLayout.DEFAULT.on(NOTE_BAR), { key -> arrayForKey(key)?.let { readLayout(it, NOTE_BAR, ToolbarLayout.DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
-    var canvasToolbar by keep("toolbar.canvas", ToolbarLayout.CANVAS_DEFAULT.on(CANVAS_BAR), { key -> arrayForKey(key)?.let { readLayout(it, CANVAS_BAR, ToolbarLayout.CANVAS_DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
+    var noteToolbar by keep("toolbar.note", NOTE_BAR_DEFAULT, { key -> arrayForKey(key)?.let { readLayout(it, NOTE_BAR, NOTE_BAR_DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
+    var canvasToolbar by keep("toolbar.canvas", CANVAS_BAR_DEFAULT, { key -> arrayForKey(key)?.let { readLayout(it, CANVAS_BAR, CANVAS_BAR_DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
 
     /** One setting: read once, watched by the screens that show it, and written as it changes. */
     private inner class Kept<T>(private val key: String, private val default: T, read: NSUserDefaults.(String) -> T?, private val write: NSUserDefaults.(String, T) -> Unit) : ReadWriteProperty<Any?, T> {
@@ -205,14 +206,17 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         val LOCK_PANS = listOf("single", "double", "none")
         val HOME_STARTS = listOf("top", "last", "shelves")
 
-        /** The pen styles live in the pen's own popup, the wand in select's, and layers in the side panel. */
-        private val IPAD_ITEMS = ToolbarItem.entries.toSet() - setOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY,
+        /** Home, the title and the panel button always lead the bar, and the pen styles live in the pen's own popup. */
+        private val IPAD_ITEMS = ToolbarItem.entries.toSet() - setOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY,
             ToolbarItem.SPEED, ToolbarItem.TAPER, ToolbarItem.WAND, ToolbarItem.LAYERS)
         val NOTE_BAR: Set<ToolbarItem> = ToolbarLayout.NOTE_ITEMS intersect IPAD_ITEMS
         val CANVAS_BAR: Set<ToolbarItem> = (ToolbarLayout.CANVAS_ITEMS intersect IPAD_ITEMS) - ToolbarItem.TEXT_BOX
 
+        val NOTE_BAR_DEFAULT: ToolbarLayout = ToolbarLayout.DEFAULT.on(NOTE_BAR)
+        val CANVAS_BAR_DEFAULT: ToolbarLayout = ToolbarLayout.CANVAS_DEFAULT.on(CANVAS_BAR)
+
         /** This layout with only the [among] items, and no section left empty by it. */
-        fun ToolbarLayout.on(among: Set<ToolbarItem>): ToolbarLayout =
+        private fun ToolbarLayout.on(among: Set<ToolbarItem>): ToolbarLayout =
             ToolbarLayout(sections.map { s -> ToolbarSection(s.entries.filter { it.item in among }) }.filter { it.entries.isNotEmpty() })
 
         private fun writeLayout(layout: ToolbarLayout): List<List<String>> =
@@ -220,7 +224,7 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
 
         private fun readLayout(saved: List<*>, among: Set<ToolbarItem>, default: ToolbarLayout): ToolbarLayout = ToolbarLayout.fromRaw(
             saved.map { section -> (section as? List<*>).orEmpty().filterIsInstance<String>().map { it.drop(1) to it.startsWith("+") } },
-            among, default.on(among),
+            among, default,
         )
 
         private fun writePage(page: PageSizeChoice): Map<Any?, *> = mapOf(

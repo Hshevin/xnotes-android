@@ -14,13 +14,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.xnotes.core.tray.*
 import com.xnotes.iosapp.home.*
+import com.xnotes.iosapp.home.HomeOpener
+import com.xnotes.iosapp.home.LocalOpener
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import platform.Foundation.*
 import platform.UIKit.UIDevice
 import platform.UIKit.UIDeviceBatteryLevelDidChangeNotification
-import kotlin.math.roundToInt
 
 private val TrayItem.title get() = text(if (this == TrayItem.PREFERENCES) "preferences" else "tray_$id")
 private val TrayItem.icon get() = when (this) {
@@ -257,7 +259,8 @@ internal fun TrayPreferences(window: WindowWorkspace) {
     val sheet = remember(state) { mutableStateOf<HomeSheet?>(null) }
     LaunchedEffect(actions) { actions.reload() }
     val p = LocalHome.current
-    CompositionLocalProvider(LocalHomeState provides state, LocalActions provides actions, LocalSheet provides sheet) {
+    CompositionLocalProvider(LocalHomeState provides state, LocalActions provides actions, LocalSheet provides sheet,
+        LocalOpener provides HomeOpener(open = {})) {
         Dialog({ tray.preferencesOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             val shape = RoundedCornerShape(HomeSize.sheetCorner)
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(Space.s24)
@@ -269,7 +272,7 @@ internal fun TrayPreferences(window: WindowWorkspace) {
                 }
                 PreferencesPane(state)
             }
-            HomeSheets(state)
+            HomeSheets(state, p.sheet == androidx.compose.ui.graphics.Color.Black)
         }
     }
 }

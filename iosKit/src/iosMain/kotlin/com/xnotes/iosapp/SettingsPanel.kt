@@ -54,10 +54,9 @@ internal fun SettingsButton(editor: InkEditor, palette: ToolbarPalette) {
             if (open) close() else editor.popup = ToolPopup.SETTINGS
         }
         if (open) {
-            val edge = with(LocalDensity.current) { MenuSize.edge.roundToPx() }
             val shape = RoundedCornerShape(16.dp)
             Popup(
-                popupPositionProvider = remember(edge) { BelowAnchor(edge) },
+                popupPositionProvider = rememberBesideBar(),
                 onDismissRequest = { if (!pinned) close() },
                 properties = PopupProperties(focusable = !pinned, dismissOnClickOutside = !pinned),
             ) {

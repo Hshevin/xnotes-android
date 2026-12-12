@@ -122,14 +122,13 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
         return
     }
     if (editor.readingMode || window.hideTools) return
-    BoxWithConstraints(Modifier.fillMaxWidth().background(palette.menu).drawBehind {
-        val line = MenuSize.hairline.toPx()
-        drawRect(palette.border, Offset(0f, size.height - line), Size(size.width, line))
-    }) {
+    val look = AppPreferences.toolbarLook
+    BoxWithConstraints(Modifier.barSurface(look, palette)) {
         val compact = maxWidth < MinTouchTarget * 14
         key(editor) {
             val name = editor.fileName
-            val positions = if (window.singleBar || !window.split && window.showTabs) window.tabs.toolbar else null
+            val docked = !look.position.vertical && !look.floating
+            val positions = if (docked && (window.singleBar || !window.split && window.showTabs)) window.tabs.toolbar else null
             TabToolbar(positions, palette) {
                 EditorToolbar(
                     filename = if (window.showTabs || compact) "" else if (AppPreferences.showExtensions) name else DocumentKind.stripSuffix(name),

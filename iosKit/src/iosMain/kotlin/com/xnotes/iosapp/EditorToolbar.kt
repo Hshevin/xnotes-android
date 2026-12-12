@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.tools.Tool
+import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.iosapp.ui.icons.StrokeIcons
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.MenuSize
@@ -97,23 +98,12 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     SETTINGS("settings", XnotesIcons.settings);
 
     constructor(tool: Tool, icon: ImageVector) : this(tool.id, icon, tool)
-
-    /** Exhaustive per-document tool placement matching shared ToolbarLayout scopes. */
-    fun visibleFor(canvas: Boolean, hasPdf: Boolean): Boolean = when (this) {
-        PEN, HIGHLIGHTER, ERASER, PAN, SELECT, LASSO, SCREENSHOT, TAPE, SHAPE, RULER, TEXT, IMAGE -> true
-        TEXT_BOX, INSERT_SPACE -> !canvas
-        MARKUP -> !canvas && hasPdf
-        MAP -> canvas
-        BACK, PAGES, LAYERS, UNDO, REDO, SEARCH, AI,
-        DELETE, CUT, COPY, PASTE, DUPLICATE, CROP, EDIT_TEXT, BOX_STYLE, ARRANGE, MORE, UNLOCK,
-        HEADING, BOLD, ITALIC, UNDERLINE, STRIKE, LIST, LIST_ORDERED, LIST_CHECK, CODE, EQUATION, TABLE, ALIGN, INDENT, OUTDENT, SETTINGS -> false
-    }
 }
 
 @Composable
 internal fun EditorToolbar(
     filename: String,
-    editor: InkEditor?,
+    editor: InkEditor,
     dark: Boolean,
     titleStyle: TextStyle,
     backToMap: (() -> Unit)? = null,
@@ -121,115 +111,84 @@ internal fun EditorToolbar(
     back: () -> Unit,
 ) {
     // In reading mode on paged notes/PDFs, the full-width bar hides so ReadingIslandsOverlay floats over the page.
-    if (editor != null && editor.readingMode && editor.session.note != null) return
+    if (editor.readingMode && editor.session.note != null) return
     val palette = ToolbarPalette.forTheme(dark)
-    Row(Modifier.fillMaxWidth().height(ToolbarSize.bar), verticalAlignment = Alignment.CenterVertically) {
-        ToolbarIcon(ToolbarButton.BACK, palette, onClick = back)
-        if (backToMap != null) {
-            BackToMapPill(editor, palette, titleStyle, backToMap)
-        }
-        if (filename.isNotEmpty()) {
-            val titleWidth = if (editor == null) Modifier.weight(1f) else Modifier.widthIn(max = ToolbarSize.maxFilename)
-            BasicText(
-                filename, titleWidth.padding(end = Space.s12),
+    val bar = LocalBar.current
+    val layout = AppPreferences.run { if (editor.session.canvas != null) canvasToolbar else noteToolbar }
+    val sections = layout.sections.map { s -> s.visibleEntries.mapNotNull { e -> e.item.takeIf { it.shownFor(editor) } } }.filter { it.isNotEmpty() }
+    BarLine(
+        hug = AppPreferences.toolbarLook.floating,
+        lead = {
+            ToolbarIcon(ToolbarButton.BACK, palette, onClick = back)
+            if (backToMap != null) BackToMapPill(editor, palette, titleStyle, backToMap)
+            if (filename.isNotEmpty() && !bar.vertical) BasicText(
+                filename, Modifier.widthIn(max = ToolbarSize.maxFilename).padding(end = Space.s12),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
             )
-        }
-        if (editor != null) {
+            if (!editor.readOnly || editor.session.note != null) PanelActions(editor, palette)
+        },
+        tools = {
             if (editor.readOnly) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    if (editor.session.note != null) {
-                        PanelActions(editor, palette)
-                        ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open) {
-                            if (editor.search.open) editor.search.close() else editor.search.show()
-                        }
-                    }
-                    BasicText(
-                        text("read_only_other_pane"),
-                        Modifier.padding(horizontal = Space.s12),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = titleStyle.copy(color = palette.secondary),
-                    )
-                }
-                SettingsButton(editor, palette)
-            } else {
-                val isCanvas = editor.session.canvas != null
-                val hasPdf = editor.hasPdf
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                    PanelActions(editor, palette)
-                    ToolbarSeparator(palette)
-                    // Writing group
-                    ToolGroup(editor, listOf(ToolbarButton.PEN, ToolbarButton.HIGHLIGHTER, ToolbarButton.ERASER), isCanvas, hasPdf, palette)
-                    ToolbarSeparator(palette)
-                    // Navigation, selection & capture group
-                    ToolGroup(
-                        editor,
-                        listOf(ToolbarButton.PAN, ToolbarButton.SELECT, ToolbarButton.LASSO, ToolbarButton.INSERT_SPACE, ToolbarButton.SCREENSHOT),
-                        isCanvas, hasPdf, palette,
-                    )
-                    ToolbarSeparator(palette)
-                    // Tape, shapes, mind map & text group
-                    ToolGroup(
-                        editor,
-                        listOf(ToolbarButton.TAPE, ToolbarButton.SHAPE, ToolbarButton.MAP, ToolbarButton.TEXT, ToolbarButton.TEXT_BOX, ToolbarButton.MARKUP),
-                        isCanvas, hasPdf, palette,
-                    )
-                    ToolbarSeparator(palette)
-                    val focused = LocalWorkspace.current?.let { it.focused.editor === editor } ?: true
-                    ToolbarIcon(ToolbarButton.RULER, palette, chosen = focused && editor.ruler.visible,
-                        enabled = !editor.active) {
-                        editor.popup = null
-                        editor.ruler.toggle()
-                    }
-                    // Insert (paperclip)
-                    ToolButton(editor, ToolbarButton.IMAGE, palette)
-                    ToolbarSeparator(palette)
-                    InkSwatches(editor, palette)
-                }
-                // Clear of the scrolling tools, so they are in reach on every iPad width.
+                if (!bar.vertical) BasicText(
+                    text("read_only_other_pane"), Modifier.padding(horizontal = Space.s12),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle.copy(color = palette.secondary),
+                )
+            } else sections.dropLast(1).forEach { section ->
                 ToolbarSeparator(palette)
-                ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
-                ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
-                ToolbarSeparator(palette)
-                if (!isCanvas) {
-                    ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open, enabled = !editor.active) {
-                        if (editor.search.open) editor.search.close() else editor.search.show()
-                    }
-                }
-                ToolbarIcon(ToolbarButton.AI, palette, chosen = editor.aiOpen, enabled = !editor.active) {
-                    editor.showAi(!editor.aiOpen)
-                }
-                SettingsButton(editor, palette)
+                section.forEach { ToolbarTool(it, editor, palette) }
             }
-        }
-        trailing()
-    }
+        },
+        tail = {
+            // The last group is clear of the scrolling tools, so it is in reach on every iPad width.
+            if (!editor.readOnly && sections.isNotEmpty()) {
+                ToolbarSeparator(palette)
+                sections.last().forEach { ToolbarTool(it, editor, palette) }
+            }
+            ToolbarSeparator(palette)
+            if (editor.session.note != null) ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open, enabled = !editor.active) {
+                if (editor.search.open) editor.search.close() else editor.search.show()
+            }
+            SettingsButton(editor, palette)
+            trailing()
+        },
+    )
+}
+
+private fun ToolbarItem.shownFor(editor: InkEditor): Boolean = this != ToolbarItem.MARKUP || editor.hasPdf
+
+/** The button an item of the customisable bar draws; the ink swatches have none of their own. */
+internal val ToolbarItem.button: ToolbarButton? get() = when (this) {
+    ToolbarItem.UNDO -> ToolbarButton.UNDO
+    ToolbarItem.REDO -> ToolbarButton.REDO
+    ToolbarItem.AI -> ToolbarButton.AI
+    ToolbarItem.RULER -> ToolbarButton.RULER
+    else -> ToolbarButton.entries.firstOrNull { it.tool?.id == id }
 }
 
 @Composable
-private fun ToolGroup(
-    editor: InkEditor,
-    buttons: List<ToolbarButton>,
-    isCanvas: Boolean,
-    hasPdf: Boolean,
-    palette: ToolbarPalette,
-) {
-    for (button in buttons) {
-        if (button.tool != null && button.visibleFor(isCanvas, hasPdf)) {
-            ToolButton(editor, button, palette)
+private fun ToolbarTool(item: ToolbarItem, editor: InkEditor, palette: ToolbarPalette) {
+    when (item) {
+        ToolbarItem.COLORS -> InkSwatches(editor, palette)
+        ToolbarItem.UNDO -> ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
+        ToolbarItem.REDO -> ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
+        ToolbarItem.AI -> ToolbarIcon(ToolbarButton.AI, palette, chosen = editor.aiOpen, enabled = !editor.active) { editor.showAi(!editor.aiOpen) }
+        ToolbarItem.RULER -> {
+            val focused = LocalWorkspace.current?.let { it.focused.editor === editor } ?: true
+            ToolbarIcon(ToolbarButton.RULER, palette, chosen = focused && editor.ruler.visible, enabled = !editor.active) {
+                editor.popup = null
+                editor.ruler.toggle()
+            }
         }
+        else -> item.button?.let { ToolButton(editor, it, palette) }
     }
 }
 
 @Composable
 internal fun ToolbarSeparator(palette: ToolbarPalette) {
+    val bar = LocalBar.current
     Box(
-        Modifier
-            .padding(horizontal = Space.s4)
-            .width(MenuSize.hairline)
-            .height(ToolbarSize.rule)
-            .background(palette.border),
+        (if (bar.vertical) Modifier.padding(vertical = Space.s4).height(MenuSize.hairline).width(bar.rule)
+        else Modifier.padding(horizontal = Space.s4).width(MenuSize.hairline).height(bar.rule)).background(palette.border),
     )
 }
 
@@ -248,7 +207,7 @@ private fun BackToMapPill(editor: InkEditor?, palette: ToolbarPalette, titleStyl
             horizontalArrangement = Arrangement.spacedBy(Space.s6),
         ) {
             Image(XnotesIcons.mindMap, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(palette.text))
-            BasicText(
+            if (!LocalBar.current.vertical) BasicText(
                 text("map2_back_to_map"),
                 maxLines = 1,
                 style = titleStyle.copy(fontSize = TextSize.body, fontWeight = FontWeight.Medium),
@@ -267,6 +226,7 @@ internal fun ToolbarIcon(
     onClick: () -> Unit,
 ) {
     val label = text(button.labelKey)
+    val bar = LocalBar.current
     val motion = LocalToolbarMotion.current
     if (motion != null) DisposableEffect(motion, button) {
         onDispose { motion.positions.current.remove(button) }
@@ -279,7 +239,7 @@ internal fun ToolbarIcon(
         label = "toolPress",
     )
     Box(
-        Modifier.size(ToolbarSize.button)
+        Modifier.size(bar.button)
             .then(motion?.button(button) ?: Modifier)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
@@ -289,14 +249,14 @@ internal fun ToolbarIcon(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(ToolbarSize.circle).drawBehind {
+            Modifier.size(bar.circle).drawBehind {
                 if (chosen == true) drawCircle(palette.selectionBackground)
             },
             contentAlignment = Alignment.Center,
         ) {
             Image(
                 iconOverride ?: button.icon, contentDescription = null,
-                modifier = Modifier.size(ToolbarSize.icon).graphicsLayer {
+                modifier = Modifier.size(bar.icon).graphicsLayer {
                     scaleX = scale
                     scaleY = scale
                 },

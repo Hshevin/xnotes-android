@@ -3,6 +3,7 @@
 package com.xnotes.iosapp.home
 
 import com.xnotes.core.util.DocumentKind
+import com.xnotes.iosapp.AppPreferences
 import com.xnotes.iosapp.store
 import com.xnotes.iosapp.text
 import com.xnotes.kio.KFiles
@@ -74,7 +75,7 @@ internal object IosShare {
         val out = dir / "$stem.pdf"
         runCatching { KFiles.system.delete(out) }
         opened.session.use { session ->
-            val ok = runCatching { PdfExport.export(session, out, onProgress, isCancelled) }.getOrDefault(false)
+            val ok = runCatching { PdfExport.export(session, out, onProgress, isCancelled, AppPreferences.pdfHeadingBookmarks) }.getOrDefault(false)
             if (ok && KFiles.system.exists(out)) out else {
                 runCatching { KFiles.system.delete(out) }
                 null

@@ -1,9 +1,5 @@
 package com.xnotes.iosapp
 
-import com.xnotes.core.tools.Tool
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,9 +9,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -25,6 +24,8 @@ import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import androidx.compose.ui.window.ComposeUIViewController
+import com.xnotes.core.tools.Tool
+import com.xnotes.iosapp.home.HomeOpener
 import com.xnotes.iosapp.home.HomeScreen
 import com.xnotes.iosapp.home.library
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
@@ -34,6 +35,8 @@ import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.kio.KFiles
 import com.xnotes.platform.ios.CgImageCodec
 import com.xnotes.platform.ios.CgTextMeasurer
+import com.xnotes.settings.ToolbarLook
+import com.xnotes.settings.ToolbarPosition
 import com.xnotes.storage.ios.IosStorageLocations
 import com.xnotes.storage.lite.*
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +45,7 @@ import kotlinx.coroutines.withContext
 import platform.Foundation.*
 import platform.UIKit.UISceneDidActivateNotification
 import platform.UIKit.UISceneDidEnterBackgroundNotification
+import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIView
 import platform.UIKit.UIViewController
 
@@ -58,12 +62,20 @@ internal val store by lazy { LiteStore(KFiles.system, IosStorageLocations.docume
 
 @Composable
 private fun DocumentsHome(sceneId: String) {
-    val dark = isSystemInDarkTheme()
+    val dark = when (AppPreferences.appearance) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
     val scope = rememberCoroutineScope()
     val window = remember(sceneId) { WindowWorkspace(sceneId, scope) }
     val urls = remember(sceneId) { kotlinx.coroutines.channels.Channel<NSURL>(kotlinx.coroutines.channels.Channel.UNLIMITED) }
     val controller = LocalUIViewController.current
     KeepScreenAwake(window, controller)
+    // UIKit's own keyboard, menus and pickers follow the choice too. Unspecified hands it back to the system.
+    LaunchedEffect(AppPreferences.appearance, controller) {
+        controller.overrideUserInterfaceStyle = when (AppPreferences.appearance) {
+            "dark" -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+            "light" -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+            else -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+        }
+    }
     LaunchedEffect(sceneId) {
         val days = AppPreferences.trashDays
         if (days > 0) withContext(Dispatchers.Default) { runCatching { library.purgeExpired(days) } }
@@ -114,7 +126,7 @@ private fun DocumentsHome(sceneId: String) {
         TrayPreferences(window)
         // The status bar takes the colour of what lies under it, the foot that of the page's surroundings.
         val top = WindowInsets.safeDrawing.getTop(LocalDensity.current).toFloat()
-        val head = if (window.showTabs || window.showTray) palette.strip else if (window.focused.editor != null) palette.menu else palette.desk
+        val head = if (window.showTabs || window.showTray) palette.strip else if (window.focused.editor != null && AppPreferences.toolbarLook.run { position == ToolbarPosition.TOP && !floating }) palette.menu else palette.desk
         BoxWithConstraints(Modifier.fillMaxSize().tabShortcuts(window).drawBehind {
             drawRect(palette.desk)
             drawRect(head, size = Size(size.width, top))
@@ -132,26 +144,36 @@ private fun DocumentsHome(sceneId: String) {
                     }
                 }
                 val perPane = window.split && !window.singleBar
-                if (!perPane) WorkspaceToolbar(window, window.focused, nameStyle, dark)
-                Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { tabDrag.panes = it.boundsInWindow() }) {
-                    PaneLayout(window, palette) { pane ->
-                        val editor = pane.editor
-                        Column(Modifier.fillMaxSize()) {
-                            if (perPane) WorkspaceToolbar(window, pane, nameStyle, dark)
-                            if (editor != null) {
-                                key(editor) { Viewer(window, pane, editor, dark, nameStyle) }
-                            } else {
-                                HomeScreen(
-                                    state = pane.home,
-                                    dark = dark,
-                                    open = { window.open(pane, it) },
-                                    restore = { window.open(pane, it.original, it) },
-                                    created = { window.created(pane, it) },
-                                )
+                val look = AppPreferences.toolbarLook
+                ToolbarAround(
+                    if (perPane || window.focused.editor == null) ToolbarLook() else look, Modifier.weight(1f).fillMaxWidth(),
+                    bar = { if (!perPane) WorkspaceToolbar(window, window.focused, nameStyle, dark) },
+                ) {
+                    Box(Modifier.onGloballyPositioned { tabDrag.panes = it.boundsInWindow() }) {
+                        PaneLayout(window, palette) { pane ->
+                            val editor = pane.editor
+                            ToolbarAround(
+                                if (perPane && editor != null) look else ToolbarLook(), Modifier.fillMaxSize(),
+                                bar = { if (perPane) WorkspaceToolbar(window, pane, nameStyle, dark) },
+                            ) {
+                                Column {
+                                    if (editor != null) key(editor) { Viewer(window, pane, editor, dark, nameStyle) }
+                                    else HomeScreen(
+                                        state = pane.home,
+                                        dark = dark,
+                                        opener = HomeOpener(
+                                            open = { window.open(pane, it) },
+                                            beside = if (window.split) null else ({ window.openBeside(pane, it) }),
+                                            pair = if (window.split) null else ({ a, b -> window.openPair(pane, a, b) }),
+                                        ),
+                                        restore = { window.open(pane, it.original, it) },
+                                        created = { window.created(pane, it) },
+                                    )
+                                }
                             }
                         }
+                        TabDragOverlay(window, palette, tabDrag)
                     }
-                    TabDragOverlay(window, palette, tabDrag)
                 }
             }
             ColorTransferOverlay(window.colors)
@@ -219,7 +241,7 @@ private fun ColumnScope.Viewer(
                     properties = UIKitInteropProperties(interactionMode = UIKitInteropInteractionMode.NonCooperative),
                     update = { view ->
                         model.readingMode; model.tool; model.zoomLocked; model.replacing
-                        AppPreferences.minimap; AppPreferences.momentum; AppPreferences.minZoom; AppPreferences.maxZoom
+                        AppPreferences.minimap; AppPreferences.momentum; AppPreferences.zoomLockPan; AppPreferences.hidePageBorders; AppPreferences.minZoom; AppPreferences.maxZoom
                         model.view; model.autoScroll; model.ruler.visible
                         when (view) {
                             is CanvasView -> view.configure(model.finger)

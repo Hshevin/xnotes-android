@@ -86,7 +86,7 @@ internal fun PagesTab(editor: InkEditor, dark: Boolean, style: TextStyle, palett
     val numbers = remember(rows) { rows.withIndex().associate { it.value to it.index } }
     val controller = LocalUIViewController.current
     val scope = rememberCoroutineScope()
-    val picker = remember { FixedPagePicker() }
+    val picker = remember { FilePicker() }
     DisposableEffect(Unit) { onDispose { picker.dispose(); edits.clear() } }
     var ask by remember { mutableStateOf<PageAsk?>(null) }
     var job by remember { mutableStateOf<PageJob?>(null) }
@@ -99,8 +99,8 @@ internal fun PagesTab(editor: InkEditor, dark: Boolean, style: TextStyle, palett
     }
     val actions = PagesActions(editor, { ask = it },
         insertPdf = { after ->
-            picker.pick(controller, pdfOnly = true) { files ->
-                val file = files.firstOrNull() ?: return@pick
+            picker.pickPages(controller, pdfOnly = true) { files ->
+                val file = files.firstOrNull() ?: return@pickPages
                 run(text("insert_pdf")) { job ->
                     val result = edits.insertPdf(after, file, { done, total -> job.done = done; job.total = total }) { job.cancelled }
                     if (result is PageEdits.Result.Refused) editor.notice = result.why.message(1)

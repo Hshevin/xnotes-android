@@ -124,7 +124,7 @@ private object NotePreviewCache {
     }
 }
 
-private fun mmText(v: Double): String {
+internal fun mmText(v: Double): String {
     val tenths = (v * 10.0).roundToInt()
     return if (tenths % 10 == 0) "${tenths / 10}" else "${tenths / 10}.${kotlin.math.abs(tenths % 10)}"
 }
@@ -148,7 +148,7 @@ internal fun NewNoteDialog(
     val scope = rememberCoroutineScope()
 
     val library = remember(state.root) { IosTemplateLibrary(state.root) }
-    val filePicker = remember { TemplateFilePicker() }
+    val filePicker = remember { FilePicker() }
     var making by remember { mutableStateOf<TemplateKind?>(null) }
     var importing by remember { mutableStateOf(false) }
     var catalogVersion by remember { mutableIntStateOf(0) }
@@ -164,10 +164,12 @@ internal fun NewNoteDialog(
     val covers = remember(all) { all.filter { it.template.kind == TemplateKind.COVER } }
 
     var name by remember { mutableStateOf(TextFieldValue("", TextRange.Zero)) }
-    var size by remember { mutableStateOf(PageSize.A4) }
-    var orientation by remember { mutableStateOf(Orientation.PORTRAIT) }
-    var customW by remember { mutableStateOf(mmText(PageSize.A4.shortMm)) }
-    var customH by remember { mutableStateOf(mmText(PageSize.A4.longMm)) }
+    val unnamed = remember(state.current) { nextNoteName(state.current) }
+    val preferred = remember { state.prefs.newPage }
+    var size by remember { mutableStateOf(preferred.size) }
+    var orientation by remember { mutableStateOf(preferred.orientation) }
+    var customW by remember { mutableStateOf(mmText(preferred.customWidthMm)) }
+    var customH by remember { mutableStateOf(mmText(preferred.customHeightMm)) }
     val pageTweaks = remember { HashMap<String, TemplateSettings>() }
     val coverTweaks = remember { HashMap<String, PageStyle>() }
     var style by remember { mutableStateOf(PageStyle(template = "lines")) }
@@ -233,7 +235,7 @@ internal fun NewNoteDialog(
 
     fun submit() {
         if (busy || importing || making != null || !sizeOk) return
-        val stem = name.text.trim().ifBlank { text("untitled") }
+        val stem = name.text.trim().ifBlank { nextNoteName(state.current) }
         onCreate(stem, LiteNoteSetup(pageMm.first, pageMm.second, style, coverStyle.takeIf { hasCover }))
     }
 
@@ -248,8 +250,8 @@ internal fun NewNoteDialog(
 
     fun importTemplate(controller: UIViewController) {
         if (busy || importing) return
-        filePicker.pick(controller) { copy ->
-            if (copy == null) return@pick
+        filePicker.pick(controller, listOf(UTTypeData, UTTypeJSON)) { picked ->
+            val copy = picked.single()
             importing = true
             scope.launch {
                 try {
@@ -306,7 +308,7 @@ internal fun NewNoteDialog(
                     Column(Modifier.weight(1f)) {
                         val fieldStyle = TextStyle(color = p.text, fontSize = if (wide) TextSize.heading else TextSize.title, fontWeight = FontWeight.Medium)
                         Box(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(vertical = Space.s4), contentAlignment = Alignment.CenterStart) {
-                            if (name.text.isEmpty()) Label(text("untitled"), p.textDim, if (wide) TextSize.heading else TextSize.title)
+                            if (name.text.isEmpty()) Label(unnamed, p.textDim, if (wide) TextSize.heading else TextSize.title)
                             BasicTextField(
                                 value = name,
                                 onValueChange = { name = it },
@@ -554,7 +556,7 @@ internal fun RenderedSheet(
 }
 
 @Composable
-private fun SizeControls(
+internal fun SizeControls(
     size: PageSize,
     portrait: Boolean,
     pageMm: Pair<Double, Double>,
@@ -962,29 +964,5 @@ internal fun TemplateGalleryTile(
                 MenuRow(text("remove_template"), XnotesIcons.trash) { menu = false; onRemove() }
             }
         }
-    }
-}
-
-private class TemplateFilePicker {
-    private var active: NSObject? = null
-
-    fun pick(controller: UIViewController, chosen: (Path?) -> Unit) {
-        if (controller.presentedViewController != null || controller.view.window == null) return
-        val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeData, UTTypeJSON), asCopy = true)
-        val delegate = object : NSObject(), UIDocumentPickerDelegateProtocol {
-            override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
-                active = null
-                val path = (didPickDocumentsAtURLs.firstOrNull() as? NSURL)?.path?.takeIf { it.isNotEmpty() }?.toPath()
-                // asCopy gives this picker a private Inbox copy, independent of the original.
-                chosen(path)
-            }
-            override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
-                active = null
-                chosen(null)
-            }
-        }
-        active = delegate
-        picker.delegate = delegate
-        controller.presentViewController(picker, animated = true, completion = null)
     }
 }

@@ -6,6 +6,7 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.explorer.*
 import com.xnotes.iosapp.AppPreferences
 import com.xnotes.iosapp.IosPreferencesState
+import com.xnotes.kio.KFiles
 import com.xnotes.storage.ios.IosDocumentEntry
 import com.xnotes.storage.ios.IosStorageLocations
 import okio.Path
@@ -38,7 +39,8 @@ internal class HomeState(
     private val onMove: (Path, Path?) -> Unit = { _, _ -> },
 ) {
     /** The folders opened under [root], outermost first. */
-    var folders by mutableStateOf(emptyList<Path>())
+    var folders by mutableStateOf(if (prefs.homeOpensTo == "last") lastFolders() else emptyList())
+        private set
     var pane by mutableStateOf(HomePane.FILES)
     var rail by mutableStateOf(defaults.boolForKey(RAIL))
         private set
@@ -157,8 +159,17 @@ internal class HomeState(
         query = null
         colorFilter = null
         selected = emptySet()
-        folders = generateSequence(path) { it.parent }.takeWhile { it != root && it.isWithin(root) }.toList().asReversed()
+        folders = chainTo(path)
         kindFilter = null
+        defaults.setObject(if (folders.isEmpty()) "" else path.relativeTo(root).toString(), LAST_FOLDER)
+    }
+
+    private fun chainTo(path: Path): List<Path> = generateSequence(path) { it.parent }.takeWhile { it != root && it.isWithin(root) }.toList().asReversed()
+
+    /** The folder last shown, or the top one once it is gone. */
+    private fun lastFolders(): List<Path> {
+        val path = root / defaults.stringForKey(LAST_FOLDER)?.takeIf { it.isNotEmpty() }.let { it ?: return emptyList() }
+        return if (KFiles.system.metadataOrNull(path)?.isDirectory == true) chainTo(path) else emptyList()
     }
 
     fun toggleRail() { rail = !rail; defaults.setBool(rail, RAIL) }
@@ -247,6 +258,7 @@ internal class HomeState(
 
     private companion object {
         const val RAIL = "home.rail"
+        const val LAST_FOLDER = "home.lastFolder"
         const val LAYOUT = "home.layout"
         const val SORT = "home.sortKey"
         const val DESCENDING = "home.descending"

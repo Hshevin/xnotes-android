@@ -138,6 +138,7 @@ internal class CanvasView(
     private var velocity = Pt.ZERO
     private var tickTime = 0.0
     private var pinchedDuringPan = false
+    private var pansWhileLocked = true
 
     private fun stopCoasting() {
         coast?.invalidate()
@@ -173,7 +174,9 @@ internal class CanvasView(
         textInput.configure()
         val busy = editor.selection?.tracking == true || input.shapeDraw.tracking || input.tapeDraw.tracking || input.screenshotCtrl.tracking || editor.tool == Tool.SCREENSHOT || mapSession.controller.gestureActive
         val freePan = editor.effectiveReadOnly || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE
-        panGesture.minimumNumberOfTouches = if (!freePan && (finger || !textInput.view.hidden || busy)) 2u else 1u
+        val lockedPan = if (editor.zoomLocked) AppPreferences.zoomLockPan else "single"
+        pansWhileLocked = lockedPan != "none"
+        panGesture.minimumNumberOfTouches = if (!freePan && (finger || !textInput.view.hidden || busy) || lockedPan == "double") 2u else 1u
         panGesture.maximumNumberOfTouches = 2u
         updateSidebarCover()
     }
@@ -256,6 +259,7 @@ internal class CanvasView(
     }
 
     @ObjCAction fun pan(sender: UIPanGestureRecognizer) {
+        if (!pansWhileLocked) return
         val density = window?.screen?.scale ?: return
         if (sender.state == UIGestureRecognizerStateBegan) pinchedDuringPan = false
         if (pinchGesture.state == UIGestureRecognizerStateBegan || pinchGesture.state == UIGestureRecognizerStateChanged)
@@ -281,7 +285,7 @@ internal class CanvasView(
         if (sender.state == UIGestureRecognizerStateBegan) { pinchedDuringPan = true; stopCoasting(); focus = center }
         if (!editor.zoomLocked) view.zoomAround(focus.x, focus.y, view.zoom * sender.scale)
         editor.showZoom(view.zoom / density)
-        view.panByViewport(center.x - focus.x, center.y - focus.y)
+        if (pansWhileLocked) view.panByViewport(center.x - focus.x, center.y - focus.y)
         focus = center; sender.scale = 1.0; redraw()
     }
 

@@ -211,14 +211,40 @@ internal class WindowWorkspace(
     fun openSide() {
         if (!canResize || split) return
         val empty = WindowPane(home().apply { go(focused.home.current) })
-        commit(panes + empty, empty)
+        commit(beside(empty), empty)
+    }
+
+    /** The open pane and a [fresh] one laid out as Preferences ask: which side of it, and which way the pair runs. */
+    private fun beside(fresh: WindowPane): List<WindowPane> {
+        stack(prefs.splitPosition == "top" || prefs.splitPosition == "bottom")
+        return if (prefs.splitPosition == "left" || prefs.splitPosition == "top") listOf(fresh) + panes else panes + fresh
+    }
+
+    private fun stack(on: Boolean) {
+        stacked = on
+        defaults.setBool(on, layoutKey)
     }
 
     fun rotate() {
         if (!split || !canResize) return
         colors.cancelPreview()
-        stacked = !stacked
-        defaults.setBool(stacked, layoutKey)
+        stack(!stacked)
+    }
+
+    /** Shows [path] with Home kept beside it. */
+    fun openBeside(pane: WindowPane, path: Path) {
+        if (split || pane !in panes) return open(pane, path)
+        runChange {
+            replace(WindowPane(home().apply { go(pane.home.current) }), path, 0, append = true, fresh = true)
+        }
+    }
+
+    /** Shows two documents picked in Home side by side. */
+    fun openPair(pane: WindowPane, first: Path, second: Path) {
+        if (split || pane !in panes) return
+        runChange {
+            if (replace(pane, first, 0)) replace(WindowPane(home().apply { go(pane.home.current) }), second, 0, append = true, fresh = true)
+        }
     }
 
     fun swap() {
@@ -276,7 +302,7 @@ internal class WindowWorkspace(
         runChange {
             if (!awaitWorkspaceEditors(listOfNotNull(pane.editor))) return@runChange
             val side = WindowPane(home().apply { go(pane.home.current) })
-            replace(side, ref.path, ref.page, expected = ref.id, append = true)
+            replace(side, ref.path, ref.page, expected = ref.id, append = true, fresh = true)
         }
     }
 
@@ -298,7 +324,7 @@ internal class WindowWorkspace(
 
     private suspend fun replace(
         pane: WindowPane, path: Path, page: Int, recovery: LiteRecovery? = null,
-        supplied: LiteOpen.Opened? = null, expected: String? = null, append: Boolean = false,
+        supplied: LiteOpen.Opened? = null, expected: String? = null, append: Boolean = false, fresh: Boolean = false,
         returnTo: MapReturn? = null, restoreMap: MapReturn? = null, pageOwner: String? = null,
     ): Boolean {
         val ready = if (pane.path == path && recovery == null) WindowPane(pane.home, pane.owner) else WindowPane(pane.home)
@@ -367,7 +393,7 @@ internal class WindowWorkspace(
             bind(ready, opened, if (pageOwner == null || pageOwner == opened.session.documentId) page else 0, reserved)
             owned = null
             reserved = null
-            commit(if (append) panes + ready else panes.map { if (it === pane) ready else it }, ready)
+            commit(if (fresh) beside(ready) else if (append) panes + ready else panes.map { if (it === pane) ready else it }, ready)
             return true
         } finally {
             reserved?.close()

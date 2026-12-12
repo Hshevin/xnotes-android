@@ -64,6 +64,8 @@ private sealed interface Listing {
         val opened: Map<Path, Long>? = null,
         val flat: Boolean = false,
         val pinned: List<IosDocumentEntry> = emptyList(),
+        /** What was opened lately and when, for Home's shelves; null while they are off. */
+        val recents: List<Pair<IosDocumentEntry, Long>>? = null,
     ) : Listing
 }
 
@@ -76,14 +78,14 @@ internal enum class Naming(val title: String, val confirm: String, val placehold
 
 /**
  * The home screen after Android's: a floating sidebar (or its rail), and beside it the folder's files under a
- * header and chip row, with a round button for new things. [open] shows a document, [restore] its unsaved
+ * header and chip row, with a round button for new things. [opener] shows a document, [restore] its unsaved
  * changes, and [created] takes a document just made; it answers false when the screen has moved on.
  */
 @Composable
 internal fun HomeScreen(
     state: HomeState,
     dark: Boolean,
-    open: (Path) -> Unit,
+    opener: HomeOpener,
     restore: (LiteRecovery) -> Unit,
     created: (LiteOpen.Opened) -> Boolean,
 ) {
@@ -97,8 +99,9 @@ internal fun HomeScreen(
     val actions = remember(state) { HomeActions(state, scope) }
     LaunchedEffect(state.revision) { actions.reload() }
     val pins = actions.notePins
+    val open = opener.open
     val listing by key(current, pane, query, color) {
-        produceState<Listing>(Listing.Loading, state.revision, recents, pins) {
+        produceState<Listing>(Listing.Loading, state.revision, recents, pins, state.prefs.homeOpensTo) {
             if (query != null) delay(250)
             value = withContext(Dispatchers.Default) {
                 runCatching {
@@ -106,7 +109,8 @@ internal fun HomeScreen(
                         pane == HomePane.RECENT -> Listing.Ready(recentEntries(recents), recents.associate { it.path to it.opened }, flat = true)
                         query != null -> Listing.Ready(entriesAt(library.search(current, query)), flat = true)
                         color != null -> Listing.Ready(entriesAt(library.findByColor(color)), flat = true)
-                        else -> Listing.Ready(listIosDocuments(current), pinned = if (current == state.root) entriesAt(pins) else emptyList())
+                        else -> Listing.Ready(listIosDocuments(current), pinned = if (current == state.root) entriesAt(pins) else emptyList(),
+                            recents = if (current == state.root && state.prefs.homeOpensTo == "shelves") recentEntries(recents).zipOpened(recents) else null)
                     }
                 }.getOrElse { Listing.Failed }
             }
@@ -129,7 +133,7 @@ internal fun HomeScreen(
 
     CompositionLocalProvider(
         LocalHome provides p, LocalCreator provides creator, LocalOnCreated provides created,
-        LocalActions provides actions, LocalHomeState provides state, LocalSheet provides sheet, LocalDrag provides drag,
+        LocalActions provides actions, LocalHomeState provides state, LocalSheet provides sheet, LocalDrag provides drag, LocalOpener provides opener,
     ) {
         BoxWithConstraints(
             Modifier.fillMaxSize().background(p.backdrop)
@@ -160,7 +164,7 @@ internal fun HomeScreen(
             DragGhostOverlay(rootOriginInWindow)
             Notice(state, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing))
             CreateDialogs(state, current, dark)
-            HomeSheets(state)
+            HomeSheets(state, dark)
         }
     }
 }
@@ -191,10 +195,17 @@ private fun Files(state: HomeState, listing: Listing, dark: Boolean, columns: In
         else Arranged(emptyList(), listOf(EntryGroup("all", "", it.entries.filter { e -> state.kindFilter == null || kind(e) == state.kindFilter })))
     }?.let { a ->
         val pinned = ready.pinned.filter { e -> state.kindFilter == null || kind(e) == state.kindFilter }
-        if (pinned.isEmpty() || state.selecting) a else Arranged(a.folders, a.groups, pinned)
+        if (pinned.isEmpty() || state.selecting || ready.recents != null) a else Arranged(a.folders, a.groups, pinned)
     }
+    val sheet = LocalSheet.current
     val chips: @Composable () -> Unit = { ChipRow(state, arranged) }
-    val pick = { e: IosDocumentEntry -> if (e.isFolder) state.go(e.path) else open(e.path) }
+    val pick = { e: IosDocumentEntry ->
+        if (e.isFolder) state.go(e.path) else if (state.prefs.tapPreviews) sheet.value = HomeSheet.Preview(e) else open(e.path)
+    }
+    val recents = ready?.recents
+    val shelves: (@Composable () -> Unit)? = if (recents == null || state.kindFilter != null) null else ({
+        HomeShelves(Shelves(recents, ready.pinned), look, ready.entries.count { it.isFolder }, ready.entries.count { !it.isFolder }, pick)
+    })
     when {
         listing == Listing.Loading -> EmptyPane(text("loading"), null)
         listing == Listing.Failed -> EmptyPane(text("list_failed"), null)
@@ -211,11 +222,11 @@ private fun Files(state: HomeState, listing: Listing, dark: Boolean, columns: In
             chips()
             EmptyPane(text("nothing_this_colour"), EmptyArt.SEARCH)
         }
-        ready.entries.isEmpty() -> Column(Modifier.padding(horizontal = HomeSize.gutter)) {
+        ready.entries.isEmpty() && shelves == null -> Column(Modifier.padding(horizontal = HomeSize.gutter)) {
             chips()
             EmptyPane(text("folder_empty"), EmptyArt.PAGES) { CreateActions(state) }
         }
-        arranged!!.isEmpty -> Column(Modifier.padding(horizontal = HomeSize.gutter)) {
+        arranged!!.isEmpty && shelves == null -> Column(Modifier.padding(horizontal = HomeSize.gutter)) {
             chips()
             EmptyPane(
                 text(
@@ -231,9 +242,9 @@ private fun Files(state: HomeState, listing: Listing, dark: Boolean, columns: In
                 EmptyArt.SEARCH,
             )
         }
-        view.layout == ExplorerLayout.LIST -> ListBody(arranged, look, state, wide, chips, pick)
-        view.layout == ExplorerLayout.GALLERY -> GalleryBody(arranged, look, state, chips, pick)
-        else -> GridBody(arranged, look, state, columns, chips, pick)
+        view.layout == ExplorerLayout.LIST -> ListBody(arranged, look, state, wide, chips, shelves, pick)
+        view.layout == ExplorerLayout.GALLERY -> GalleryBody(arranged, look, state, chips, shelves, pick)
+        else -> GridBody(arranged, look, state, columns, chips, shelves, pick)
     }
 }
 
@@ -251,7 +262,7 @@ internal class PickedFiles(val folder: Path, val copies: List<Path>) {
 }
 
 internal class Creator {
-    val picker = FixedPagePicker()
+    val picker = FilePicker()
     var naming by mutableStateOf<Naming?>(null)
     var pending by mutableStateOf<PickedFiles?>(null)
     var disposed = false
@@ -268,7 +279,7 @@ private fun RowScope.CreateActions(state: HomeState) {
     val importer = rememberImporter(state)
     creates.filter { it.naming != Naming.FOLDER }.forEach { c ->
         PrimaryButton(c.icon, text(c.menu)) {
-            if (c.naming == null) { if (!creator.busy) creator.picker.pick(controller, done = importer) } else { creator.error = null; creator.naming = c.naming }
+            if (c.naming == null) { if (!creator.busy) creator.picker.pickPages(controller, done = importer) } else { creator.error = null; creator.naming = c.naming }
         }
     }
 }
@@ -300,6 +311,11 @@ private fun entriesAt(paths: List<Path>): List<IosDocumentEntry> {
     }
 }
 
+private fun List<IosDocumentEntry>.zipOpened(recents: List<RecentDoc>): List<Pair<IosDocumentEntry, Long>> {
+    val at = recents.associate { it.path to it.opened }
+    return map { it to (at[it.path] ?: 0L) }
+}
+
 private fun recentEntries(recents: List<RecentDoc>): List<IosDocumentEntry> = recents.mapNotNull { r ->
     val info = KFiles.system.metadataOrNull(r.path)?.takeIf { it.isRegularFile && it.symlinkTarget == null } ?: return@mapNotNull null
     val kind = DocumentKind.ofName(r.path.name)?.takeIf { it != DocumentKind.MIND_MAP } ?: return@mapNotNull null
@@ -325,7 +341,7 @@ private fun NewButton(state: HomeState, modifier: Modifier) {
             creates.forEach { c ->
                 MenuRow(text(c.menu), c.icon, height = HomeSize.menuRow) {
                     menu = false
-                    if (c.naming == null) { if (!creator.busy) creator.picker.pick(controller, done = importer) } else { creator.error = null; creator.naming = c.naming }
+                    if (c.naming == null) { if (!creator.busy) creator.picker.pickPages(controller, done = importer) } else { creator.error = null; creator.naming = c.naming }
                 }
             }
         }
@@ -419,7 +435,7 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
         return
     }
     NameDialog(
-        text(naming.title), "", text(naming.confirm), text(naming.placeholder), allowEmpty = naming != Naming.FOLDER, creator.error,
+        text(naming.title), "", text(naming.confirm), if (naming == Naming.CANVAS) remember(folder) { nextNoteName(folder) } else text(naming.placeholder), allowEmpty = naming != Naming.FOLDER, creator.error,
         onConfirm = { name ->
             if (creator.busy) return@NameDialog
             if (naming == Naming.FOLDER) {
@@ -434,7 +450,7 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
             scope.launch {
                 var owned: LiteOpen.Opened? = null
                 try {
-                    owned = withContext(Dispatchers.Default) { store.create(folder, name.ifBlank { text("untitled") }, LiteKind.CANVAS) } as? LiteOpen.Opened
+                    owned = withContext(Dispatchers.Default) { store.create(folder, name.ifBlank { nextNoteName(folder) }, LiteKind.CANVAS) } as? LiteOpen.Opened
                     val made = owned
                     if (made == null) creator.error = text("create_failed")
                     else { creator.naming = null; state.revision++; if (created(made)) owned = null }

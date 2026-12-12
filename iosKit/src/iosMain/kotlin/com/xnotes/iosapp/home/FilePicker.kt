@@ -10,17 +10,22 @@ import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypePDF
 import platform.darwin.NSObject
 
-/** The picker copies the selections into the app inbox. No source URL is deleted. */
-internal class FixedPagePicker {
+/** Files' picker. It copies the selections into the app inbox; no source URL is deleted. */
+internal class FilePicker {
     // Each scene may have a different picker, and the controller's delegate is weak.
     private var pending: Delegate? = null
     fun dispose() { pending = null }
 
-    fun pick(from: UIViewController, pdfOnly: Boolean = false, done: (List<Path>) -> Unit) {
-        if (from.presentedViewController != null || from.view.window == null) return
+    fun pickPages(from: UIViewController, pdfOnly: Boolean = false, done: (List<Path>) -> Unit) {
         val word = UTType.typeWithIdentifier("org.openxmlformats.wordprocessingml.document")
-        val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOfNotNull(UTTypePDF, word.takeUnless { pdfOnly }), asCopy = true)
-        picker.allowsMultipleSelection = !pdfOnly
+        pick(from, listOfNotNull(UTTypePDF, word.takeUnless { pdfOnly }), several = !pdfOnly, done)
+    }
+
+    /** [done] gets what was picked, and is not called when nothing was. */
+    fun pick(from: UIViewController, types: List<UTType>, several: Boolean = false, done: (List<Path>) -> Unit) {
+        if (from.presentedViewController != null || from.view.window == null) return
+        val picker = UIDocumentPickerViewController(forOpeningContentTypes = types, asCopy = true)
+        picker.allowsMultipleSelection = several
         val delegate = Delegate { paths -> pending = null; if (paths.isNotEmpty()) done(paths) }
         pending = delegate
         picker.delegate = delegate

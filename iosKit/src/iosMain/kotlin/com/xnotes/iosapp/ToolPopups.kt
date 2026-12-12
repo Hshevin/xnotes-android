@@ -89,19 +89,20 @@ internal fun ToolButton(editor: InkEditor, button: ToolbarButton, palette: Toolb
     }
 }
 
-/** The five ink swatches; tapping the active swatch opens the colour picker, as on Android. */
+/** The ink swatches; tapping the active swatch opens the colour picker, as on Android. */
 @Composable
 internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
     val custom = editor.tools.customColor
     val drag = LocalWorkspace.current?.colors
-    ToolSettings.swatches(editor.dark).forEachIndexed { index, baseInk ->
+    val bar = LocalBar.current
+    ToolSettings.swatches(editor.dark).take(AppPreferences.toolbarColors).forEachIndexed { index, baseInk ->
         val chosen = index == editor.tools.colorIndex
         val shownInk = if (chosen && custom != null) custom else baseInk
         val color = Color(shownInk.r, shownInk.g, shownInk.b)
         val label = text("ink_color") + " ${index + 1}"
         Box {
             Box(
-                Modifier.size(ToolbarSize.swatchSlot, ToolbarSize.button)
+                (if (bar.vertical) Modifier.size(bar.button, ToolbarSize.swatchSlot) else Modifier.size(ToolbarSize.swatchSlot, bar.button))
                     .colorSource(drag, shownInk)
                     .clickable(enabled = !editor.active, role = Role.Button) {
                         if (chosen) {
@@ -115,7 +116,7 @@ internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(ToolbarSize.swatch)
+                    Modifier.size(bar.swatch)
                         .then(if (chosen) Modifier.border(ToolbarSize.swatchRing, color, CircleShape) else Modifier)
                         .padding(Space.s4).clip(CircleShape).background(color),
                 )
@@ -128,7 +129,6 @@ internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
 @Composable
 private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarPalette) {
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
-    val edge = with(LocalDensity.current) { MenuSize.edge.roundToPx() }
     val width = when (popup) {
         ToolPopup.COLOR, ToolPopup.PEN -> 320.dp
         ToolPopup.SHAPE -> SHAPE_POPUP_WIDTH
@@ -136,7 +136,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
         else -> MenuSize.popupWidth
     }
     Popup(
-        popupPositionProvider = remember(edge) { BelowAnchor(edge) },
+        popupPositionProvider = rememberBesideBar(),
         onDismissRequest = { if (editor.popup == popup) editor.popup = null },
         properties = PopupProperties(focusable = true),
     ) {
@@ -387,7 +387,7 @@ internal fun ColorPicker(shown: Rgba, dark: Boolean, palette: ToolbarPalette, st
         val hex = "#" + listOf(current.r, current.g, current.b).joinToString("") { it.toString(16).padStart(2, '0').uppercase() }
         BasicText(hex, style = style.copy(fontWeight = FontWeight.Medium))
     }
-    for (row in ToolSettings.extendedSwatches(dark).chunked(6)) {
+    for (row in ToolSettings.swatches(dark).chunked(6)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
             for (ink in row) {
                 val chosen = current.r == ink.r && current.g == ink.g && current.b == ink.b

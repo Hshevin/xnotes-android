@@ -143,9 +143,10 @@ private fun FormatButtons(surface: TextSurface, palette: ToolbarPalette, insertT
 }
 
 private val HIGHLIGHT = Rgba(255, 235, 59)
-internal val FACES = listOf(FontFace.SANS, FontFace.SERIF, FontFace.MONO, FontFace.HAND)
+private val BUILT_IN = listOf(FontFace.SANS, FontFace.SERIF, FontFace.MONO, FontFace.HAND)
+internal val FACES get() = BUILT_IN + UserFonts.all.map { it.face }
 
-internal fun fontName(face: FontFace) = if (face in FACES) text("font_" + face.id) else face.id
+internal fun fontName(face: FontFace) = if (face in BUILT_IN) text("font_" + face.id) else face.id
 
 @Composable
 private fun BarText(value: String, color: Color, size: androidx.compose.ui.unit.TextUnit, weight: FontWeight = FontWeight.SemiBold, modifier: Modifier = Modifier) =
