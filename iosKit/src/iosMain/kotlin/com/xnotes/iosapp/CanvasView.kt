@@ -146,7 +146,7 @@ internal class CanvasView(
     }
 
     @ObjCAction fun glide(link: platform.QuartzCore.CADisplayLink) {
-        if (link !== coast || window == null || editor.active || !AppPreferences.momentum) return stopCoasting()
+        if (link != coast || window == null || editor.active || !AppPreferences.momentum) return stopCoasting()
         val dt = if (tickTime == 0.0) link.duration else link.timestamp - tickTime
         tickTime = link.timestamp
         if (dt > 0.1 || dt <= 0.0) return stopCoasting()
@@ -178,12 +178,36 @@ internal class CanvasView(
     }
     private fun updateSidebarCover() {
         val density = window?.screen?.scale ?: contentScaleFactor
-        view.insetRight = editor.sidebarCover(view.widthPx / density) * density
+        view.insetLeft = editor.sidebarCover(view.widthPx / density) * density
     }
+    private fun showEverything(density: Double) {
+        val extent = items.map { it.paintBounds() }.reduceOrNull(Rect::union)
+        if (extent == null) view.centerOn(0.0, 0.0) else {
+            view.fit(extent, minOf(view.widthPx, view.heightPx) * 0.08)
+            view.zoom = minOf(view.zoom, 4.0 * density); view.centerOn(extent.centerX, extent.centerY)
+        }
+    }
+
+    /** Runs a zoom or jump asked for by the settings panel. */
+    private fun moveView(change: (Double) -> Unit) {
+        if (view.widthPx == 0 || editor.active) return
+        stopCoasting()
+        val density = window?.screen?.scale ?: contentScaleFactor
+        change(density)
+        editor.noteZoom(view.zoom / density)
+        redraw()
+    }
+    private val port = object : EditorViewport {
+        override fun zoomBy(factor: Double) { if (!editor.zoomLocked) moveView { view.zoomAroundCenter(view.zoom * factor) } }
+        override fun fitAll() { if (!editor.zoomLocked) moveView(::showEverything) }
+        override fun showCanvasView(place: com.xnotes.core.infinite.Waypoint) = moveView { view.apply(place) }
+    }
+
     fun close() {
         stopCoasting()
         paneTouches.close()
         textInput.close(); input.close(); mapSession.close()
+        if (editor.viewport === port) editor.viewport = null
         if (editor.mapSession === mapSession) editor.mapSession = null
         if (doc.listener === geometry) doc.listener = null
         if (editor.invalidate === invalidateItems) {
@@ -211,6 +235,7 @@ internal class CanvasView(
         }
         updateSidebarCover()
         if (first) {
+            editor.viewport = port
             val live = editor.liveCanvasView
             val saved = doc.lastView
             when {
@@ -222,14 +247,9 @@ internal class CanvasView(
                     view.scrollX = live.originX; view.scrollY = live.originY; view.zoom = live.scale
                 }
                 saved != null -> view.apply(saved)
-                else -> {
-                    val extent = items.map { it.paintBounds() }.reduceOrNull(Rect::union)
-                    if (extent == null) view.centerOn(0.0, 0.0) else {
-                        view.fit(extent, minOf(view.widthPx, view.heightPx) * 0.08)
-                        view.zoom = minOf(view.zoom, 4.0 * density); view.centerOn(extent.centerX, extent.centerY)
-                    }
-                }
+                else -> showEverything(density)
             }
+            editor.noteZoom(view.zoom / density)
         }
         redraw()
     }

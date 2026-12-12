@@ -54,7 +54,7 @@ internal data class DropPosition(
 
 /** The shell works in window pixels, UIKit in points, and each page in its own drawing coordinates. */
 internal fun InkSpace.dropPosition(point: Offset, bounds: Screen, sidebar: Float): DropPosition? {
-    val clip = bounds.copy(right = bounds.right - sidebar)
+    val clip = bounds.copy(left = bounds.left + sidebar)
     if (!clip.contains(point) || !zoom.isFinite() || zoom <= 0 || density <= 0) return null
     val scale = zoom * density
     val relative = point - bounds.topLeft

@@ -42,8 +42,7 @@ import com.xnotes.iosapp.ui.theme.ToolbarSize
 
 internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, val tool: Tool? = null) {
     BACK("back", XnotesIcons.prev),
-    PAGES("pages", XnotesIcons.sidebar),
-    CONTENTS("contents", XnotesIcons.contents),
+    PAGES("side_panel", XnotesIcons.sidebar),
     LAYERS("layers", XnotesIcons.layers),
     // Writing group (aligned with Android ToolbarLayout)
     PEN(Tool.PEN, StrokeIcons.regular),
@@ -70,7 +69,6 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     REDO("redo", XnotesIcons.redo),
     SEARCH("search_in_doc", XnotesIcons.search),
     AI("ai_label", XnotesIcons.ai),
-    READING_MODE("reading_mode", XnotesIcons.bookOpen),
     DELETE("selection_delete", XnotesIcons.trash),
     CUT("selection_cut", XnotesIcons.cut),
     COPY("selection_copy", XnotesIcons.copy),
@@ -98,7 +96,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
         TEXT_BOX, INSERT_SPACE -> !canvas
         MARKUP -> !canvas && hasPdf
         MAP -> canvas
-        BACK, PAGES, CONTENTS, LAYERS, UNDO, REDO, SEARCH, AI, READING_MODE,
+        BACK, PAGES, LAYERS, UNDO, REDO, SEARCH, AI,
         DELETE, CUT, COPY, PASTE, DUPLICATE, CROP,
         HEADING, BOLD, ITALIC, UNDERLINE, STRIKE, LIST, LIST_ORDERED, LIST_CHECK, CODE, TABLE, SLASH, SETTINGS -> false
     }
@@ -133,16 +131,7 @@ internal fun EditorToolbar(
             if (editor.readOnly) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     if (editor.session.note != null) {
-                        val pagesShown = editor.panels.shown == Panel.PAGES
-                        ToolbarIcon(ToolbarButton.PAGES, palette, chosen = pagesShown) {
-                            editor.panels.shown = if (pagesShown) null else Panel.PAGES
-                        }
-                        if (editor.hasPdf) {
-                            val contentsShown = editor.panels.shown == Panel.CONTENTS
-                            ToolbarIcon(ToolbarButton.CONTENTS, palette, chosen = contentsShown) {
-                                editor.panels.shown = if (contentsShown) null else Panel.CONTENTS
-                            }
-                        }
+                        PanelActions(editor, palette)
                         ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open) {
                             if (editor.search.open) editor.search.close() else editor.search.show()
                         }
@@ -155,6 +144,7 @@ internal fun EditorToolbar(
                         style = titleStyle.copy(color = palette.secondary),
                     )
                 }
+                SettingsButton(editor, palette)
             } else {
                 val isCanvas = editor.session.canvas != null
                 val hasPdf = editor.hasPdf
@@ -187,11 +177,13 @@ internal fun EditorToolbar(
                     // Insert (paperclip)
                     ToolButton(editor, ToolbarButton.IMAGE, palette)
                     ToolbarSeparator(palette)
-                    if (editor.tool == Tool.TEXT) editor.textSurface?.formatButtons(palette) else InkSwatches(editor, palette)
-                    ToolbarSeparator(palette)
-                    ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
-                    ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
+                    InkSwatches(editor, palette)
                 }
+                // Clear of the scrolling tools, so they are in reach on every iPad width.
+                ToolbarSeparator(palette)
+                ToolbarIcon(ToolbarButton.UNDO, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
+                ToolbarIcon(ToolbarButton.REDO, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
+                ToolbarSeparator(palette)
                 if (!isCanvas) {
                     ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open, enabled = !editor.active) {
                         if (editor.search.open) editor.search.close() else editor.search.show()
@@ -199,11 +191,6 @@ internal fun EditorToolbar(
                 }
                 ToolbarIcon(ToolbarButton.AI, palette, chosen = editor.aiOpen, enabled = !editor.active) {
                     editor.showAi(!editor.aiOpen)
-                }
-                if (!isCanvas) {
-                    ToolbarIcon(ToolbarButton.READING_MODE, palette, chosen = false, enabled = !editor.active) {
-                        editor.toggleReadingMode()
-                    }
                 }
                 SettingsButton(editor, palette)
             }
@@ -228,7 +215,7 @@ private fun ToolGroup(
 }
 
 @Composable
-private fun ToolbarSeparator(palette: ToolbarPalette) {
+internal fun ToolbarSeparator(palette: ToolbarPalette) {
     Box(
         Modifier
             .padding(horizontal = Space.s4)

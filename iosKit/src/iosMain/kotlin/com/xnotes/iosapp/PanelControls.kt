@@ -9,14 +9,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
@@ -24,14 +25,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.xnotes.core.model.Page
-import com.xnotes.core.model.PageNumbering
 import com.xnotes.core.pdf.OutlineNode
 import com.xnotes.iosapp.ui.icons.XnotesIcons
+import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
@@ -44,21 +42,11 @@ import kotlinx.coroutines.*
 import okio.Path
 import okio.use
 
+/** One button for the whole side panel; a canvas shows it as its layers. */
 @Composable
 internal fun PanelActions(editor: InkEditor, palette: ToolbarPalette) {
-    for (panel in Panel.entries) {
-        if (panel == Panel.PAGES && editor.session.note == null) continue
-        if (panel == Panel.CONTENTS && !editor.hasPdf) continue
-        val shown = editor.panels.shown == panel
-        val button = when (panel) {
-            Panel.PAGES -> ToolbarButton.PAGES
-            Panel.CONTENTS -> ToolbarButton.CONTENTS
-            Panel.LAYERS -> ToolbarButton.LAYERS
-        }
-        ToolbarIcon(button, palette, chosen = shown, enabled = !editor.active) {
-            editor.panels.shown = if (shown) null else panel
-        }
-    }
+    ToolbarIcon(if (editor.session.note == null) ToolbarButton.LAYERS else ToolbarButton.PAGES, palette,
+        chosen = editor.panels.shown != null, enabled = !editor.active) { editor.panels.toggle() }
 }
 
 /** Keep the overlay independent of the drawing surface. Very narrow panes still need room to pan. */
@@ -84,73 +72,19 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
             ImageCropDialog(editor, img, palette) { editor.croppingImage = null }
         }
         val panel = editor.panels.shown ?: return@BoxWithConstraints
-        Column(Modifier.align(Alignment.CenterEnd).width(cover).fillMaxHeight().padding(vertical = if (editor.readingMode) ToolbarSize.bar + Space.s12 else Space.s2)
-            .background(if (dark) Color.Black else Color.White).border(Dp.Hairline, Color.Gray)
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-            .padding(Space.s12)) {
+        val floating = editor.readingMode
+        val shape = RoundedCornerShape(if (floating) MenuSize.corner else 0.dp)
+        Column(Modifier.align(Alignment.CenterStart).width(cover).fillMaxHeight()
+            .padding(vertical = if (floating) ToolbarSize.bar + Space.s12 else 0.dp)
+            .clip(shape).background(palette.menu)
+            .then(if (floating) Modifier.border(MenuSize.hairline, palette.border, shape) else Modifier.drawBehind {
+                val line = MenuSize.hairline.toPx()
+                drawRect(palette.border, Offset(size.width - line, 0f), Size(line, size.height))
+            })
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
             editor.revision
-            when (panel) {
-                Panel.PAGES -> PageSidebar(editor, dark, style, palette)
-                Panel.CONTENTS -> ContentsPanel(editor, style, palette)
-                Panel.LAYERS -> key(editor.panels.page) { LayerPanel(editor, style) }
-            }
+            SidePanel(editor, panel, dark, style, palette)
         }
-    }
-}
-
-@Composable
-internal fun PagePanel(editor: InkEditor, dark: Boolean, style: TextStyle, palette: ToolbarPalette) {
-    val panels = editor.panels; val doc = checkNotNull(editor.session.note)
-    val revision = editor.revision
-    val rows = remember(doc, revision) { doc.pages.toList() }
-    val page = panels.page?.takeIf(rows::contains) ?: rows.first()
-    val enabled = editor.canChangePanel
-    var deleting by remember(page, revision) { mutableStateOf(false) }
-    var confirmEnablePageIds by remember(page, revision) { mutableStateOf(false) }
-    val numbering = PageNumbering(rows.size, doc.bodyStartPage ?: 0)
-    val byBody = AppPreferences.preferBodyPageNumbers && numbering.hasBodyOffset
-    val currentIdx = rows.indexOf(page).coerceAtLeast(0)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        BasicText(
-            text("pages") + " · ${numbering.displayLabel(currentIdx, byBody)}/${numbering.displayTotal(currentIdx, byBody)}",
-            style = style,
-        )
-        Row {
-            PanelIconAction(text("map2_copy_page_link"), XnotesIcons.link, enabled, palette) {
-                copyOpenPageLink(editor, page) { confirmEnablePageIds = true }
-            }
-            if (!editor.effectiveReadOnly) {
-                PanelIconAction(text("rotate_left"), XnotesIcons.rotateLeft, enabled, palette) { panels.turnPage(-1) }
-                PanelIconAction(text("rotate_right"), XnotesIcons.rotateRight, enabled, palette) { panels.turnPage(1) }
-            }
-        }
-    }
-    if (confirmEnablePageIds) {
-        EnablePageIdsDialog(
-            palette = palette,
-            style = style,
-            onDismiss = { confirmEnablePageIds = false },
-            onConfirm = {
-                confirmEnablePageIds = false
-                val idx = rows.indexOf(page).coerceAtLeast(0)
-                editor.onRequestEnablePageIds?.invoke(idx)
-            },
-        )
-    }
-    if (!editor.effectiveReadOnly) {
-        Row {
-            Action("add_page", style, enabled = enabled) { panels.add(false) }
-            Action("duplicate", style, enabled = enabled) { panels.add(true) }
-            Action("delete", style, enabled = enabled && rows.size > 1) { deleting = true }
-        }
-    }
-    if (deleting) ConfirmDelete("delete_page_prompt", style, enabled, { deleting = false }) { panels.deletePage(page); deleting = false }
-    val painter = remember(doc, dark, revision) { PageImages(doc, dark) }
-    DisposableEffect(painter) { onDispose { painter.close() } }
-    val numbers = remember(rows) { rows.withIndex().associate { it.value to it.index } }
-    PanelList(rows, Page::uid, page, enabled, style, { text("page_label") + " ${numbering.displayLabel(numbers.getValue(it), byBody)}" }, panels::focus,
-        if (editor.effectiveReadOnly) null else panels::movePage) {
-        PageThumb(painter, numbers.getValue(it), style)
     }
 }
 
@@ -173,7 +107,7 @@ private class VisibleOutlineRow(
 )
 
 @Composable
-private fun ContentsPanel(editor: InkEditor, style: TextStyle, palette: ToolbarPalette) {
+internal fun ContentsPanel(editor: InkEditor, style: TextStyle, palette: ToolbarPalette) {
     val doc = editor.session.note ?: return
     val pdfFile = doc.pdfFile ?: return
     val revision = editor.revision
@@ -189,7 +123,6 @@ private fun ContentsPanel(editor: InkEditor, style: TextStyle, palette: ToolbarP
         }
     }
 
-    BasicText(text("contents"), Modifier.padding(bottom = Space.s8), style = style.copy(fontWeight = FontWeight.Medium))
     val loaded = roots
     if (loaded == null) {
         BasicText(text("loading"), Modifier.padding(vertical = Space.s12), style = style.copy(color = palette.secondary, fontSize = TextSize.bodyLarge))
@@ -287,49 +220,4 @@ private fun findActiveOutlineNode(roots: List<OutlineNode<PdfBookmark>>, pageInd
     }
     scan(roots)
     return best
-}
-
-@Composable
-private fun LayerPanel(editor: InkEditor, style: TextStyle) {
-    val panels = editor.panels; editor.revision
-    val layers = panels.layers; val rows = layers.entries.asReversed(); val active = rows.first { it.id == layers.activeId }
-    val enabled = editor.canChangePanel
-    var rename by remember(active.id) { mutableStateOf<String?>(null) }
-    var deleting by remember(active.id) { mutableStateOf(false) }
-    val layerName = { id: String -> val at = layers.entries.indexOfFirst { it.id == id }; layers.entries[at].name.ifBlank { text("layer_label") + " ${at + 1}" } }
-    BasicText(text("layers") + (panels.page?.let { " · " + text("page_label") + " ${editor.session.note!!.pages.indexOf(it) + 1}" } ?: ""), style = style)
-    Row {
-        Action("add_layer", style, enabled = enabled) { panels.edit { layers.create("") } }
-        Action("rename", style, enabled = enabled) { rename = layerName(active.id) }
-        Action("delete", style, enabled = enabled && rows.size > 1) { deleting = true }
-    }
-    val editedName = rename
-    if (editedName != null) {
-        BasicTextField(editedName, { rename = it }, Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).border(Dp.Hairline, style.color).padding(Space.s12),
-            enabled = enabled, singleLine = true, textStyle = style, cursorBrush = SolidColor(style.color))
-        Row {
-            Action("confirm", style, enabled = enabled) {
-                if (editedName.trim() != active.name) panels.edit { layers.update(active.id) { it.copy(name = editedName.trim()) } }
-                rename = null
-            }
-            Action("cancel", style) { rename = null }
-        }
-    }
-    if (deleting) ConfirmDelete("delete_layer_prompt", style, enabled, { deleting = false }) { panels.deleteLayer(active.id); deleting = false }
-    Row {
-        Action("layer_visible", style, chosen = active.visible, enabled = enabled) { panels.edit { layers.update(active.id) { it.copy(visible = !it.visible) } } }
-        Action("layer_locked", style, chosen = active.locked, enabled = enabled) { panels.edit { layers.update(active.id) { it.copy(locked = !it.locked) } } }
-        Action("thumbnails", style, chosen = panels.thumbnails) { panels.thumbnails = !panels.thumbnails }
-    }
-    PanelList(rows, { it.id }, active, enabled, style, {
-        listOfNotNull(layerName(it.id), text("hidden").takeUnless { _ -> it.visible }, text("layer_locked").takeIf { _ -> it.locked }).joinToString(" · ")
-    }, { panels.selectLayer(it.id) }, { from, to ->
-        panels.edit { layers.move(from.id, rows.indexOf(from) - rows.indexOf(to)) }
-    }) { layer -> if (panels.thumbnails) LayerThumb(editor, layer.id, style) }
-}
-
-@Composable
-private fun ConfirmDelete(prompt: String, style: TextStyle, enabled: Boolean, cancel: () -> Unit, confirm: () -> Unit) {
-    BasicText(text(prompt), style = style)
-    Row { Action("cancel", style, onPress = cancel); Action("confirm", style, enabled = enabled, onPress = confirm) }
 }

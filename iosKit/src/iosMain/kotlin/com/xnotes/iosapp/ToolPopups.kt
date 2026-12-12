@@ -60,14 +60,6 @@ import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
 import kotlin.math.roundToInt
 
-private val INSERT_SPACE_PAPERS: List<Rgba> = listOf(
-    Rgba(255, 255, 255),
-    Rgba(251, 248, 239),
-    Rgba(244, 244, 242),
-    Rgba(30, 30, 30),
-    Rgba(0, 0, 0),
-)
-
 /** A tool button: arms the tool, and a second tap on an armed tool with settings opens its popup, as on Android. */
 @Composable
 internal fun ToolButton(editor: InkEditor, button: ToolbarButton, palette: ToolbarPalette) {
@@ -95,16 +87,6 @@ internal fun ToolButton(editor: InkEditor, button: ToolbarButton, palette: Toolb
             }
         }
         if (popup != null && editor.popup == popup) ToolPopupCard(editor, popup, palette)
-    }
-}
-
-@Composable
-internal fun SettingsButton(editor: InkEditor, palette: ToolbarPalette) {
-    Box {
-        ToolbarIcon(ToolbarButton.SETTINGS, palette, chosen = editor.popup == ToolPopup.SETTINGS, enabled = !editor.active) {
-            editor.popup = if (editor.popup == ToolPopup.SETTINGS) null else ToolPopup.SETTINGS
-        }
-        if (editor.popup == ToolPopup.SETTINGS) ToolPopupCard(editor, ToolPopup.SETTINGS, palette)
     }
 }
 
@@ -149,7 +131,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
     val edge = with(LocalDensity.current) { MenuSize.edge.roundToPx() }
     val width = when (popup) {
-        ToolPopup.SETTINGS, ToolPopup.COLOR, ToolPopup.PEN -> 320.dp
+        ToolPopup.COLOR, ToolPopup.PEN -> 320.dp
         else -> MenuSize.popupWidth
     }
     Popup(
@@ -166,7 +148,6 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
         ) {
             val titleKey = when (popup) {
                 ToolPopup.COLOR -> "custom_color"
-                ToolPopup.SETTINGS -> "settings"
                 else -> popup.tool?.id ?: "settings"
             }
             BasicText(text(titleKey), Modifier.padding(vertical = Space.s4).semantics { heading() }, style = style.copy(fontWeight = FontWeight.Medium))
@@ -222,7 +203,7 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
                         }
                     }
                 }
-                ToolPopup.SETTINGS -> SettingsPopupSection(editor, palette, style)
+                ToolPopup.SETTINGS -> Unit // [SettingsButton] opens its own panel.
             }
         }
     }
@@ -500,249 +481,6 @@ private fun ChannelSlider(label: String, value: Int, palette: ToolbarPalette, st
 }
 
 @Composable
-private fun SettingsPopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    SwitchRow("finger_drawing", editor.finger, !editor.active, palette, style) { editor.toggleFinger() }
-    if (editor.session.canvas != null) {
-        Spacer(Modifier.height(Space.s8))
-        PopupRule(palette)
-        Spacer(Modifier.height(Space.s8))
-        SwitchRow("show_minimap", AppPreferences.minimap, true, palette, style) { AppPreferences.updateMinimap(!AppPreferences.minimap) }
-        CanvasBackgroundSection(editor, palette, style)
-        Spacer(Modifier.height(Space.s8))
-        ModeChip("map2_copy_canvas_link", false, palette, style) {
-            copyOpenCanvasLink(editor)
-            editor.popup = null
-        }
-    }
-    if (editor.session.note != null) {
-        SwitchRow("reading_mode", editor.readingMode, !editor.active && !editor.readOnly, palette, style) {
-            editor.popup = null
-            editor.toggleReadingMode()
-        }
-        Spacer(Modifier.height(Space.s8))
-        PopupRule(palette)
-        Spacer(Modifier.height(Space.s8))
-        PageJumpAndNumberingSection(editor, palette, style)
-        Spacer(Modifier.height(Space.s8))
-        PopupRule(palette)
-        Spacer(Modifier.height(Space.s8))
-        NotePaperAndTemplateSection(editor, palette, style)
-        if (editor.hasPdf) {
-            Spacer(Modifier.height(Space.s8))
-            PopupRule(palette)
-            Spacer(Modifier.height(Space.s8))
-            PdfFilterSection(editor, palette, style)
-        }
-        Spacer(Modifier.height(Space.s8))
-        PopupRule(palette)
-        Spacer(Modifier.height(Space.s8))
-        MarginsSection(editor, palette, style)
-    }
-}
-
-@Composable
-private fun PageJumpAndNumberingSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    val doc = checkNotNull(editor.session.note)
-    editor.revision
-    val page = editor.panels.page?.takeIf(doc.pages::contains) ?: doc.pages.first()
-    val currentIdx = doc.pages.indexOf(page).coerceAtLeast(0)
-    val numbering = PageNumbering(doc.pages.size, doc.bodyStartPage ?: 0)
-    val byBody = AppPreferences.preferBodyPageNumbers && numbering.hasBodyOffset
-    var input by remember(currentIdx) { mutableStateOf("") }
-    var invalid by remember(currentIdx) { mutableStateOf(false) }
-
-    BasicText(text("page_jump_title"), Modifier.padding(bottom = Space.s4).semantics { heading() }, style = style.copy(fontWeight = FontWeight.Medium))
-    if (numbering.hasBodyOffset) {
-        // Canonical left-to-right order: Absolute | Body (matches master commit 55295c50)
-        Row(Modifier.padding(vertical = Space.s4), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
-            ModeChip("page_mode_absolute", !AppPreferences.preferBodyPageNumbers, palette, style) {
-                AppPreferences.updatePreferBodyPageNumbers(false)
-            }
-            ModeChip("page_mode_body", AppPreferences.preferBodyPageNumbers, palette, style) {
-                AppPreferences.updatePreferBodyPageNumbers(true)
-            }
-        }
-    }
-    val rangeHint = numbering.validRangeLabel(byBody)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
-        val fieldShape = RoundedCornerShape(Space.s8)
-        Box(
-            Modifier.weight(1f).height(MenuSize.chipHeight).clip(fieldShape)
-                .background(palette.fill).border(MenuSize.hairline, palette.border, fieldShape)
-                .padding(horizontal = Space.s12),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (input.isEmpty()) BasicText(rangeHint, style = style.copy(color = palette.secondary, fontSize = TextSize.body))
-            BasicTextField(
-                value = input,
-                onValueChange = { input = it; invalid = false },
-                singleLine = true,
-                textStyle = style.copy(fontSize = TextSize.body),
-                cursorBrush = SolidColor(palette.text),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        ModeChip("page_jump_go", false, palette, style) {
-            val targetIdx = if (byBody) numbering.resolve(input) else numbering.resolveAbsolute(input)
-            if (targetIdx != null && targetIdx in doc.pages.indices) {
-                invalid = false
-                editor.panels.focus(doc.pages[targetIdx])
-                editor.popup = null
-            } else {
-                invalid = true
-            }
-        }
-    }
-    if (invalid) {
-        BasicText(text("page_jump_invalid"), Modifier.padding(bottom = Space.s4), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
-    }
-    Column(Modifier.fillMaxWidth().padding(top = Space.s4), verticalArrangement = Arrangement.spacedBy(Space.s6)) {
-        if (doc.bodyStartPage != currentIdx && currentIdx > 0) {
-            PopupActionRow(text("set_body_start_here"), palette, style) {
-                editor.panels.setBodyStartPage(currentIdx)
-                AppPreferences.updatePreferBodyPageNumbers(true)
-            }
-        }
-        if (doc.bodyStartPage != null) {
-            PopupActionRow(text("clear_body_start"), palette, style) {
-                editor.panels.setBodyStartPage(null)
-            }
-        }
-    }
-}
-
-@Composable
-private fun NotePaperAndTemplateSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    val doc = checkNotNull(editor.session.note)
-    editor.revision
-    var allPages by remember { mutableStateOf(true) }
-    val page = editor.panels.page?.takeIf(doc.pages::contains) ?: doc.pages.first()
-    val currentStyle = if (allPages) doc.style else page.style
-
-    BasicText(text("paper_and_template"), Modifier.padding(bottom = Space.s4).semantics { heading() }, style = style.copy(fontWeight = FontWeight.Medium))
-    Row(Modifier.padding(vertical = Space.s4), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
-        ModeChip("all_pages", allPages, palette, style) { allPages = true }
-        ModeChip("current_page", !allPages, palette, style) { allPages = false }
-    }
-    BasicText(text("paper_colour"), Modifier.padding(top = Space.s4, bottom = Space.s2), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
-        ModeChip("default_choice", currentStyle.pageColor == null, palette, style) {
-            editor.panels.setPageStyle(allPages) { it.copy(pageColor = null) }
-        }
-        INSERT_SPACE_PAPERS.forEach { paper ->
-            val chosen = currentStyle.pageColor == paper
-            Box(
-                Modifier.size(MinTouchTarget).clickable(role = Role.Button) {
-                    editor.panels.setPageStyle(allPages) { it.copy(pageColor = paper) }
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier.size(ToolbarSize.swatch)
-                        .then(if (chosen) Modifier.border(ToolbarSize.swatchRing, palette.text, CircleShape) else Modifier)
-                        .padding(Space.s4).clip(CircleShape).background(Color(paper.r, paper.g, paper.b))
-                        .border(MenuSize.hairline, palette.border, CircleShape),
-                )
-            }
-        }
-    }
-    BasicText(text("template_pattern"), Modifier.padding(top = Space.s4, bottom = Space.s2), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
-    val activeKey = currentStyle.template ?: PageTemplates.NONE
-    Row(Modifier.fillMaxWidth().padding(vertical = Space.s2), horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
-        ModeChip("pattern_none", activeKey == PageTemplates.NONE, palette, style) {
-            editor.panels.setPageStyle(allPages) { it.copy(template = PageTemplates.NONE) }
-        }
-        ModeChip("pattern_lines", activeKey == PagePattern.LINES.id, palette, style) {
-            editor.panels.setPageStyle(allPages) { it.copy(template = PagePattern.LINES.id) }
-        }
-    }
-    Row(Modifier.fillMaxWidth().padding(vertical = Space.s2), horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
-        ModeChip("pattern_dots", activeKey == PagePattern.DOTS.id, palette, style) {
-            editor.panels.setPageStyle(allPages) { it.copy(template = PagePattern.DOTS.id) }
-        }
-        ModeChip("pattern_grid", activeKey == PagePattern.GRID.id, palette, style) {
-            editor.panels.setPageStyle(allPages) { it.copy(template = PagePattern.GRID.id) }
-        }
-    }
-    if (activeKey != PageTemplates.NONE) {
-        val spacing = (currentStyle.spacing ?: PageStyle.DEFAULT_SPACING).coerceIn(PageStyle.MIN_SPACING, PageStyle.MAX_SPACING)
-        WidthSlider("pattern_spacing", spacing, PageStyle.MIN_SPACING..PageStyle.MAX_SPACING, palette, style) { next ->
-            editor.panels.setPageStyle(allPages) { it.copy(spacing = next.roundToInt().toDouble()) }
-        }
-    }
-}
-
-@Composable
-private fun PdfFilterSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    val active = AppPreferences.pdfFilterPreset
-    BasicText(text("pdf_color_filter"), Modifier.padding(bottom = Space.s4).semantics { heading() }, style = style.copy(fontWeight = FontWeight.Medium))
-    Row(Modifier.fillMaxWidth().padding(vertical = Space.s2), horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
-        ModeChip("pdf_filter_none", active == IosPreferencesState.PDF_FILTER_NONE, palette, style) {
-            AppPreferences.updatePdfFilterPreset(IosPreferencesState.PDF_FILTER_NONE)
-            editor.invalidate?.invoke()
-        }
-        ModeChip("pdf_filter_invert", active == IosPreferencesState.PDF_FILTER_DARK_INVERT, palette, style) {
-            AppPreferences.updatePdfFilterPreset(IosPreferencesState.PDF_FILTER_DARK_INVERT)
-            editor.invalidate?.invoke()
-        }
-        ModeChip("pdf_filter_sepia", active == IosPreferencesState.PDF_FILTER_SEPIA, palette, style) {
-            AppPreferences.updatePdfFilterPreset(IosPreferencesState.PDF_FILTER_SEPIA)
-            editor.invalidate?.invoke()
-        }
-    }
-}
-
-@Composable
-private fun CanvasBackgroundSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    val doc = checkNotNull(editor.session.canvas)
-    editor.revision
-    val bg = doc.background
-    BasicText(text("canvas_background"), Modifier.padding(bottom = Space.s4).semantics { heading() }, style = style.copy(fontWeight = FontWeight.Medium))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
-        ModeChip("default_choice", bg.paperColor == null, palette, style) {
-            editor.panels.setCanvasBackground { it.copy(paperColor = null) }
-        }
-        INSERT_SPACE_PAPERS.forEach { paper ->
-            val chosen = bg.paperColor == paper
-            Box(
-                Modifier.size(MinTouchTarget).clickable(role = Role.Button) {
-                    editor.panels.setCanvasBackground { it.copy(paperColor = paper) }
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier.size(ToolbarSize.swatch)
-                        .then(if (chosen) Modifier.border(ToolbarSize.swatchRing, palette.text, CircleShape) else Modifier)
-                        .padding(Space.s4).clip(CircleShape).background(Color(paper.r, paper.g, paper.b))
-                        .border(MenuSize.hairline, palette.border, CircleShape),
-                )
-            }
-        }
-    }
-    Row(Modifier.fillMaxWidth().padding(top = Space.s4), horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
-        ModeChip("pattern_none", bg.pattern == PagePattern.NONE, palette, style) {
-            editor.panels.setCanvasBackground { it.copy(pattern = PagePattern.NONE) }
-        }
-        ModeChip("pattern_lines", bg.pattern == PagePattern.LINES, palette, style) {
-            editor.panels.setCanvasBackground { it.copy(pattern = PagePattern.LINES) }
-        }
-    }
-    Row(Modifier.fillMaxWidth().padding(top = Space.s2), horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
-        ModeChip("pattern_dots", bg.pattern == PagePattern.DOTS, palette, style) {
-            editor.panels.setCanvasBackground { it.copy(pattern = PagePattern.DOTS) }
-        }
-        ModeChip("pattern_grid", bg.pattern == PagePattern.GRID, palette, style) {
-            editor.panels.setCanvasBackground { it.copy(pattern = PagePattern.GRID) }
-        }
-    }
-    if (bg.pattern != PagePattern.NONE) {
-        WidthSlider("pattern_spacing", bg.clampedSpacing, PageStyle.MIN_SPACING..PageStyle.MAX_SPACING, palette, style) { next ->
-            editor.panels.setCanvasBackground { it.copy(spacing = next.roundToInt().toDouble()) }
-        }
-    }
-}
-
-@Composable
 private fun PopupRule(palette: ToolbarPalette) {
     Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
 }
@@ -823,7 +561,7 @@ private fun InsertSpacePopupSection(editor: InkEditor, palette: ToolbarPalette, 
         Modifier.fillMaxWidth().padding(top = Space.s8, bottom = Space.s4),
         horizontalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
-        INSERT_SPACE_PAPERS.forEachIndexed { idx, paper ->
+        PAPERS.forEachIndexed { idx, paper ->
             val isChosen = chosenColor == paper
             val fill = Color(paper.r, paper.g, paper.b)
             Box(
@@ -841,91 +579,6 @@ private fun InsertSpacePopupSection(editor: InkEditor, palette: ToolbarPalette, 
             }
         }
     }
-}
-
-@Composable
-private fun MarginsSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    val doc = checkNotNull(editor.session.note)
-    editor.revision
-    var allPages by remember { mutableStateOf(true) }
-    val page = editor.panels.page?.takeIf(doc.pages::contains) ?: doc.pages.first()
-    val currentMargins = if (allPages) doc.margins else page.margins
-    val resolved = if (allPages) doc.margins else page.resolvedMargins(doc)
-
-    BasicText(text("title_margins"), Modifier.padding(bottom = Space.s4).semantics { heading() }, style = style.copy(fontWeight = FontWeight.Medium))
-    Row(Modifier.padding(vertical = Space.s4), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
-        ModeChip("all_pages", allPages, palette, style) { allPages = true }
-        ModeChip("current_page", !allPages, palette, style) { allPages = false }
-    }
-    val edges = listOf(
-        PageEdge.LEFT to "edge_left",
-        PageEdge.TOP to "edge_top",
-        PageEdge.RIGHT to "edge_right",
-        PageEdge.BOTTOM to "edge_bottom",
-    )
-    for ((edge, labelKey) in edges) {
-        val explicit = currentMargins.edge(edge)
-        val effective = ((resolved.edge(edge) ?: 0.0) * 100.0).roundToInt().coerceIn(0, 100)
-        val caption = text(labelKey) + "  $effective%" + if (!allPages && explicit == null) " · " + text("default_choice") else ""
-        Row(
-            Modifier.fillMaxWidth().padding(top = Space.s4),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            BasicText(caption, style = style.copy(fontSize = TextSize.body))
-            if (explicit != null) {
-                Box(
-                    Modifier.heightIn(min = MinTouchTarget).clickable(enabled = !editor.active, role = Role.Button) {
-                        editor.panels.setMargins(allPages, currentMargins.withEdge(edge, null))
-                    }.padding(horizontal = Space.s8),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(text("reset"), style = style.copy(color = palette.secondary, fontSize = TextSize.label))
-                }
-            }
-        }
-        MarginEdgeSlider(
-            name = text(labelKey),
-            percent = effective,
-            enabled = !editor.active,
-            palette = palette,
-            onCommit = { pct ->
-                val base = if (allPages) doc.margins else page.margins
-                editor.panels.setMargins(allPages, base.withEdge(edge, pct / 100.0))
-            },
-        )
-    }
-}
-
-@Composable
-private fun MarginEdgeSlider(
-    name: String,
-    percent: Int,
-    enabled: Boolean,
-    palette: ToolbarPalette,
-    onCommit: (Int) -> Unit,
-) {
-    var draggingPct by remember(percent) { mutableStateOf<Int?>(null) }
-    val shown = draggingPct ?: percent
-    val fraction = (shown / 100f).coerceIn(0f, 1f)
-    ElasticSliderTrack(
-        fraction = fraction,
-        trackColor = palette.fill,
-        activeColor = palette.text,
-        thumbColor = palette.text,
-        contentDesc = name,
-        stateDesc = "$shown%",
-        rangeInfo = ProgressBarRangeInfo(shown.toFloat(), 0f..100f, 99),
-        onSetProgress = { onCommit(it.roundToInt().coerceIn(0, 100)); true },
-        onDragFraction = { f -> draggingPct = (f * 100f).roundToInt().coerceIn(0, 100) },
-        onCommitFraction = { f ->
-            val final = (f * 100f).roundToInt().coerceIn(0, 100)
-            draggingPct = null
-            onCommit(final)
-        },
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-    )
 }
 
 @Composable
@@ -958,7 +611,7 @@ internal fun PercentSlider(
 }
 
 /** Opens under its anchor, kept [edge] inside the window. */
-private class BelowAnchor(private val edge: Int) : PopupPositionProvider {
+internal class BelowAnchor(private val edge: Int) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
         IntOffset(anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width - edge).coerceAtLeast(edge), anchorBounds.bottom)
 }

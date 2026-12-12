@@ -1,5 +1,6 @@
 package com.xnotes.iosapp
 
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,9 +44,11 @@ internal fun RulerOverlay(editor: InkEditor, palette: ToolbarPalette, cover: Dp)
     fun Pt.pixels() = Offset((x * density).toFloat(), (y * density).toFloat())
     val measurer = rememberTextMeasurer()
     val label = TextStyle(color = palette.text, fontSize = TextSize.label)
-    Box(Modifier.fillMaxSize().padding(end = cover).onSizeChanged {
-        guide.layout((it.width / density).toDouble(), (it.height / density).toDouble())
-    }) {
+    var area by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(guide, area, cover) {
+        guide.layout((area.width / density - cover.value).toDouble(), (area.height / density).toDouble(), cover.value.toDouble())
+    }
+    Box(Modifier.fillMaxSize().onSizeChanged { area = it }) {
         guide.revision
         if (!ruler.initialized) return@Box
         val center = ruler.center.pixels()

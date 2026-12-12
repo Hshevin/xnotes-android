@@ -1,5 +1,6 @@
 package com.xnotes.iosapp.home
 
+import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -117,10 +118,10 @@ internal fun HomeRail(state: HomeState, recoveries: Int, modifier: Modifier = Mo
             HomeIconButton(XnotesIcons.menu, text("expand_sidebar")) { state.toggleRail() }
         }
         Spacer(Modifier.height(Space.s8))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s16)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             top.forEachIndexed { i, d -> RailPill(d, state, dropFolder = if (i == 0) state.root else null) }
         }
-        Column(Modifier.fillMaxWidth().padding(vertical = Space.s16), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s16)) {
+        Column(Modifier.fillMaxWidth().padding(vertical = Space.s8), horizontalAlignment = Alignment.CenterHorizontally) {
             bottom.forEach { RailPill(it, state) }
         }
     }
@@ -165,15 +166,19 @@ private fun RailPill(d: Destination, state: HomeState, dropFolder: Path? = null)
     val hovered = dropFolder != null && LocalDrag.current.hoveredFolder == dropFolder
     val active = d.chosen || hovered
     Box(
-        Modifier.size(HomeSize.railPill, HomeSize.railPillHeight + Space.s12)
+        Modifier.size(HomeSize.railPill, MinTouchTarget)
             .then(if (dropFolder != null) Modifier.folderDropTarget(dropFolder) else Modifier)
-            .clip(RoundedCornerShape(50))
-            .background(if (active) p.selectionBackground else Color.Transparent)
             .clickable(role = Role.Button) { d.press(state) }
             .semantics { contentDescription = text(d.key); if (d.chosen) selected = true }
             .alpha(if (d.ready) 1f else 0.4f),
         contentAlignment = Alignment.Center,
-    ) { Icon(d.icon, if (active) p.selectionForeground else p.text, HomeSize.navIcon + 4.dp) }
+    ) {
+        Box(
+            Modifier.size(HomeSize.railPill, HomeSize.railPillHeight).clip(RoundedCornerShape(50))
+                .background(if (active) p.selectionBackground else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) { Icon(d.icon, if (active) p.selectionForeground else p.text, HomeSize.navIcon) }
+    }
 }
 
 /** How many items wait in Trash, for the sidebar's count. */

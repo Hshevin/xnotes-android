@@ -19,6 +19,7 @@ internal class RulerGuide {
     var zoom by mutableDoubleStateOf(1.0)
     var measured by mutableStateOf<Measurement?>(null)
     data class Measurement(val tip: Pt, val length: Double)
+    private var left = 0.0
     private var width = 0.0
     private var height = 0.0
     private val axes = AxisSnap()
@@ -41,17 +42,19 @@ internal class RulerGuide {
         revision++
     }
 
-    fun layout(w: Double, h: Double) {
+    /** The clear view is [w] by [h], starting [from] the left where the side panel ends. */
+    fun layout(w: Double, h: Double, from: Double = 0.0) {
         if (!visible || w <= 0 || h <= 0) return
-        if (w == width && h == height && band.initialized) return
+        if (w == width && h == height && from == left && band.initialized) return
+        left = from
         width = w
         height = h
-        if (!band.initialized) band.placeDefault(w, h, 1.0)
+        if (!band.initialized) { band.placeDefault(w, h, 1.0); band.center += Pt(left, 0.0) }
         clamp()
     }
 
     private fun clamp() {
-        band.clampCenter(0.0, 0.0, width, height)
+        band.clampCenter(left, 0.0, left + width, height)
         revision++
     }
 

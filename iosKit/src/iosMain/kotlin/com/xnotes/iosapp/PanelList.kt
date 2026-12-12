@@ -1,5 +1,6 @@
 package com.xnotes.iosapp
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -22,9 +23,9 @@ import com.xnotes.iosapp.ui.theme.Space
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun <T : Any> PanelList(rows: List<T>, keyOf: (T) -> Any, current: T, enabled: Boolean, style: TextStyle,
-                                 label: (T) -> String, select: (T) -> Unit, move: ((T, T) -> Unit)?, thumbnail: @Composable (T) -> Unit) {
-    val state = rememberLazyListState()
+internal fun <T : Any> PanelList(rows: List<T>, keyOf: (T) -> Any, current: T, enabled: Boolean, line: Color,
+                                 modifier: Modifier = Modifier, move: ((T, T) -> Unit)?, row: @Composable (T) -> Unit) {
+    val state = rememberLazyListState(rows.indexOf(current).coerceAtLeast(0))
     var moving by remember { mutableStateOf<Int?>(null) }
     var fingerY by remember { mutableFloatStateOf(0f) }
     fun at(y: Float) = state.layoutInfo.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset + it.size / 2 - y) }?.index
@@ -38,7 +39,7 @@ internal fun <T : Any> PanelList(rows: List<T>, keyOf: (T) -> Any, current: T, e
             delay(32)
         }
     }
-    LazyColumn(state = state, modifier = Modifier.fillMaxWidth().pointerInput(rows, enabled, move != null) {
+    LazyColumn(state = state, modifier = modifier.fillMaxWidth().pointerInput(rows, enabled, move != null) {
         if (!enabled || move == null) return@pointerInput
         try {
             detectDragGesturesAfterLongPress(onDragStart = { point -> fingerY = point.y; moving = at(fingerY) },
@@ -49,18 +50,13 @@ internal fun <T : Any> PanelList(rows: List<T>, keyOf: (T) -> Any, current: T, e
                 }) { change, _ -> change.consume(); fingerY = change.position.y }
         } finally { moving = null }
     }) {
-        itemsIndexed(rows, key = { _, row -> keyOf(row) }) { index, row ->
-            val chosen = row == current
-            val inverse = if (style.color == Color.Black) Color.White else Color.Black
-            Column {
-                if (target == index && moving != target) Spacer(Modifier.fillMaxWidth().height(Space.s4).background(style.color))
-                Row(Modifier.fillMaxWidth().background(if (chosen) style.color else inverse)
-                    .semantics { selected = chosen }.clickable(enabled = enabled, role = Role.Button) { select(row) }
-                    .heightIn(min = MinTouchTarget).padding(Space.s4), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.s12)) {
-                    thumbnail(row)
-                    BasicText(label(row), maxLines = 2, overflow = TextOverflow.Ellipsis, style = style.copy(color = if (chosen) inverse else style.color))
-                }
+        itemsIndexed(rows, key = { _, item -> keyOf(item) }) { index, item ->
+            Column(Modifier.graphicsLayer { alpha = if (moving == index) 0.35f else 1f }) {
+                // The page lands above a row it is dragged up to, and below one it is dragged down to.
+                val drops = target == index && moving != target
+                if (drops && index < (moving ?: 0)) Spacer(Modifier.fillMaxWidth().height(Space.s2).background(line))
+                row(item)
+                if (drops && index > (moving ?: 0)) Spacer(Modifier.fillMaxWidth().height(Space.s2).background(line))
             }
         }
     }

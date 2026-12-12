@@ -65,7 +65,13 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private set
     var preferBodyPageNumbers by mutableStateOf(loadBool(PREFER_BODY_PAGES, true))
         private set
-    var pdfFilterPreset by mutableStateOf(defaults.stringForKey(PDF_FILTER)?.takeIf { it in PDF_FILTERS } ?: PDF_FILTER_NONE)
+    /** Zoom limits in percent of the width fit, or null for none. */
+    var minZoom by mutableStateOf(loadLimit(MIN_ZOOM))
+        private set
+    var maxZoom by mutableStateOf(loadLimit(MAX_ZOOM))
+        private set
+    /** Tenths of a paper millimetre a second. */
+    var autoScrollSpeed by mutableStateOf(loadInt(AUTOSCROLL, DEFAULT_AUTOSCROLL).coerceIn(AUTOSCROLL_RANGE))
         private set
 
     fun updateFingerDrawing(on: Boolean) { fingerDrawing = on; defaults.setBool(on, FINGER) }
@@ -90,8 +96,16 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     fun updateSidebarColours(on: Boolean) { sidebarColours = on; defaults.setBool(on, SIDEBAR_COLOURS) }
     fun updateSidebarTrash(on: Boolean) { sidebarTrash = on; defaults.setBool(on, SIDEBAR_TRASH) }
     fun updatePreferBodyPageNumbers(on: Boolean) { preferBodyPageNumbers = on; defaults.setBool(on, PREFER_BODY_PAGES) }
-    fun updatePdfFilterPreset(preset: String) {
-        if (preset in PDF_FILTERS) { pdfFilterPreset = preset; defaults.setObject(preset, PDF_FILTER) }
+    /** A limit set past the other one moves the other along, so the range never turns inside out. */
+    fun updateZoomLimits(min: Int?, max: Int?, minMoved: Boolean) {
+        var low = min?.coerceIn(ZOOM_LIMITS); var high = max?.coerceIn(ZOOM_LIMITS)
+        if (low != null && high != null && low > high) { if (minMoved) high = low else low = high }
+        minZoom = low; maxZoom = high
+        saveLimit(MIN_ZOOM, low); saveLimit(MAX_ZOOM, high)
+    }
+    fun updateAutoScrollSpeed(tenths: Int) {
+        autoScrollSpeed = tenths.coerceIn(AUTOSCROLL_RANGE)
+        defaults.setInteger(autoScrollSpeed.toLong(), AUTOSCROLL)
     }
 
     fun reset() {
@@ -113,7 +127,9 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         updateSidebarColours(true)
         updateSidebarTrash(true)
         updatePreferBodyPageNumbers(true)
-        updatePdfFilterPreset(PDF_FILTER_NONE)
+        updateZoomLimits(null, null, minMoved = true)
+        updateAutoScrollSpeed(DEFAULT_AUTOSCROLL)
+        NoteViews(defaults).defaults = NoteView()
     }
 
     val doubleTapBinding: PencilBinding get() = bindingOf(doubleTapAction)
@@ -125,6 +141,9 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     private fun loadInt(key: String, fallback: Int): Int =
         if (defaults.objectForKey(key) == null) fallback else defaults.integerForKey(key).toInt()
 
+    private fun loadLimit(key: String): Int? = loadInt(key, 0).takeIf { it in ZOOM_LIMITS }
+    private fun saveLimit(key: String, value: Int?) = defaults.setInteger((value ?: 0).toLong(), key)
+
     private fun loadLayouts(): List<ExplorerLayout> {
         val raw = (defaults.stringArrayForKey(SWITCHER) ?: return ExplorerLayout.entries)
             .mapNotNull { (it as? String)?.let(ExplorerLayout::fromId) }
@@ -134,10 +153,9 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
     companion object {
         const val ACTION_SYSTEM = "system"
         const val ACTION_NONE = "none"
-        const val PDF_FILTER_NONE = "none"
-        const val PDF_FILTER_DARK_INVERT = "dark_invert"
-        const val PDF_FILTER_SEPIA = "sepia_warm"
-        val PDF_FILTERS = setOf(PDF_FILTER_NONE, PDF_FILTER_DARK_INVERT, PDF_FILTER_SEPIA)
+        val ZOOM_LIMITS = 20..1600
+        val AUTOSCROLL_RANGE = 1..100
+        private const val DEFAULT_AUTOSCROLL = 20
         const val TRASH_FOREVER = -1
         const val DEFAULT_TRASH_DAYS = 30
         val TRASH_CHOICES = setOf(0, 7, 30, TRASH_FOREVER)
@@ -182,7 +200,9 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private const val SIDEBAR_COLOURS = "home.sidebarColours"
         private const val SIDEBAR_TRASH = "home.sidebarTrash"
         private const val PREFER_BODY_PAGES = "note.preferBodyPageNumbers"
-        private const val PDF_FILTER = "note.pdfFilterPreset"
+        private const val MIN_ZOOM = "note.minZoom"
+        private const val MAX_ZOOM = "note.maxZoom"
+        private const val AUTOSCROLL = "note.autoScrollSpeed"
     }
 }
 

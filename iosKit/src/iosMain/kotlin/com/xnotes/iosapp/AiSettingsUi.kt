@@ -496,7 +496,7 @@ internal fun AiSettingsPreferencesRow(
             .widthIn(max = 640.dp)
             .heightIn(min = 56.dp)
             .clip(shape)
-            .background(hp.surface)
+            .background(hp.sheet)
             .border(HomeSize.hairline, hp.border, shape)
             .clickable(role = Role.Button) { open = true }
             .padding(horizontal = Space.s16, vertical = Space.s8),

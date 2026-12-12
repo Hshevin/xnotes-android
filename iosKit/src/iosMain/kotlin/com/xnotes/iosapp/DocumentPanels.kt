@@ -7,6 +7,8 @@ import com.xnotes.core.history.EditLayers
 import com.xnotes.core.history.ReshapePages
 import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.infinite.InfiniteDocument
+import com.xnotes.core.infinite.Waypoint
+import com.xnotes.core.template.TemplateCatalog
 import com.xnotes.core.model.*
 import com.xnotes.edit.PageOps
 import com.xnotes.map.MapStateCommand
@@ -14,7 +16,8 @@ import com.xnotes.map.rootsOnLayer
 import com.xnotes.map.withoutSubtrees
 import com.xnotes.platform.ios.CgTextMeasurer
 
-internal enum class Panel { PAGES, CONTENTS, LAYERS }
+/** The side panel's tabs, in order. A canvas has only its layers. */
+internal enum class Panel { PAGES, CONTENTS, BOOKMARKS, ANNOTATIONS, LAYERS }
 
 internal class ReshapeDocumentMargins(
     private val doc: Document,
@@ -73,9 +76,26 @@ internal class DocumentPanels(private val editor: InkEditor) {
     private val doc get() = editor.session.note
     private val canvas get() = editor.session.canvas
     var shown by mutableStateOf<Panel?>(null)
+    private var last = Panel.PAGES
+
+    fun tabs(): List<Panel> = if (doc == null) listOf(Panel.LAYERS) else Panel.entries.filter {
+        when (it) {
+            Panel.CONTENTS, Panel.ANNOTATIONS -> editor.hasPdf
+            Panel.LAYERS -> !editor.effectiveReadOnly
+            else -> true
+        }
+    }
+
+    /** The sidebar button: shut the panel, or bring it back on the tab it was left on. */
+    fun toggle() {
+        val now = shown
+        if (now != null) last = now
+        shown = if (now != null) null else tabs().let { if (last in it) last else it.first() }
+    }
+
     var page by mutableStateOf(doc?.pages?.firstOrNull())
     var scrollTo: ((Page) -> Unit)? = null
-    var thumbnails by mutableStateOf(true)
+    var layerPreview by mutableStateOf(LayerPreviewMode.CONTENT)
     val layers get() = page?.layers ?: checkNotNull(canvas).layers
 
     fun focus(target: Page) {
@@ -119,9 +139,9 @@ internal class DocumentPanels(private val editor: InkEditor) {
         }
     }
 
-    fun add(copy: Boolean) {
+    fun add(copy: Boolean, after: Page? = page) {
         val note = doc ?: return
-        val index = note.pages.indexOf(page)
+        val index = note.pages.indexOf(after)
         if (index < 0) return
         val added = editor.editPanel { if (copy) PageOps.duplicate(note, index, CgTextMeasurer) else PageOps.addAfter(note, index) }
         if (added) showPage(note.pages[index + 1])
@@ -140,11 +160,11 @@ internal class DocumentPanels(private val editor: InkEditor) {
         if (editor.editPanel { PageOps.move(note, note.pages.indexOf(from), note.pages.indexOf(to)) }) showPage(from)
     }
 
-    fun turnPage(turns: Int) {
+    fun turnPage(turns: Int, of: Page? = page) {
         val note = doc ?: return
         val q = PageTurn.normalize(turns)
         if (q == 0) return
-        val target = page?.takeIf(note.pages::contains) ?: note.pages.firstOrNull() ?: return
+        val target = of?.takeIf(note.pages::contains) ?: note.pages.firstOrNull() ?: return
         editor.editPanel {
             val before = PageShape.of(target)
             PageTurn.turn(target, note, q)
@@ -203,6 +223,34 @@ internal class DocumentPanels(private val editor: InkEditor) {
                 SetPageStyleCommand(target, before, after)
             }
         }
+    }
+
+    /** Put the template [key] on every page or the one in view; null there follows the note again. */
+    fun pickTemplate(allPages: Boolean, key: String?, memory: TemplateMemory, catalog: TemplateCatalog) {
+        val note = doc ?: return
+        if (!runCatching { catalog.embed(note, key) }.getOrDefault(false)) { editor.notice = text("template_unavailable"); return }
+        if (allPages) restyle(memory.pickForNote(note, key ?: PageTemplates.NONE))
+        else {
+            val target = page?.takeIf(note.pages::contains) ?: return
+            setPageStyle(false) { memory.pickForPage(note, target, key) }
+        }
+    }
+
+    fun resetStyle(memory: TemplateMemory) { doc?.let { restyle(memory.resetNote(it)) } }
+
+    /** The note's style together with the pages that follow it, undone as one. */
+    private fun restyle(change: TemplateMemory.NoteChange) {
+        val note = doc ?: return
+        val before = note.style
+        val pages = change.pages.filter { (page, style) -> page.style != style }.map { (page, style) -> SetPageStyleCommand(page, page.style, style) }
+        if (before == change.style && pages.isEmpty()) return
+        editor.editPanel { CompositeCommand(listOf(SetDocumentStyleCommand(note, before, change.style)) + pages).also { it.redo() } }
+    }
+
+    /** Saved views are places, not content: changing them saves the canvas but is not undone. */
+    fun changeViews(change: MutableList<Waypoint>.() -> Unit) {
+        val views = canvas?.waypoints ?: return
+        editor.editPanel { views.change(); null }
     }
 
     fun setCanvasBackground(mutate: (CanvasBackground) -> CanvasBackground) {

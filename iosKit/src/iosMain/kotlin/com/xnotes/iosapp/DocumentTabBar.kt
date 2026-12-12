@@ -65,7 +65,7 @@ internal fun DocumentTabBar(window: WindowWorkspace, palette: ToolbarPalette, st
     renaming?.let { file ->
         RenameDialog(file.path, { renaming = null }) { name, done -> window.renameTab(file, name, done) }
     }
-    Row(Modifier.fillMaxWidth().height(MinTouchTarget).background(palette.fill),
+    Row(Modifier.fillMaxWidth().height(MinTouchTarget).background(palette.strip),
         verticalAlignment = Alignment.CenterVertically) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
             val density = LocalDensity.current

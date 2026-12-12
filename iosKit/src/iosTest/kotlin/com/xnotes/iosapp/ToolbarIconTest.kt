@@ -23,8 +23,7 @@ class ToolbarIconTest {
     @Test fun everyButtonUsesItsExistingLabelAndAndroidIcon() {
         val expected = mapOf(
             "back" to XnotesIcons.prev,
-            "pages" to XnotesIcons.sidebar,
-            "contents" to XnotesIcons.contents,
+            "side_panel" to XnotesIcons.sidebar,
             "layers" to XnotesIcons.layers,
             "pen" to StrokeIcons.regular,
             "highlighter" to StrokeIcons.highlighter,
@@ -46,7 +45,6 @@ class ToolbarIconTest {
             "redo" to XnotesIcons.redo,
             "search_in_doc" to XnotesIcons.search,
             "ai_label" to XnotesIcons.ai,
-            "reading_mode" to XnotesIcons.bookOpen,
             "selection_delete" to XnotesIcons.trash,
             "selection_cut" to XnotesIcons.cut,
             "selection_copy" to XnotesIcons.copy,

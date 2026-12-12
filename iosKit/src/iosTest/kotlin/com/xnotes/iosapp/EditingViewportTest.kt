@@ -35,22 +35,73 @@ class EditingViewportTest {
 
     private fun TextSurface.caret() = target!!.let { assertNotNull(it.caret(it.input.selection.end)) }
 
-    @Test fun sidebarsExposeTheRightMarginWithoutResizingTheNativeSurface() = withEditor(LiteKind.NOTE) { editor ->
+    @Test fun sidebarsExposeTheLeftMarginWithoutResizingTheNativeSurface() = withEditor(LiteKind.NOTE) { editor ->
         val host = PagedView(editor, false) { fail("page rendering failed") }
         try {
             host.setFrame(CGRectMake(0.0, 0.0, 900.0, 900.0))
             host.layoutIfNeeded()
             val fit = host.zoomScale
-            for (panel in listOf(Panel.PAGES, Panel.CONTENTS, Panel.LAYERS, null)) {
+            for (panel in Panel.entries + null) {
                 editor.panels.shown = panel
                 host.configure(false)
                 host.layoutIfNeeded()
                 val cover = if (panel == null) 0.0 else 288.0
                 assertEquals(900.0, host.bounds.useContents { size.width })
-                assertEquals(cover, host.contentInset.useContents { right - left }, 0.001)
+                assertEquals(cover, host.contentInset.useContents { left - right }, 0.001)
                 assertEquals(fit * (900.0 - cover) / 900.0, host.zoomScale, 0.001)
             }
         } finally { host.close() }
+    }
+
+    @Test fun pairedPagesShareARowAndZoomControlsStayWithinTheLimits() = withEditor(LiteKind.NOTE) { editor ->
+        val note = editor.session.note!!
+        repeat(3) { editor.panels.add(false) }
+        assertEquals(listOf(0..1, 2..3), ViewingMode.DOUBLE.rows(4))
+        assertEquals(listOf(0..0, 1..2, 3..3), ViewingMode.COVER.rows(4))
+        val pairs = PagePlacement(note, mode = ViewingMode.DOUBLE).places
+        assertEquals(pairs[0].y, pairs[1].y)
+        assertTrue(pairs[0].right < pairs[1].x && pairs[2].y > pairs[0].bottom)
+        val cover = PagePlacement(note, mode = ViewingMode.COVER).places
+        assertEquals(cover[2].x, cover[0].x, 0.001)
+
+        val prefs = AppPreferences
+        val host = PagedView(editor, false) { fail("page rendering failed") }
+        try {
+            host.setFrame(CGRectMake(0.0, 0.0, 900.0, 700.0)); host.layoutIfNeeded()
+            val single = host.zoomScale
+            editor.panels.focus(note.pages[2])
+            editor.changeView(editor.view.copy(mode = ViewingMode.DOUBLE)); host.layoutIfNeeded()
+            assertTrue(host.zoomScale < single * 0.6)
+            assertSame(note.pages[2], editor.panels.page, "changing the layout keeps the page being read")
+            val port = assertNotNull(editor.viewport)
+            port.zoomBy(2.0); assertEquals(200, editor.zoomPercent)
+            port.fitWidth(); assertEquals(100, editor.zoomPercent)
+            port.fitAll()
+            val sheet = PagePlacement(note, mode = ViewingMode.DOUBLE).row(2)
+            assertTrue(sheet.h * host.zoomScale <= 700.0)
+            prefs.updateZoomLimits(null, 150, minMoved = false); host.configure(false)
+            port.zoomBy(8.0); assertEquals(150, editor.zoomPercent)
+            editor.zoomLocked = true
+            port.fitWidth(); assertEquals(150, editor.zoomPercent)
+        } finally { prefs.updateZoomLimits(null, null, minMoved = true); editor.resetView(); host.close() }
+    }
+
+    @Test fun autoScrollDriftsAtPaperSpeedAndStopsAtTheEnd() = withEditor(LiteKind.NOTE) { editor ->
+        val host = PagedView(editor, false) { fail("page rendering failed") }
+        val window = platform.UIKit.UIWindow(CGRectMake(0.0, 0.0, 900.0, 700.0))
+        fun run(seconds: Double) = platform.CoreFoundation.CFRunLoopRunInMode(platform.CoreFoundation.kCFRunLoopDefaultMode, seconds, false)
+        try {
+            host.setFrame(window.bounds); window.addSubview(host); window.setHidden(false); host.layoutIfNeeded()
+            val top = host.contentOffset.useContents { y }
+            editor.autoScroll = true; host.configure(false)
+            run(1.0)
+            val moved = host.contentOffset.useContents { y } - top
+            val pace = AppPreferences.autoScrollSpeed / 10.0 * editor.session.note!!.dpi / 25.4 * host.zoomScale
+            assertTrue(moved > pace * 0.5 && moved < pace * 1.5, "moved $moved at $pace a second")
+            host.setContentOffset(CGPointMake(0.0, host.contentSize.useContents { height } - 700.0))
+            run(0.3)
+            assertFalse(editor.autoScroll)
+        } finally { host.close(); window.setHidden(true) }
     }
 
     @Test fun canvasCenterUsesCurrentSidebarWidthOnFirstLayoutAndAfterResize() = withEditor(LiteKind.CANVAS) { editor ->
@@ -63,7 +114,7 @@ class EditingViewportTest {
                 assertNotNull(editor.centerCanvas).invoke(Pt.ZERO)
                 val viewport = assertNotNull(editor.liveCanvasView)
                 val centered = -viewport.originX * viewport.scale / host.contentScaleFactor
-                assertEquals((width - editor.sidebarCover(width)) / 2, centered, 0.01)
+                assertEquals((width + editor.sidebarCover(width)) / 2, centered, 0.01)
             }
             val keyboard = editor.textSurface!!.view
             val p = platform.CoreGraphics.CGPointMake(300.0, 250.0)

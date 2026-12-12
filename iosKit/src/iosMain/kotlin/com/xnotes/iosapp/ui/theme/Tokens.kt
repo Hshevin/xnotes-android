@@ -49,6 +49,16 @@ internal object ToolbarSize {
     val swatchRing = 2.dp
 }
 
+/** The side panel's tabs and page sheets, after Android's. */
+internal object PanelSize {
+    val tabs = 52.dp
+    val pillWidth = 52.dp
+    val pillHeight = 32.dp
+    val thumb = 150.dp
+    /** Pixels along a thumbnail's longer side: two to a point for an A4 sheet. */
+    const val THUMB_EDGE = 420
+}
+
 /** The selection's floating bar and the tool popups, after Android's menus. */
 internal object MenuSize {
     val button = MinTouchTarget

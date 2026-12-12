@@ -2,6 +2,9 @@
 
 package com.xnotes.iosapp
 
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -86,7 +89,7 @@ internal class PaneTouches(private val editor: InkEditor) : NSObject(), UIGestur
     }
 
     override fun gestureRecognizer(gestureRecognizer: UIGestureRecognizer, shouldReceiveTouch: UITouch): Boolean {
-        val count = taps.entries.firstOrNull { it.value === gestureRecognizer }?.key
+        val count = taps.entries.firstOrNull { it.value == gestureRecognizer }?.key
         if (count != null) {
             val action = AppPreferences.tap(count)
             return when (action) {
@@ -95,7 +98,7 @@ internal class PaneTouches(private val editor: InkEditor) : NSObject(), UIGestur
                 else -> !editor.effectiveReadOnly
             }
         }
-        down.removeAll { it === shouldReceiveTouch || it.phase == UITouchPhase.UITouchPhaseEnded || it.phase == UITouchPhase.UITouchPhaseCancelled }
+        down.removeAll { it == shouldReceiveTouch || it.phase == UITouchPhase.UITouchPhaseEnded || it.phase == UITouchPhase.UITouchPhaseCancelled }
         contacts.joined(down.size, shouldReceiveTouch.type == UITouchTypeDirect, editor.active)
         down.add(shouldReceiveTouch)
         onTouch()
@@ -119,7 +122,10 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
         return
     }
     if (editor.readingMode || window.hideTools) return
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(palette.menu).drawBehind {
+        val line = MenuSize.hairline.toPx()
+        drawRect(palette.border, Offset(0f, size.height - line), Size(size.width, line))
+    }) {
         val compact = maxWidth < MinTouchTarget * 14
         key(editor) {
             val name = editor.fileName

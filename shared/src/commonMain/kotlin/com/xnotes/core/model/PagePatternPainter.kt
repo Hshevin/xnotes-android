@@ -28,6 +28,8 @@ fun paintPagePattern(
     spacing: Double,
     bounds: Rect,
     region: Rect,
+    /** The thinnest line in content px, so a thumbnail's ruling stays visible. */
+    minLine: Double = 0.0,
 ) {
     if (pattern == PagePattern.NONE || spacing < 1.0 || color.a == 0) return
     val clip = intersect(bounds, region) ?: return
@@ -38,7 +40,7 @@ fun paintPagePattern(
     val translucent = color.a < 255
     if (translucent) r.saveLayerAlpha(clip, color.a / 255.0)
     val ink = if (translucent) color.copy(a = 255) else color
-    val pen = Pen(ink, width = PageStyle.LINE_THICKNESS, cosmetic = false)
+    val pen = Pen(ink, width = maxOf(PageStyle.LINE_THICKNESS, minLine), cosmetic = false)
     when (pattern) {
         PagePattern.LINES -> hLines(r, pen, spacing, bounds, clip)
         PagePattern.GRID -> {
@@ -51,7 +53,7 @@ fun paintPagePattern(
                 if (y > bounds.top) {
                     var x = first(clip.left, spacing)
                     while (x <= clip.right && x < bounds.right) {
-                        if (x > bounds.left) r.fillCircle(Pt(x, y), PageStyle.DOT_RADIUS, ink)
+                        if (x > bounds.left) r.fillCircle(Pt(x, y), maxOf(PageStyle.DOT_RADIUS, minLine * 0.75), ink)
                         x += spacing
                     }
                 }

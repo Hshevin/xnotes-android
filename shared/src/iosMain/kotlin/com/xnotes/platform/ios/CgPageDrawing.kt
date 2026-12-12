@@ -33,13 +33,14 @@ class CgPageDrawing(private val doc: Document, private val catalog: TemplateCata
             firstPage = if (pages.size > 1 && pages[0].cover) 1 else 0, addedPage = PageBox(width, height))
     }
 
-    fun paintTemplate(page: Page, renderer: Renderer, cover: Rect) {
+    /** [minLine] is the thinnest ruling in content px; thumbnails raise it so lines stay visible. */
+    fun paintTemplate(page: Page, renderer: Renderer, cover: Rect, minLine: Double = 0.0) {
         val key = page.resolvedTemplate(doc)
         if (key == PageTemplates.NONE) return
         val pattern = PagePattern.fromId(key)
         if (pattern != null) {
             val areas = if (page.pdfPage == null) listOf(cover) else Rooms.paper(cover, page.rooms, page.sourceWidth, page.sourceHeight)
-            for (paper in areas) paintPagePattern(renderer, pattern, page.resolvedPatternColor(doc), page.resolvedSpacing(doc) ?: PageStyle.DEFAULT_SPACING, paper, paper)
+            for (paper in areas) paintPagePattern(renderer, pattern, page.resolvedPatternColor(doc), page.resolvedSpacing(doc) ?: PageStyle.DEFAULT_SPACING, paper, paper, minLine)
             return
         }
         val entry = catalog?.entry(key)
@@ -49,7 +50,7 @@ class CgPageDrawing(private val doc: Document, private val catalog: TemplateCata
             text?.let(TemplateReader::read) ?: entry?.template ?: return
         }
         val pkg = embedded ?: entry?.file
-        PageTemplatePainter.paint(renderer, doc, page, template, cover, cover, layout) { src ->
+        PageTemplatePainter.paint(renderer, doc, page, template, cover, cover, layout, minLine) { src ->
             if (pkg == null) null else pictures.getOrPut(key to src) {
                 val file = assets.value / Uuids.random()
                 check(TemplatePackage.extract(pkg, src, file))

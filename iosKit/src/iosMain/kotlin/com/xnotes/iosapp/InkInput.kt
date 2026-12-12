@@ -62,7 +62,7 @@ internal class InkInput(
             touch
         }
         if (first.type == UITouchTypeDirect && rulerSecond == null) {
-            added.firstOrNull { it !== first && it.type == UITouchTypeDirect }?.let {
+            added.firstOrNull { it != first && it.type == UITouchTypeDirect }?.let {
                 if (guide.pair(first.viewPoint(), it.viewPoint(), it.millis())) rulerSecond = it
             }
         }

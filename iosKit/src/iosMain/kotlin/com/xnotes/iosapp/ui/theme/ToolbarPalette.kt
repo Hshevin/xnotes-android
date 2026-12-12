@@ -12,6 +12,12 @@ internal class ToolbarPalette private constructor(
     val border: Color,
     val text: Color,
     val fill: Color,
+    /** A button raised off a [fill] card. */
+    val raised: Color,
+    /** Behind the pages: white in light, where a hairline marks each sheet, and dark grey round black paper. */
+    val desk: Color,
+    /** The tab strip above the white (or black) toolbar. */
+    val strip: Color,
 ) {
     fun tint(selected: Boolean, enabled: Boolean): Color = when {
         !enabled -> disabled
@@ -20,11 +26,17 @@ internal class ToolbarPalette private constructor(
     }
 
     companion object {
-        // Android monochrome tones: 62% and 38% foreground for icons, 14%/30% hairlines, 6%/18% fills.
-        private val light = ToolbarPalette(Color.Black, Color.White, Color(0xFF616161), Color(0xFF9E9E9E),
-            Color.White, Color(0xFFDBDBDB), Color.Black, Color(0xFFF0F0F0))
-        private val dark = ToolbarPalette(Color.White, Color.Black, Color(0xFF9E9E9E), Color(0xFF616161),
-            Color.Black, Color(0xFF4D4D4D), Color.White, Color(0xFF2E2E2E))
+        // Android monochrome tones: 62% and 38% foreground for icons, 14%/30% hairlines, 6%/18% fills, 10%/26% raised, 4%/12% strip.
+        private val light = ToolbarPalette(
+            selectionBackground = Color.Black, selectionForeground = Color.White, secondary = Color(0xFF616161), disabled = Color(0xFF9E9E9E),
+            menu = Color.White, border = Color(0xFFDBDBDB), text = Color.Black, fill = Color(0xFFF0F0F0),
+            raised = Color(0xFFE6E6E6), desk = Color.White, strip = Color(0xFFF5F5F5),
+        )
+        private val dark = ToolbarPalette(
+            selectionBackground = Color.White, selectionForeground = Color.Black, secondary = Color(0xFF9E9E9E), disabled = Color(0xFF616161),
+            menu = Color.Black, border = Color(0xFF4D4D4D), text = Color.White, fill = Color(0xFF2E2E2E),
+            raised = Color(0xFF424242), desk = Color(0xFF1F1F1F), strip = Color(0xFF1F1F1F),
+        )
         fun forTheme(dark: Boolean): ToolbarPalette = if (dark) this.dark else light
     }
 }

@@ -225,7 +225,7 @@ internal fun PreferencesPane(state: HomeState) {
 private fun PrefCard(content: @Composable ColumnScope.() -> Unit) {
     val p = LocalHome.current
     val shape = RoundedCornerShape(HomeSize.tileCorner)
-    Column(Modifier.fillMaxWidth().widthIn(max = 640.dp).clip(shape).background(p.surface).border(HomeSize.hairline, p.border, shape), content = content)
+    Column(Modifier.fillMaxWidth().widthIn(max = 640.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape), content = content)
 }
 
 @Composable

@@ -7,6 +7,7 @@ import com.xnotes.core.pal.NightInk
 import com.xnotes.iosapp.PageImages
 import com.xnotes.iosapp.PanelMapScene
 import com.xnotes.iosapp.bitmap
+import com.xnotes.iosapp.noteViews
 import com.xnotes.iosapp.black
 import com.xnotes.iosapp.store
 import com.xnotes.iosapp.white
@@ -31,7 +32,12 @@ internal object HomeThumbs {
     // PDFium and the document reader are not shared between threads; one reader keeps them serial.
     private val reader = Mutex()
 
-    private fun key(entry: IosDocumentEntry, dark: Boolean) = "${entry.path}|${entry.modifiedAtMillis}|$dark"
+    private var filters by mutableIntStateOf(0)
+
+    /** A note's PDF filter changed, which its file knows nothing of. */
+    fun refilter() { filters++; previews.clear() }
+
+    private fun key(entry: IosDocumentEntry, dark: Boolean) = "${entry.path}|${entry.modifiedAtMillis}|$dark|$filters"
 
     fun cached(entry: IosDocumentEntry, dark: Boolean): DocPreview? = previews[key(entry, dark)]
 
@@ -50,7 +56,7 @@ internal object HomeThumbs {
         return opened.session.use { session ->
             runCatching {
                 session.note?.let { doc ->
-                    PageImages(doc, dark).use { images -> DocPreview(images.page(0, EDGE).bitmap(), doc.pages.size, doc.pdfFile != null) }
+                    PageImages(doc, dark, filterProvider = { noteViews.load(session.documentId).pdfFilter }, thumbnail = true).use { images -> DocPreview(images.page(0, EDGE).bitmap(), doc.pages.size, doc.pdfFile != null) }
                 } ?: session.canvas?.let { canvas ->
                     val paper = canvas.background.paperColor ?: if (dark) black else white
                     val night = NightInk.enabled(dark, paper)

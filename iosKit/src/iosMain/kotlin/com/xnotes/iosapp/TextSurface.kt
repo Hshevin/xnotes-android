@@ -2,6 +2,8 @@
 
 package com.xnotes.iosapp
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -125,7 +127,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
                 else -> 0.0
             }
         }
-        val dx = delta(caret.left, caret.right, 0.0, bounds.w - editor.sidebarCover(bounds.w))
+        val dx = delta(caret.left, caret.right, editor.sidebarCover(bounds.w), bounds.w)
         val unoccluded = caret.translate(-dx, -delta(caret.top, caret.bottom, 0.0, bounds.h))
         var top = 0.0; var bottom = bounds.h
         val cover = keyboardCover
@@ -256,18 +258,31 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         current.input.marked?.let { current.rects(it).forEach { mark -> paint(mark, 2) } }
     }
 
-    @Composable fun formatButtons(palette: ToolbarPalette) {
+    /** Android's strip of text controls along the foot of the page, in its order. */
+    @Composable fun FormatBar(palette: ToolbarPalette) {
         if (images == null) return
-        ToolbarIcon(ToolbarButton.HEADING, palette, chosen = headingLevel > 0, enabled = editing) { format("heading") }
+        Column(Modifier.fillMaxWidth().background(palette.menu)) {
+            Spacer(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { FormatButtons(palette) }
+            }
+        }
+    }
+
+    @Composable private fun FormatButtons(palette: ToolbarPalette) {
+        ToolbarIcon(ToolbarButton.LIST_CHECK, palette, chosen = listKind == ListKind.CHECK, enabled = editing) { format("check") }
+        ToolbarSeparator(palette)
         ToolbarIcon(ToolbarButton.BOLD, palette, chosen = bold, enabled = editing) { format("bold") }
         ToolbarIcon(ToolbarButton.ITALIC, palette, chosen = italic, enabled = editing) { format("italic") }
         ToolbarIcon(ToolbarButton.UNDERLINE, palette, chosen = underline, enabled = editing) { format("underline") }
         ToolbarIcon(ToolbarButton.STRIKE, palette, chosen = strike, enabled = editing) { format("strike") }
-        ToolbarIcon(ToolbarButton.LIST, palette, chosen = listKind == ListKind.BULLET, enabled = editing) { format("list") }
+        ToolbarSeparator(palette)
+        ToolbarIcon(ToolbarButton.HEADING, palette, chosen = headingLevel > 0, enabled = editing) { format("heading") }
         ToolbarIcon(ToolbarButton.LIST_ORDERED, palette, chosen = listKind == ListKind.ORDERED, enabled = editing) { format("ordered") }
-        ToolbarIcon(ToolbarButton.LIST_CHECK, palette, chosen = listKind == ListKind.CHECK, enabled = editing) { format("check") }
+        ToolbarIcon(ToolbarButton.LIST, palette, chosen = listKind == ListKind.BULLET, enabled = editing) { format("list") }
         ToolbarIcon(ToolbarButton.CODE, palette, chosen = inlineCode, enabled = editing) { format("code") }
         ToolbarIcon(ToolbarButton.TABLE, palette, chosen = false, enabled = editing) { format("table") }
+        ToolbarSeparator(palette)
         Box {
             ToolbarIcon(ToolbarButton.SLASH, palette, chosen = slashMenuOpen, enabled = editing) { slashMenuOpen = !slashMenuOpen }
             if (slashMenuOpen && editing) {

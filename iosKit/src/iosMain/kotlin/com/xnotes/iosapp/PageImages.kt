@@ -24,24 +24,20 @@ internal val white = Rgba(255, 255, 255)
 internal fun pageNightInk(dark: Boolean, paper: Rgba, pdf: Boolean, filter: IosPdfColorFilter): Boolean =
     if (pdf) filter.lightensBlack else NightInk.enabled(dark, paper)
 
-internal fun resolvedPdfColorFilter(preset: String = AppPreferences.pdfFilterPreset): IosPdfColorFilter = when (preset) {
-    IosPreferencesState.PDF_FILTER_DARK_INVERT -> IosPdfColorFilter.DARK_INVERT
-    IosPreferencesState.PDF_FILTER_SEPIA -> IosPdfColorFilter.SEPIA_WARM
-    else -> IosPdfColorFilter.NONE
-}
-
 /** Render the new-note form's selected sheet with the same paper and templates as an opened note. */
 fun previewNotePage(setup: LiteNoteSetup, catalog: TemplateCatalog, cover: Boolean, edge: Int, dark: Boolean): UIImage {
     val doc = setup.newDocument { _, _ -> }
     val index = if (!cover && setup.cover != null) 1 else 0
-    return PageImages(doc, dark, catalog).use { it.page(index, edge) }
+    return PageImages(doc, dark, catalog, thumbnail = true).use { it.page(index, edge) }
 }
 
 internal class PageImages(
     private val doc: Document,
     private val dark: Boolean,
     catalog: TemplateCatalog? = null,
-    private val filterProvider: () -> IosPdfColorFilter = { resolvedPdfColorFilter() },
+    private val filterProvider: () -> IosPdfColorFilter = { IosPdfColorFilter.NONE },
+    /** Small pictures keep their ruling at least one pixel wide. */
+    private val thumbnail: Boolean = false,
 ) : AutoCloseable {
     private val lock = NSRecursiveLock()
     private inline fun <R> NSRecursiveLock.locked(block: () -> R): R {
@@ -139,7 +135,7 @@ internal class PageImages(
                 items.forEach { it.paint(renderer) }; return@locked surface.image()
             }
             paintPaperStrips(raw, page.paperStrips(doc, paper))
-            drawing.paintTemplate(page, renderer, cover)
+            drawing.paintTemplate(page, renderer, cover, if (thumbnail) 1.0 / scale else 0.0)
             val pdfIndex = page.pdfPage
             if (pdfIndex != null) {
                 val source = checkNotNull(openPdfLocked())
@@ -185,7 +181,7 @@ internal class PageImages(
             renderer.scale(spec.pixelWidth / clip.w, spec.pixelHeight / clip.h)
             renderer.translate(-clip.x, -clip.y)
             paintPaperStrips(raw, page.paperStrips(doc, paper))
-            drawing.paintTemplate(page, renderer, cover)
+            drawing.paintTemplate(page, renderer, cover, if (thumbnail) 1.0 / scale else 0.0)
             val pdfIndex = page.pdfPage
             if (pdfIndex != null) {
                 val source = checkNotNull(openPdfLocked())

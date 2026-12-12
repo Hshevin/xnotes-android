@@ -1,6 +1,9 @@
 @file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 package com.xnotes.iosapp
 
+import com.xnotes.platform.ios.paperRect
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,32 +34,26 @@ internal fun UIImage.bitmap(): ImageBitmap {
     return org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
 }
 
-@Composable
-internal fun PageThumb(images: PageImages, index: Int, style: TextStyle) {
-    val result by produceState<Result<ImageBitmap>?>(null, images, index) { value = runCatching { images.page(index, 128).bitmap() } }
-    Thumb(result, style)
-}
-
 private val thumbnailWorkers = Semaphore(2)
 
 @Composable
-internal fun LayerThumb(editor: InkEditor, id: String, style: TextStyle) {
+internal fun LayerThumb(editor: InkEditor, id: String, mode: LayerPreviewMode, style: TextStyle) {
     val page = editor.panels.page
-    val result by produceState<Result<ImageBitmap>?>(null, page, id, editor.revision) {
-        value = null
+    val result by produceState<Result<ImageBitmap>?>(null, page, id, editor.revision, mode) {
         delay(120)
         thumbnailWorkers.withPermit {
             if (!editor.tryAttachSurface()) return@withPermit
             try {
                 val model = editor.session.canvas
                 val members = (page?.items ?: checkNotNull(model).items).filter { (it.layerId ?: DrawingLayers.DEFAULT) == id }.deepCopyAll(CgTextMeasurer)
+                val sheet = page?.let { it.paperRect(checkNotNull(editor.session.note)) }
                 val state = model?.map?.state
                 val folds = model?.map?.collapsed.orEmpty().toSet()
                 val ids = model?.layers?.entries.orEmpty().map { it.id }
                 value = withContext(Dispatchers.Default) {
                     val mapItems = if (state != null && state.nodes.isNotEmpty()) PanelMapScene(false).update(state, folds, ids, false).filter { it.layerId == id } else emptyList()
                     val items = members + mapItems
-                    val frame = requireNotNull(LayerPreview(items).frameFor(id, LayerPreviewMode.CONTENT))
+                    val frame = requireNotNull(LayerPreview(items, sheet).frameFor(id, mode))
                     val surface = CgSurfaceFactory.create(128, 128)
                     try {
                         surface.fill(Rgba(0, 0, 0, 0))
@@ -77,7 +74,7 @@ internal fun LayerThumb(editor: InkEditor, id: String, style: TextStyle) {
 
 @Composable
 private fun Thumb(result: Result<ImageBitmap>?, style: TextStyle) {
-    Box(Modifier.size(Space.thumbnail).background(Color.LightGray).border(Dp.Hairline, Color.Gray), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(Space.thumbnail).clip(RoundedCornerShape(Space.s4)).background(Color.White).border(Dp.Hairline, Color.Gray, RoundedCornerShape(Space.s4)), contentAlignment = Alignment.Center) {
         result?.getOrNull()?.let { Image(it, null, Modifier.fillMaxSize()) }
         if (result?.isFailure == true) BasicText(text("preview_failed"), style = style.copy(color = Color.Black))
     }

@@ -1,5 +1,8 @@
 package com.xnotes.iosapp
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -105,7 +108,13 @@ private fun DocumentsHome(sceneId: String) {
         LocalWorkspace provides window,
     ) {
         TrayPreferences(window)
-        BoxWithConstraints(Modifier.fillMaxSize().tabShortcuts(window).background(palette.fill).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        // The status bar takes the colour of what lies under it, the foot that of the page's surroundings.
+        val top = WindowInsets.safeDrawing.getTop(LocalDensity.current).toFloat()
+        val head = if (window.showTabs || window.showTray) palette.strip else if (window.focused.editor != null) palette.menu else palette.desk
+        BoxWithConstraints(Modifier.fillMaxSize().tabShortcuts(window).drawBehind {
+            drawRect(palette.desk)
+            drawRect(head, size = Size(size.width, top))
+        }.windowInsetsPadding(WindowInsets.safeDrawing)) {
             val tabDrag = remember(window) { TabDragState() }
             Column(Modifier.fillMaxSize()) {
                 window.importing?.let {
@@ -113,7 +122,7 @@ private fun DocumentsHome(sceneId: String) {
                 }
                 if (window.showTabs) DocumentTabBar(window, palette, tabDrag, this@BoxWithConstraints.maxWidth)
                 else if (window.showTray) {
-                    Row(Modifier.fillMaxWidth().height(MinTouchTarget), horizontalArrangement = Arrangement.End,
+                    Row(Modifier.fillMaxWidth().height(MinTouchTarget).background(palette.strip), horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically) {
                         TrayControls(window, palette, this@BoxWithConstraints.maxWidth - MinTouchTarget)
                     }
@@ -206,7 +215,8 @@ private fun ColumnScope.Viewer(
                     properties = UIKitInteropProperties(interactionMode = UIKitInteropInteractionMode.NonCooperative),
                     update = { view ->
                         model.readingMode; model.tool; model.zoomLocked; model.replacing
-                        AppPreferences.minimap; AppPreferences.momentum; model.ruler.visible
+                        AppPreferences.minimap; AppPreferences.momentum; AppPreferences.minZoom; AppPreferences.maxZoom
+                        model.view; model.autoScroll; model.ruler.visible
                         when (view) {
                             is CanvasView -> view.configure(model.finger)
                             is PagedView -> view.configure(model.finger)
@@ -232,6 +242,7 @@ private fun ColumnScope.Viewer(
             back = { if (!window.busy) model.save(back = true) },
         )
     }
+    if (model.tool == com.xnotes.core.tools.Tool.TEXT && !model.effectiveReadOnly) model.textSurface?.FormatBar(palette)
 }
 
 @Composable

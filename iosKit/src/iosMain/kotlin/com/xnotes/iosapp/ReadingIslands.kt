@@ -164,7 +164,7 @@ internal fun ReadingIslandsOverlay(
                 .fillMaxWidth()
                 .padding(top = Space.s12, start = Space.s12, end = Space.s12),
         ) {
-            // Top-left island: Back, optional Back to map, Pages, optional PDF Contents, Search.
+            // Top-left island: Back, optional Back to map, side panel, Search.
             ReadingIsland(palette, Modifier.layoutId(ISLAND_START)) {
                 ToolbarIcon(ToolbarButton.BACK, palette, onClick = back)
                 if (backToMap != null) {
@@ -177,16 +177,7 @@ internal fun ReadingIslandsOverlay(
                         onClick = backToMap,
                     )
                 }
-                val pagesShown = editor.panels.shown == Panel.PAGES
-                ToolbarIcon(ToolbarButton.PAGES, palette, chosen = pagesShown) {
-                    editor.panels.shown = if (pagesShown) null else Panel.PAGES
-                }
-                if (editor.hasPdf) {
-                    val contentsShown = editor.panels.shown == Panel.CONTENTS
-                    ToolbarIcon(ToolbarButton.CONTENTS, palette, chosen = contentsShown) {
-                        editor.panels.shown = if (contentsShown) null else Panel.CONTENTS
-                    }
-                }
+                PanelActions(editor, palette)
                 ToolbarIcon(ToolbarButton.SEARCH, palette, chosen = editor.search.open) {
                     if (editor.search.open) editor.search.close() else editor.search.show()
                 }

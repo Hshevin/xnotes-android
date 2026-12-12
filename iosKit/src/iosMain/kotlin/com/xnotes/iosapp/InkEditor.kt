@@ -130,8 +130,8 @@ internal class InkEditor(
         if (!readingMode) {
             if (!preparePanelChange()) return
             popup = null
-            if (panels.shown == Panel.LAYERS) panels.shown = null
             readingMode = true
+            if (panels.shown == Panel.LAYERS) panels.shown = null
         } else {
             readingMode = false
         }
@@ -176,11 +176,38 @@ internal class InkEditor(
 
     var zoomLocked by mutableStateOf(false)
     var zoomPercent by mutableIntStateOf(100); private set
+    /** The open surface's own zooming, scrolling and fitting; null until one is on screen. */
+    var viewport by mutableStateOf<EditorViewport?>(null)
+    var autoScroll by mutableStateOf(false)
+
+    var view by mutableStateOf(noteViews.load(session.documentId)); private set
+    fun changeView(next: NoteView) {
+        if (next == view) return
+        noteViews.save(session.documentId, view, next)
+        showView(next)
+    }
+    fun resetView() {
+        noteViews.reset(session.documentId)
+        showView(noteViews.defaults)
+    }
+    /** The shown view just became the default, so this note goes back to following it. */
+    fun defaultsChanged() = resetView()
+    private fun showView(next: NoteView) {
+        if (next.pdfFilter != view.pdfFilter) com.xnotes.iosapp.home.HomeThumbs.refilter()
+        view = next
+        invalidate?.invoke()
+    }
     var zoomTick by mutableIntStateOf(0); private set
 
     fun showZoom(ratio: Double) {
-        zoomPercent = kotlin.math.round(ratio * 100).toInt().coerceAtLeast(1)
+        noteZoom(ratio)
         zoomTick++
+    }
+
+    /** Takes the percentage without bringing up the pill over the page. */
+    fun noteZoom(ratio: Double) {
+        val percent = kotlin.math.round(ratio * 100).toInt().coerceAtLeast(1)
+        if (percent != zoomPercent) zoomPercent = percent
     }
 
     val panels = DocumentPanels(this)

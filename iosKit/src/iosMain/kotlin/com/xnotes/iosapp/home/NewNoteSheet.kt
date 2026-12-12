@@ -1,6 +1,7 @@
 @file:OptIn(
     androidx.compose.foundation.ExperimentalFoundationApi::class,
     androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+    androidx.compose.ui.ExperimentalComposeUiApi::class,
     kotlinx.cinterop.ExperimentalForeignApi::class,
 )
 
@@ -289,7 +290,7 @@ internal fun NewNoteDialog(
         }
     }
 
-    Dialog(onDismissRequest = { if (!busy && !importing) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (!busy && !importing) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false)) {
         BoxWithConstraints(
             Modifier.fillMaxSize().background(p.backdrop).windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
@@ -533,7 +534,7 @@ private fun DashedSheet(w: Dp, h: Dp, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun RenderedSheet(
+internal fun RenderedSheet(
     setup: LiteNoteSetup,
     catalog: TemplateCatalog,
     cover: Boolean,
@@ -702,7 +703,7 @@ private fun CustomizeCard(
 }
 
 @Composable
-private fun ParamControl(param: TemplateParam, settings: TemplateSettings, onChange: (TemplateSettings) -> Unit) {
+internal fun ParamControl(param: TemplateParam, settings: TemplateSettings, onChange: (TemplateSettings) -> Unit) {
     val p = LocalHome.current
     val title = param.label?.ifBlank { null } ?: param.name
     when (param.type) {
@@ -930,7 +931,7 @@ private fun ColumnScope.TemplateGalleryGrid(
 }
 
 @Composable
-private fun TemplateGalleryTile(
+internal fun TemplateGalleryTile(
     label: String,
     chosen: Boolean,
     aspect: Float,
