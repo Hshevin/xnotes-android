@@ -32,6 +32,14 @@ internal object PagePdf {
             }
         }
 
+    /** The first note keeps its entire PDF, even when no later PDF needs joining. */
+    fun checkBase(file: Path, indices: List<Int>, checkActive: () -> Unit) = autoreleasepool {
+        checkActive()
+        val input = open(file)
+        val pages = sizes(file, checkActive)
+        check(input.pageCount == pages.size.toULong() && indices.all { it in pages.indices })
+    }
+
     fun join(
         base: Path?, extra: Path, indices: List<Int>?, out: Path,
         checkActive: () -> Unit, progress: (Int, Int) -> Unit = { _, _ -> },

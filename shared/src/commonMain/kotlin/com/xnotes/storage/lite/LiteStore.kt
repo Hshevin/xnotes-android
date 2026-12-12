@@ -12,6 +12,7 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.CoreLock
 import com.xnotes.core.util.locked
 import com.xnotes.format.BundleAnchors
+import com.xnotes.format.BundleHeader
 import com.xnotes.map.source.SourceCatalog
 import com.xnotes.format.BundleMigration
 import com.xnotes.kio.Uuids
@@ -117,14 +118,17 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         }
     }
 
-    internal fun extract(source: Path, raw: String, note: Document, checkActive: () -> Unit): Path {
+    internal fun extract(
+        source: Path, raw: String, note: Document, checkActive: () -> Unit,
+        link: (Path, Path) -> Boolean = ::linkNewFile,
+    ): Path {
         require(inDocuments(source))
         val directory = requireNotNull(source.parent)
         val parent = requireNotNull(fileIdentity(directory))
         val stage = privateDir / "extract-${Uuids.random()}.xnote"
         try {
             checkActive()
-            codec.write(LiteBody.Note(note), stage)
+            codec.write(LiteBody.Note(note), stage, checkActive)
             val catalog = readLiteCatalog(fs, stage)
             require(catalog.documentId == note.identity.documentId && catalog.kind == SourceCatalog.Kind.NOTE)
             if (note.hasReferenceAnchors) require(catalog.pageIds == note.pages.map { it.referenceIdentity.id })
@@ -132,11 +136,50 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
             return publishNewLiteFile(fs, stage, directory, {
                 checkActive()
                 fileIdentity(directory) == parent && inDocuments(source)
-            }) {
+            }, link) {
                 PageOps.uniqueName(raw, DocumentKind.NOTE, taken) { error("Missing note name") }
                     .also { taken.add(it.lowercase()) }
             }.first
         } finally { fs.delete(stage) }
+    }
+
+    /** One scratch directory owns the files used by a preview or merge, including any PDF joins. */
+    inner class NoteSources(private val paths: List<Path>, private val checkActive: () -> Unit) : AutoCloseable {
+        val directory = assets()
+        private val stamps = mutableMapOf<Path, Stamp>()
+
+        fun current() = stamps.all { (path, stamp) -> inDocuments(path) && fileStamp(path) == stamp }
+
+        fun read(external: (String) -> Path): List<Document> {
+            val headers = paths.map { path ->
+                checkActive()
+                require(LiteKind.of(path) == LiteKind.NOTE && inDocuments(path) && fs.metadata(path).isRegularFile)
+                stamps.getOrPut(path) { requireNotNull(fileStamp(path)) }
+                BundleHeader.read(path.asAssetFile())
+            }
+            val originals = mutableMapOf<String, Path>()
+            fun digest(path: Path) = BundleMigration.hash(path.asAssetFile()) { checkActive(); false }
+            fun resolve(id: String) = originals.getOrPut(id) {
+                val file = external(id)
+                require(fs.metadata(file).isRegularFile)
+                val held = directory / "$id.pdf"
+                check(linkNewFile(file, held) && digest(held) == id)
+                held
+            }
+            // A portable copy among the selected notes can supply another's original in either order.
+            val references = headers.any { it.identity?.externalPdf == true }
+            val docs = arrayOfNulls<Document>(paths.size)
+            for (i in paths.indices.sortedBy { headers[it].identity?.externalPdf }) {
+                checkActive()
+                val doc = codec.readSource(paths[i], headers[i], directory, ::resolve, checkActive)
+                if (references && !doc.identity.externalPdf) doc.pdfFile?.assetPath()?.let { originals[digest(it)] = it }
+                docs[i] = doc
+            }
+            check(current())
+            return docs.map { requireNotNull(it) }
+        }
+
+        override fun close() = release(directory)
     }
 
     fun open(path: Path): LiteOpen = opening {

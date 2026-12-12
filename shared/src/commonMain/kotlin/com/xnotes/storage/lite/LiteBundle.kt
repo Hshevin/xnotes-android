@@ -61,9 +61,26 @@ internal class Decoded(val body: LiteBody, val assets: List<StoredAsset>) {
 private val pdfCacheLock = CoreLock()
 internal expect fun pdfCacheDirectory(privateDir: Path): Path
 
-internal class LiteCodec(private val fs: FileSystem, images: ImageCodec, text: TextMeasurer) {
+internal class LiteCodec(private val fs: FileSystem, private val images: ImageCodec, private val text: TextMeasurer) {
     private val notes = DocumentCodec(images, text)
     private val canvases = CanvasCodec(images, text)
+
+    /** Transient reads own their extracted files and never populate the editor's PDF cache. */
+    fun readSource(file: Path, header: BundleHeader, assets: Path, resolve: (String) -> Path, checkActive: () -> Unit): Document {
+        checkVersions(file)
+        val identity = requireNotNull(header.identity)
+        var original: Path? = null
+        val reader = if (!identity.externalPdf) notes else DocumentCodec(images, text).apply {
+            resolvePdf = { id -> resolve(id).also { original = it }.asAssetFile() }
+        }
+        val dir = assets.asAssetFile()
+        val doc = fs.source(file).cancellable { checkActive(); false }.use {
+            reader.readComplete(it, dir, dir, preserveInkSamples = true).document
+        }
+        require(doc.identity == identity && doc.hasReferenceAnchors == (header.anchors != null))
+        if (identity.externalPdf) requireNotNull(original)
+        return doc
+    }
 
     fun read(file: Path, kind: LiteKind, assets: Path): Decoded {
         checkVersions(file)
@@ -242,9 +259,9 @@ internal class LiteCodec(private val fs: FileSystem, images: ImageCodec, text: T
         }
     }
 
-    fun write(body: LiteBody, path: Path) = atomicWrite(fs, path) { sink ->
+    fun write(body: LiteBody, path: Path, checkActive: () -> Unit = {}) = atomicWrite(fs, path) { sink ->
         when (body) {
-            is LiteBody.Note -> notes.write(body.doc, sink)
+            is LiteBody.Note -> notes.write(body.doc, sink, isCancelled = { checkActive(); false })
             is LiteBody.Canvas -> canvases.write(body.doc, sink)
         }
     }

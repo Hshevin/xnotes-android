@@ -3,11 +3,70 @@ package com.xnotes.edit
 import com.xnotes.core.audio.RecordingIds
 import com.xnotes.core.history.*
 import com.xnotes.core.model.*
+import com.xnotes.core.pal.AssetFile
 import com.xnotes.core.pal.TextMeasurer
+import com.xnotes.core.text.FlowMerge
 import com.xnotes.core.util.DocumentKind
+import com.xnotes.format.BundleIdentity
 
 /** Applied page commands, ready to push to History. Indices refer to the order before the edit. */
 object PageOps {
+    /** Consumes freshly decoded notes. The PDF joiner returns the new original and the first appended index. */
+    fun merge(
+        notes: List<Document>, measurer: TextMeasurer, created: Long, checkActive: () -> Unit,
+        join: (AssetFile?, AssetFile, List<Int>) -> Pair<AssetFile, Int>,
+    ): Document {
+        require(notes.size >= 2)
+        val merged = notes.first()
+        for (doc in notes.drop(1)) {
+            checkActive()
+            val cargo = PageCargo.pack(doc, doc.pages.indices.toList(), measurer)
+            val base = if (cargo.pdfIndices.isEmpty()) null else {
+                val (file, first) = join(merged.pdfFile, requireNotNull(doc.pdfFile), cargo.pdfIndices)
+                merged.pdfFile = file
+                first
+            }
+            checkActive()
+            val offset = merged.pages.size
+            val pages = cargo.unpack(merged, base, measurer)
+            val items = pages.flatMap { it.items }
+            if (items.any { it.group != null }) Groups.refresh(items, merged.pages.flatMap { it.items })
+            for (page in pages) page.keepDefaults(merged)
+            merged.pages.addAll(pages)
+            merged.addBookmarks(offset, cargo.bookmarks)
+            val start = if (doc.pages.size > 1 && doc.pages.first().cover) 1 else 0
+            for (para in doc.flow.paragraphs.drop(1)) para.breakToPage?.let { para.breakToPage = offset + it }
+            FlowMerge.append(merged.flow, doc.flow, offset + start)
+        }
+        checkActive()
+        merged.path = null
+        merged.displayName = null
+        merged.created = created
+        if (!merged.hasReferenceAnchors && notes.any { it.hasReferenceAnchors }) merged.enableReferenceAnchors()
+        PageReferenceCopy.prepare(merged).adopt(merged)
+        merged.identity = BundleIdentity(merged.identity.documentId)
+        return merged
+    }
+
+    /** A missing source override must not pick up the first note's custom paper or margins. */
+    private fun Page.keepDefaults(target: Document) {
+        val paper = style.pageColor ?: Rgba(255, 255, 255)
+        if (style.pageColor == null && target.style.pageColor != null) style = style.copy(pageColor = paper)
+        if (style.template == target.style.template && PageTemplates.isBuiltIn(style.template)) {
+            style = style.copy(
+                patternColor = style.patternColor ?: target.style.patternColor?.let { PageStyle.DEFAULT_PATTERN_COLOR },
+                spacing = style.spacing ?: target.style.spacing?.let { PageStyle.DEFAULT_SPACING },
+            )
+        }
+        if (!target.margins.isEmpty) margins = margins.copy(
+            left = margins.left ?: target.margins.left?.let { 0.0 },
+            right = margins.right ?: target.margins.right?.let { 0.0 },
+            top = margins.top ?: target.margins.top?.let { 0.0 },
+            bottom = margins.bottom ?: target.margins.bottom?.let { 0.0 },
+            color = margins.color ?: target.margins.color?.let { paper },
+        )
+    }
+
     fun indices(doc: Document, pages: List<Page>): List<Int> {
         val selected = pages.toHashSet()
         return doc.pages.indices.filter { doc.pages[it] in selected }
@@ -46,9 +105,13 @@ object PageOps {
         val command = CompositeCommand(pages.mapIndexed { i, page -> AddPage(doc, page, at + i) })
         command.redo()
         try { doc.prepareReferenceAnchors() } catch (failure: Exception) { command.undo(); throw failure }
-        for (mark in marks) doc.bookmarks.add(Bookmark(at + mark.page, mark.label))
+        doc.addBookmarks(at, marks)
         doc.dirty = true
         return command
+    }
+
+    private fun Document.addBookmarks(at: Int, marks: List<Bookmark>) {
+        for (mark in marks) bookmarks.add(Bookmark(at + mark.page, mark.label))
     }
 
     fun delete(doc: Document, index: Int): Command = delete(doc, listOf(index))

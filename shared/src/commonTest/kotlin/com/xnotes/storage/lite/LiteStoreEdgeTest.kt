@@ -4,6 +4,7 @@ import com.xnotes.core.FakeImageCodec
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.infinite.Waypoint
 import com.xnotes.core.pal.asAssetFile
+import com.xnotes.edit.PageOps
 import com.xnotes.format.ZipTail
 import com.xnotes.kio.openRead
 import com.xnotes.core.pal.assetPath
@@ -18,6 +19,7 @@ import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.kio.atomicWrite
 import com.xnotes.kio.fileIdentity
+import com.xnotes.storage.library.Library
 import okio.Buffer
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -31,6 +33,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LiteStoreEdgeTest {
@@ -47,6 +51,55 @@ class LiteStoreEdgeTest {
     private fun place(name: String) = (docs / name).also { fs.write(it) { write(interopFixture(name)) } }
     private fun bytes(path: Path) = fs.read(path) { readByteArray() }
     private fun opened(path: Path) = assertIs<LiteOpen.Opened>(store.open(path)).session
+
+    @Test fun androidNoteFixturesMergeIntoAnIndependentReadableBundle() {
+        val paths = listOf(place("note-pdf-annotated.xnote"), place(note), place("note-layers.xnote"))
+        val library = Library(fs, docs, store)
+        val before = fs.list(privateDir)
+        val made = store.NoteSources(paths) {}.use { sources ->
+            val originals = sources.read { error("embedded") }
+            val ids = originals.map { it.identity.documentId }
+            val pages = originals.flatMap { it.pages }.map { it.referenceIdentity.id }
+            val merged = PageOps.merge(originals, FakeTextMeasurer(), 1234000L, {}) { _, _, _ -> error("one PDF") }
+            assertTrue(merged.identity.documentId !in ids)
+            assertTrue(merged.pages.none { it.referenceIdentity.id in pages })
+            assertNotNull(library.publishMerge(paths, "joined", merged, {}) { assertTrue(sources.current()) })
+        }
+        assertEquals(before, fs.list(privateDir))
+        val summary = BundleInterop.summarize(made.name, bytes(made))
+        assertEquals(4, summary.pageIds.toSet().size)
+        assertEquals(summary.canonical(), BundleInterop.summarize(made.name, BundleInterop.reencode(made.name, bytes(made))).canonical())
+        opened(made).use { saved ->
+            val doc = saved.note!!
+            assertEquals(1234000L, doc.created)
+            assertEquals(0, doc.pages.first().pdfPage)
+            assertEquals("margin", doc.pages.first().markups.single().note)
+            assertEquals("ページ <一> & two", doc.flow.paragraphs.single().plainText())
+            assertEquals(1, doc.flow.paragraphs.single().breakToPage)
+            assertEquals("upper", doc.pages.last().layers.activeId)
+            assertTrue(doc.pages.last().layers.entries.last().locked)
+        }
+        for (path in paths) assertContentEquals(interopFixture(path.name), bytes(path))
+    }
+
+    @Test fun recoveryCreatedAfterReadingStillBlocksPublication() {
+        val paths = listOf(place(note), place("note-layers.xnote"))
+        val library = Library(fs, docs, store)
+        assertFalse(library.hasPendingRecovery(paths))
+        store.NoteSources(paths) {}.use { sources ->
+            val originals = sources.read { error("plain") }
+            val merged = PageOps.merge(originals, FakeTextMeasurer(), 1234000L, {}) { _, _, _ -> error("plain") }
+            opened(paths.last()).use {
+                it.markEdited()
+                assertTrue(it.writeRecovery())
+            }
+            assertTrue(library.hasPendingRecovery(paths))
+            assertNull(library.publishMerge(paths, "joined", merged, {}) { error("protected") })
+        }
+        assertEquals(paths.toSet(), fs.list(docs).toSet())
+        assertEquals(listOf(privateDir / "recoveries"), fs.list(privateDir))
+        assertEquals(paths.last(), store.pendingRecoveries().single().original)
+    }
 
     @Test fun extractionCancelsBeforePublicationAndRetriesAnOccupiedName() {
         val source = place(note)

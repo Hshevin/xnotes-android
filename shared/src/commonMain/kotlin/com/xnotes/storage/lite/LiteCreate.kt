@@ -63,7 +63,8 @@ internal fun createLiteDocument(
 }
 
 internal fun publishNewLiteFile(
-    fs: FileSystem, stage: Path, directory: Path, valid: () -> Boolean, nextName: () -> String,
+    fs: FileSystem, stage: Path, directory: Path, valid: () -> Boolean,
+    link: (Path, Path) -> Boolean = ::linkNewFile, nextName: () -> String,
 ): Pair<Path, Stamp> {
     val stamp = requireNotNull(fileStamp(stage))
     while (true) {
@@ -75,7 +76,7 @@ internal fun publishNewLiteFile(
         var linked = false
         coordinateLiteWrite(path) {
             require(valid() && fs.metadata(stage).isRegularFile && fileStamp(stage) == stamp)
-            linked = linkNewFile(stage, path)
+            linked = link(stage, path)
             stamp
         }
         if (linked) return path to stamp
