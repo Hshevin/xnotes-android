@@ -131,7 +131,7 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
                                 window.focused.editor?.textSurface?.finishEditing()
                                 tray.preferencesOpen = true
                             }
-                            item == TrayItem.HIDE_TOOLBAR -> tray.toggleToolbar()
+                            item == TrayItem.HIDE_TOOLBAR -> window.toggleToolbar()
                             item == TrayItem.TIMER && tray.timer.run == Run.DONE -> tray.resetTimer()
                             item == TrayItem.POMODORO && tray.pomodoro.run == Run.DONE -> tray.acknowledgePomodoro()
                             else -> menu = item

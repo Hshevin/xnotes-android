@@ -53,6 +53,27 @@ class EditingViewportTest {
         } finally { host.close() }
     }
 
+    @Test fun canvasCenterUsesCurrentSidebarWidthOnFirstLayoutAndAfterResize() = withEditor(LiteKind.CANVAS) { editor ->
+        editor.panels.shown = Panel.LAYERS
+        val host = CanvasView(editor, false) { fail("canvas rendering failed") }
+        try {
+            for (width in listOf(750.0, 320.0, 270.0, 670.0)) {
+                host.setFrame(CGRectMake(0.0, 0.0, width, 500.0))
+                host.layoutSubviews()
+                assertNotNull(editor.centerCanvas).invoke(Pt.ZERO)
+                val viewport = assertNotNull(editor.liveCanvasView)
+                val centered = -viewport.originX * viewport.scale / host.contentScaleFactor
+                assertEquals((width - editor.sidebarCover(width)) / 2, centered, 0.01)
+            }
+            val keyboard = editor.textSurface!!.view
+            val p = platform.CoreGraphics.CGPointMake(300.0, 250.0)
+            assertTrue(keyboard.pointInside(p, null))
+            editor.ruler.apply { toggle(); layout(670.0, 500.0); band.center = Pt(300.0, 250.0) }
+            assertFalse(keyboard.pointInside(p, null))
+            assertTrue(keyboard.pointInside(platform.CoreGraphics.CGPointMake(200.0, 30.0), null))
+        } finally { host.close() }
+    }
+
     @Test fun pageAttachmentRendersOnlyTheFocusedSheetRegardlessOfZoom() = withEditor(LiteKind.NOTE) { editor ->
         val note = editor.session.note!!
         note.pages.add(Page(800.0, 400.0))

@@ -18,8 +18,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIPasteboard
 
-internal class WindowPane(val home: HomeState) {
-    val owner = Uuids.random()
+internal class WindowPane(val home: HomeState, val owner: String = Uuids.random()) {
     var editor by mutableStateOf<InkEditor?>(null)
     var lease: DocumentLeases.Lease? = null
     var restoreMap: MapReturn? = null
@@ -80,7 +79,13 @@ internal class WindowWorkspace(
         private set
     var stacked by mutableStateOf(defaults.boolForKey(layoutKey))
         private set
-    var ratio by mutableFloatStateOf(defaults.floatForKey(ratioKey).takeIf { it in 0.18f..0.82f } ?: 0.5f)
+    private var splitRatio by mutableFloatStateOf(defaults.floatForKey(ratioKey).takeIf { it in 0.18f..0.82f } ?: 0.5f)
+    var ratio: Float
+        get() = splitRatio
+        set(value) {
+            if (value != splitRatio) colors.cancelPreview()
+            splitRatio = value
+        }
     var busy by mutableStateOf(false)
         private set
     val split get() = panes.size == 2
@@ -93,6 +98,12 @@ internal class WindowWorkspace(
 
     fun saveRatio() = defaults.setFloat(ratio, ratioKey)
 
+    fun toggleToolbar() {
+        if (!canResize) return
+        colors.cancelPreview()
+        tray.toggleToolbar()
+    }
+
     fun close() {
         disposed = true
         colors.cancel()
@@ -103,6 +114,7 @@ internal class WindowWorkspace(
     private fun runChange(action: suspend () -> Unit) {
         if (busy || disposed) return
         started = true
+        colors.cancelPreview()
         busy = true
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try { action() }
@@ -166,7 +178,12 @@ internal class WindowWorkspace(
         editor.onRequestEnablePageIds = { index -> enablePageIds(pane, index) }
         editor.onFocus = { focus(pane) }
         editor.onReopenTab = { reopen() }
-        editor.onToggleTabs = { if (canResize && prefs.tabsEnabled) tabs.toggleHidden() }
+        editor.onToggleTabs = {
+            if (canResize && prefs.tabsEnabled) {
+                colors.cancelPreview()
+                tabs.toggleHidden()
+            }
+        }
         session.note?.pages?.getOrNull(page)?.let { editor.panels.page = it }
         pane.home.opened(path, nowMillis())
     }
@@ -269,7 +286,7 @@ internal class WindowWorkspace(
         supplied: LiteOpen.Opened? = null, expected: String? = null, append: Boolean = false,
         returnTo: MapReturn? = null, restoreMap: MapReturn? = null, pageOwner: String? = null,
     ): Boolean {
-        val ready = WindowPane(pane.home)
+        val ready = if (pane.path == path && recovery == null) WindowPane(pane.home, pane.owner) else WindowPane(pane.home)
         val initialRevision = leases.revision
         var owned = supplied
         var reserved: DocumentLeases.Lease? = null
@@ -304,9 +321,10 @@ internal class WindowWorkspace(
                 return false
             }
             val current = pane.editor
-            if (!append && recovery == null && current != null && pane.path == path &&
-                current.session.documentId == opened.session.documentId) {
-                if (!awaitWorkspaceEditors(listOf(current)) || disposed || !current.session.sourceIsCurrent()) return false
+            val sameFile = !append && recovery == null && current != null && pane.path == path &&
+                current.session.documentId == opened.session.documentId
+            if (sameFile && current != null && (!awaitWorkspaceEditors(listOf(current)) || disposed)) return false
+            if (sameFile && current != null && restoreMap == null && current.session.sourceIsCurrent()) {
                 pane.returnTo = returnTo
                 current.session.note?.pages?.getOrNull(page)?.let {
                     current.panels.page = it
@@ -318,9 +336,16 @@ internal class WindowWorkspace(
             }
             val check = if (recovery == null) listOf(opened) else emptyList()
             if (disposed || (!append && pane !in panes)) return false
-            if (!readyToBind(listOfNotNull(pane.editor), check, initialRevision)) {
+            val affected = if (append) panes.mapNotNull { it.editor } else listOfNotNull(pane.editor)
+            if (!readyToBind(affected, check, initialRevision)) {
                 if (!disposed && pane.editor?.warning == null) pane.say(text("tab_unavailable"))
                 return false
+            }
+            if (sameFile && pane.lease?.writable == true) {
+                // The old view can still be on screen. Transfer the lease without exposing a writable gap.
+                reserved = pane.lease
+                current?.onClosed = null
+                pane.lease = null
             }
             ready.returnTo = returnTo
             ready.restoreMap = restoreMap
@@ -371,6 +396,7 @@ internal class WindowWorkspace(
         started = true
         snapshotFlow { busy }.first { !it }
         if (disposed) return
+        colors.cancelPreview()
         busy = true
         var owned: LiteOpen.Opened? = null
         val source = url.path?.toPath()

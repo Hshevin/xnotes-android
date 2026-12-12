@@ -230,6 +230,11 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
         }
     }
 
+    override fun pointInside(point: CValue<CGPoint>, withEvent: UIEvent?): Boolean {
+        if (surface.editor.ruler.contains(point.useContents { Pt(x, y) })) return false
+        return super.pointInside(point, withEvent)
+    }
+
     private fun UITouch.point() = locationInView(this@TextKeyboard).useContents { Pt(x, y) }
     fun cancelTracking() { touch = null; selecting = false }
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {

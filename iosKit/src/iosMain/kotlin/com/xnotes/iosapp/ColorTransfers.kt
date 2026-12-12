@@ -140,8 +140,21 @@ internal class ColorTransfers(private val scope: CoroutineScope, private val wor
     var preview by mutableStateOf<ColorPreview?>(null)
         private set
 
-    fun begin(ink: Rgba): Boolean {
-        if (held != null || workspace.busy || queue != null) return false
+    private var activeDrag: Drag? = null
+
+    /** Pointer callbacks from an old swatch cannot move or cancel another drag. */
+    inner class Drag internal constructor() {
+        fun move(point: Offset, final: Boolean = false) {
+            if (activeDrag === this && held == null) submit(point, final)
+        }
+        fun cancel() {
+            if (activeDrag === this) cancelPreview()
+        }
+    }
+
+    fun begin(ink: Rgba): Drag? {
+        if (held != null || workspace.busy || queue != null) return null
+        activeDrag = Drag()
         val requests = Channel<Request>(Channel.CONFLATED)
         queue = requests
         color = ink
@@ -177,27 +190,34 @@ internal class ColorTransfers(private val scope: CoroutineScope, private val wor
                 if (requests === queue) clear()
             }
         }
-        return true
+        return activeDrag
     }
 
-    fun move(point: Offset, final: Boolean = false) {
+    private fun submit(point: Offset, final: Boolean) {
         val current = queue ?: return
         pointer = point.takeUnless { final }
         val editor = workspace.panes.firstNotNullOfOrNull { it.editor?.takeIf { model -> model.dropBounds.contains(point) } }
         val space = editor?.dropSpace
-        space?.stopMomentum()
         val covered = if (space != null) (editor.sidebarCover(editor.dropBounds.width / space.density) * space.density).toFloat() else 0f
-        val pos = space?.dropPosition(point, editor.dropBounds, covered)
-        if (editor == null || pos == null || editor.active || editor.effectiveReadOnly || workspace.busy ||
-            editor.textSurface?.composing == true || !space.writable(pos.frame)) {
+        val initial = space?.dropPosition(point, editor.dropBounds, covered)
+        if (editor == null || initial == null || editor.active || editor.effectiveReadOnly || workspace.busy ||
+            editor.textSurface?.composing == true || !space.writable(initial.frame)) {
             latest = null
             preview = null
             if (final) {
-                if (editor != null && pos != null && !editor.active && !editor.effectiveReadOnly && !workspace.busy &&
-                    (editor.session.canvas != null || editor.session.note?.pages?.getOrNull(pos.frame) != null) &&
-                    !space.writable(pos.frame)) editor.notice = text("layer_locked_notice")
+                if (editor != null && initial != null && !editor.active && !editor.effectiveReadOnly && !workspace.busy &&
+                    (editor.session.canvas != null || editor.session.note?.pages?.getOrNull(initial.frame) != null) &&
+                    !space.writable(initial.frame)) editor.notice = text("layer_locked_notice")
                 cancel()
             }
+            return
+        }
+        space.stopMomentum()
+        val pos = space.dropPosition(point, editor.dropBounds, covered)
+        if (pos == null || !space.writable(pos.frame)) {
+            latest = null
+            preview = null
+            if (final) cancel()
             return
         }
         if (final && !editor.preparePanelChange()) { cancel(); return }
@@ -221,6 +241,7 @@ internal class ColorTransfers(private val scope: CoroutineScope, private val wor
     fun cancelPreview() { if (held == null) cancel() }
 
     private fun clear() {
+        activeDrag = null
         pointer = null
         preview = null
         latest = null
@@ -246,7 +267,7 @@ internal fun Modifier.colorSource(host: ColorTransfers?, ink: Rgba): Modifier = 
     onGloballyPositioned { place[0] = it }.pointerInput(host, ink) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            var dragging = false
+            var drag: ColorTransfers.Drag? = null
             var dropped = false
             try {
                 while (true) {
@@ -255,26 +276,25 @@ internal fun Modifier.colorSource(host: ColorTransfers?, ink: Rgba): Modifier = 
                     val change = event.changes.single().takeIf { it.id == down.id } ?: break
                     val position = place[0]?.takeIf { it.isAttached }?.localToWindow(change.position) ?: break
                     if (!change.pressed) {
-                        if (dragging && !change.isConsumed) {
+                        if (drag != null && !change.isConsumed) {
                             change.consume()
-                            host.move(position, final = true)
+                            drag.move(position, final = true)
                             dropped = true
                         }
                         break
                     }
-                    if (!dragging) {
+                    if (drag == null) {
                         val delta = change.position - down.position
                         val slop = viewConfiguration.touchSlop
                         if (change.isConsumed || abs(delta.x) >= maxOf(slop, abs(delta.y))) break
                         if (abs(delta.y) <= slop) continue
-                        if (!host.begin(ink)) break
-                        dragging = true
+                        drag = host.begin(ink) ?: break
                     }
                     change.consume()
-                    host.move(position)
+                    drag.move(position)
                 }
             } finally {
-                if (dragging && !dropped) host.cancel()
+                if (!dropped) drag?.cancel()
             }
         }
     }

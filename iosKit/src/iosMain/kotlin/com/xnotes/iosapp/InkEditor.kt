@@ -560,26 +560,27 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
 
     fun begin(sample: PencilSample, cancel: () -> Unit = { finish(emptyList(), true) }) {
         editor.begin(cancel)
-        val first = feed.begin(guide?.apply(sample) ?: sample)
+        val page = if (tool == Tool.ERASER) null else capture.writablePageAt(Pt(sample.x, sample.y))
+        val first = feed.begin(if (page == null) sample else guide?.apply(sample) ?: sample)
         val point = Pt(first.x, first.y)
         if (tool == Tool.ERASER) {
             val hit = erase(point)
             notifyErased(hit)
         } else {
+            if (page == null) return
             if (session.canvas != null && tool.isStroke) {
                 val target = editor.mapSession?.controller?.inkTarget(point)
                 mapNodeTarget = target
                 mapNodeStart = if (target != null) point else null
                 editor.writingIntoMapNode = target != null
             }
-            val page = capture.writablePageAt(Pt(sample.x, sample.y)) ?: return
             capture.beginOnPage(page, point, first.pressure, tool, config, first.timeMs, space.zoom)
         }
     }
 
     fun move(actual: List<PencilSample>, predicted: List<PencilSample>) {
         if (finished) return
-        if (guide == null) accept(feed.move(actual, predicted))
+        if (guide == null || !capture.active) accept(feed.move(actual, predicted))
         else accept(feed.move(actual.map(guide::apply), guide.predict(predicted)))
     }
     fun update(index: Long, force: Double, maxForce: Double) { if (!finished) accept(feed.update(index, force, maxForce)) }
@@ -662,7 +663,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
                 AddCanvasItem(c, item)
             })?.also { it.redo() }
         } else {
-            accept(feed.end(if (guide == null) last else last.map(guide::apply)), up = true)
+            accept(feed.end(if (guide == null || !capture.active) last else last.map(guide::apply)), up = true)
             val segments = capture.finish().filter { space.writable(it.page) }
             if (targetNode != null && editor.mapSession != null) {
                 val mapCtrl = editor.mapSession!!.controller

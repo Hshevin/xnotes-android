@@ -90,6 +90,35 @@ class ReadingBehaviorTest {
         assertFalse(sequence.accepts(2))
     }
 
+    @Test fun rulerOnlyTakesFirstContactsOnItsBandAndPreventsTapShortcuts() {
+        val ruler = RulerGuide().apply { toggle(); layout(600.0, 450.0) }
+        val a = ruler.band.center
+        val b = a + Pt(30.0, 5.0)
+        val outside = a + Pt(0.0, 160.0)
+        assertFalse(ruler.canStartFingers(listOf(a), anyAlreadyDown = true))
+        assertFalse(ruler.canStartFingers(listOf(a, outside), false))
+        assertFalse(ruler.canStartFingers(listOf(outside, a), false))
+        assertTrue(ruler.canStartFingers(listOf(a, b), false))
+        val sequence = TapContacts()
+        sequence.joined(0, true, false)
+        sequence.consumed()
+        sequence.joined(1, true, true)
+        assertFalse(sequence.accepts(2))
+        val handle = ruler.band.handleCenters(ruler.handleDistance).first()
+        assertTrue(ruler.begin(handle, false, 10))
+        assertFalse(ruler.pair(handle, b, 11))
+        ruler.move(a + Pt(0.0, 120.0), b, 20)
+        assertEquals(a, ruler.band.center)
+        ruler.finish(false)
+        assertTrue(ruler.begin(a, false, 40))
+        assertTrue(ruler.pair(a, b, 41))
+        ruler.resumeSingle(b)
+        ruler.move(b + Pt(12.0, 15.0), null, 45)
+        assertEquals(a + Pt(12.0, 15.0), ruler.band.center)
+        ruler.finish(true)
+        assertEquals(a, ruler.band.center)
+    }
+
     @Test fun rulerForBothViewsLocksMovesRotatesAndRollsBackInterruptedTransforms() {
         val guide = RulerGuide()
         guide.toggle()

@@ -33,6 +33,7 @@ internal val fingerTypes = listOf(UITouchTypeDirect)
 internal class InkInput(
     private val editor: InkEditor,
     private val space: InkSpace,
+    private val paneTouches: PaneTouches,
     private val panByViewDelta: ((Pt) -> Unit)? = null,
     private val navigate: (Boolean) -> Unit,
 ) : UIView(frame = CGRectZero.readValue()) {
@@ -48,8 +49,12 @@ internal class InkInput(
         val added = touches.filterIsInstance<UITouch>().filter { it.type == UITouchTypeDirect || it.type == UITouchTypePencil }
         val first = rulerFirst ?: run {
             if (editor.active) return false
-            val touch = added.firstOrNull { it.type == UITouchTypePencil } ?: added.firstOrNull() ?: return false
+            val touch = added.firstOrNull { it.type == UITouchTypePencil } ?: run {
+                if (!guide.canStartFingers(added.map { it.viewPoint() }, paneTouches.hasPriorFinger(added))) return false
+                added.minWith(compareBy<UITouch>({ it.timestamp }, { it.viewPoint().x }, { it.viewPoint().y }))
+            }
             if (!guide.begin(touch.viewPoint(), touch.type == UITouchTypePencil, touch.millis())) return false
+            paneTouches.rulerStarted()
             rulerFirst = touch
             hover = null
             editor.begin { finishRuler(true) }
@@ -58,8 +63,7 @@ internal class InkInput(
         }
         if (first.type == UITouchTypeDirect && rulerSecond == null) {
             added.firstOrNull { it !== first && it.type == UITouchTypeDirect }?.let {
-                rulerSecond = it
-                guide.pair(first.viewPoint(), it.viewPoint(), it.millis())
+                if (guide.pair(first.viewPoint(), it.viewPoint(), it.millis())) rulerSecond = it
             }
         }
         return true

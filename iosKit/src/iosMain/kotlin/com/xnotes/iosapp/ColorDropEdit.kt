@@ -59,7 +59,22 @@ internal class ColorDropEdit(
         val fill = fillMap(cancelled) ?: return null
         if (superseded()) return null
         if (lastArea?.holds(fill.cellX(pos.at), fill.cellY(pos.at)) == true) return lastHint
-        val area = fill.probe(pos.at) as? Probe.Enclosed ?: return null
+        val area = when (val probe = fill.probe(pos.at)) {
+            Probe.Open -> {
+                val action = ColorDrop.decide(snapshot, fill, pos.at, color, 4.0 / zoom, 0)
+                val target = (action as? DropAction.Refill)?.fill ?: return null
+                if (lastLine === target) return lastHint
+                if (superseded()) return null
+                val copy = target.deepCopy(CgTextMeasurer) as ShapeItem
+                copy.fillRgba = color.copy(a = target.fillRgba?.a ?: 255)
+                lastLine = target
+                lastArea = null
+                lastHint = pos.render(copy)
+                return lastHint
+            }
+            Probe.Blocked -> return null
+            is Probe.Enclosed -> probe
+        }
         if (superseded()) return null
         lastLine = null
         lastArea = area

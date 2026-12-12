@@ -285,6 +285,23 @@ class InkEditorTest {
         assertEquals(listOf(0, 0), counts())
     }
 
+    @Test fun rulerNeverMeasuresOrWritesInkStartingInAGapOrLockedLayer() {
+        editor.ruler.apply { toggle(); layout(500.0, 300.0); band.center = Pt(250.0, 100.0) }
+        for (locked in listOf(true, false)) {
+            val invalid = object : PageSpace by space {
+                override fun pageAt(content: Pt) = if (locked) 0 else null
+                override fun writable(page: Int) = false
+            }
+            val action = InkGesture(editor, invalid, pressure = false)
+            action.begin(sample(40.0))
+            action.move(listOf(sample(44.0).copy(x = 88.0)), emptyList())
+            assertNull(editor.ruler.measured)
+            action.finish(listOf(sample(52.0)), false)
+            assertFalse(editor.active)
+            assertEquals(listOf(0, 0), counts())
+        }
+    }
+
     @Test fun closingBeforeDelayedThumbnailWorkDoesNotAttachANewRenderer() {
         assertTrue(editor.tryAttachSurface())
         editor.releaseOwner()

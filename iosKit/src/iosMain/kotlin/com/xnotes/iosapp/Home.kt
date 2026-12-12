@@ -210,7 +210,11 @@ private fun ColumnScope.Viewer(
                             } else PagedView(model, dark, activePage) { renderFailed = true }
                         } catch (_: Exception) { model.releaseSurface(); renderFailed = true; UIView() }
                     },
-                    modifier = Modifier.fillMaxSize().onGloballyPositioned { model.dropBounds = it.boundsInWindow() },
+                    modifier = Modifier.fillMaxSize().onGloballyPositioned {
+                        val bounds = it.boundsInWindow()
+                        if (model.dropBounds != bounds) window.colors.cancelPreview()
+                        model.dropBounds = bounds
+                    },
                     properties = UIKitInteropProperties(interactionMode = UIKitInteropInteractionMode.NonCooperative),
                     update = { view ->
                         model.readingMode; model.tool; model.zoomLocked; model.replacing

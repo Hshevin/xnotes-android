@@ -75,6 +75,7 @@ internal class CanvasView(
     private val input = InkInput(
         editor = editor,
         space = space,
+        paneTouches = paneTouches,
         panByViewDelta = { dv ->
             val density = window?.screen?.scale ?: contentScaleFactor
             view.panByViewport(dv.x * density, dv.y * density)
@@ -200,7 +201,6 @@ internal class CanvasView(
         input.setFrame(bounds)
         textInput.view.setFrame(bounds)
         val density = window?.screen?.scale ?: contentScaleFactor
-        updateSidebarCover()
         val first = view.widthPx == 0
         val nextWidth = (width * density).roundToInt(); val nextHeight = (height * density).roundToInt()
         if (view.widthPx != nextWidth || view.heightPx != nextHeight) {
@@ -209,6 +209,7 @@ internal class CanvasView(
             metal.frame = bounds; metal.drawableSize = CGSizeMake(nextWidth.toDouble(), nextHeight.toDouble())
             CATransaction.commit()
         }
+        updateSidebarCover()
         if (first) {
             val live = editor.liveCanvasView
             val saved = doc.lastView

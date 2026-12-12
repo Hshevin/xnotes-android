@@ -473,8 +473,7 @@ class WindowWorkspaceTest {
         val rightShape = rectangle()
         right.place(500f)
         right.session.canvas!!.add(rightShape)
-        val transfer = window.colors
-        assertTrue(transfer.begin(blue))
+        var transfer = assertNotNull(window.colors.begin(blue))
         transfer.move(Offset(200f, 320f))
         transfer.move(Offset(700f, 320f), final = true)
         finish()
@@ -485,21 +484,21 @@ class WindowWorkspaceTest {
         assertFalse(right.canUndo)
         right.replay(false)
         assertEquals(blue, rightShape.fillRgba)
-        assertTrue(transfer.begin(blue))
+        transfer = assertNotNull(window.colors.begin(blue))
         transfer.move(Offset(50f, 320f), final = true)
         finish()
         assertSame(left, window.focused.editor)
         assertEquals(blue, leftShape.strokeRgba)
         left.replay(true)
         assertEquals(black, leftShape.strokeRgba)
-        assertTrue(transfer.begin(blue))
+        transfer = assertNotNull(window.colors.begin(blue))
         transfer.move(Offset(200f, 320f))
         transfer.cancel()
         finish()
         assertNull(leftShape.fillRgba)
         assertFalse(left.canUndo || left.active)
         left.session.note!!.pages.first().layers.run { update(activeId) { it.copy(locked = true) } }
-        assertTrue(transfer.begin(blue))
+        transfer = assertNotNull(window.colors.begin(blue))
         transfer.move(Offset(200f, 320f), final = true)
         finish()
         assertNull(leftShape.fillRgba)
@@ -543,8 +542,7 @@ class WindowWorkspaceTest {
         editor.place(0f)
         editor.session.note!!.pages.first().items.add(rectangle())
         fun drag() {
-            assertTrue(window.colors.begin(blue))
-            window.colors.move(Offset(50f, 320f))
+            assertNotNull(window.colors.begin(blue)).move(Offset(50f, 320f))
             assertNotNull(window.colors.pointer)
         }
         drag()
@@ -559,6 +557,87 @@ class WindowWorkspaceTest {
         assertNull(window.colors.preview)
         assertNull(window.colors.pointer)
         assertFalse(editor.canUndo)
+    }
+
+    @Test fun aFillWithItsBoundaryErasedStillPreviewsItsNewColour() = exercise {
+        open(file("Free fill"))
+        val editor = window.focused.editor!!
+        editor.place(0f)
+        val fill = ShapeItem.fill(listOf(listOf(Pt(20.0, 20.0), Pt(210.0, 20.0), Pt(210.0, 210.0), Pt(20.0, 210.0))), black)
+        editor.session.note!!.pages.first().items.add(fill)
+        val pos = assertNotNull(editor.dropSpace!!.dropPosition(Offset(200f, 320f), editor.dropBounds, 0f))
+        val edit = ColorDropEdit(editor, 0, pos.area, 1.0, 2.0)
+        assertNotNull(edit.hint(pos, blue, { false }, { false }))
+        assertIs<DropAction.Refill>(edit.decide(pos.at, blue))
+        assertEquals(black, fill.fillRgba)
+    }
+
+    @Test fun oldSwatchCannotCancelOrReplaceAnotherDragAfterRelayout() = exercise {
+        open(file("Colours"))
+        val editor = window.focused.editor!!
+        editor.place(0f)
+        val shape = rectangle()
+        editor.session.note!!.pages.first().items.add(shape)
+        val stale = assertNotNull(window.colors.begin(black))
+        stale.move(Offset(200f, 320f))
+        window.openSide()
+        val current = assertNotNull(window.colors.begin(blue))
+        current.move(Offset(200f, 320f))
+        stale.move(Offset.Zero, final = true)
+        stale.cancel()
+        assertEquals(Offset(200f, 320f), window.colors.pointer)
+        current.move(Offset(200f, 320f), final = true)
+        assertTrue(editor.active)
+        stale.move(Offset.Zero)
+        current.move(Offset.Zero)
+        current.cancel()
+        val submitted = coroutineContext.job.children.toList()
+        withTimeout(5_000) { submitted.joinAll() }
+        assertFalse(editor.active)
+        assertEquals(blue, shape.fillRgba)
+        assertTrue(editor.canUndo)
+    }
+
+    @Test fun reopeningAnUpdatedDocumentReplacesStaleContentsAndKeepsOneWriter() = exercise {
+        prefs.updateTabs(false)
+        val path = file("Updated")
+        open(path)
+        val initial = window.focused.editor!!
+        assertTrue(initial.tryAttachSurface())
+        try {
+            assertIs<LiteOpen.Opened>(library.open(path)).session.use {
+                it.note!!.addPage(600.0, 700.0)
+                it.markEdited()
+                assertIs<LiteSave.Saved>(it.beginSave()!!.run())
+            }
+            open(path)
+            val fresh = assertNotNull(window.focused.editor)
+            assertNotSame(initial, fresh)
+            assertEquals(2, fresh.session.note!!.pages.size)
+            assertFalse(fresh.readOnly)
+            assertFalse(leases.isEditedElsewhere(window.focused.owner, path))
+        } finally { initial.releaseSurface() }
+        assertTrue(leases.isEditedElsewhere("another scene", path))
+        window.homeAll()
+        finish()
+        assertFalse(leases.inUse(path))
+    }
+
+    @Test fun duplicateViewWaitsIfAPencilStrokeStartsWhileTheCopyIsOpening() = exercise {
+        open(file("Duplicate"))
+        val original = window.focused
+        val editor = original.editor!!
+        window.duplicateView(original)
+        editor.begin()
+        yield()
+        assertTrue(window.busy)
+        assertFalse(window.split)
+        editor.end(null, false)
+        Snapshot.sendApplyNotifications()
+        finish()
+        assertTrue(window.split)
+        assertSame(editor, window.panes.first().editor)
+        assertTrue(window.panes.last().editor!!.readOnly)
     }
 
     @Test fun freehandFillsStayOnTheActiveLayerAndOutdatedProbesCannotWriteOtherLayers() = exercise {
@@ -603,7 +682,10 @@ class WindowWorkspaceTest {
         val b = file("Drawing", LiteKind.CANVAS)
         open(b)
         val writer = first.editor!!
+        window.tray.toggle(com.xnotes.core.tray.TrayItem.HIDE_TOOLBAR)
         writer.begin()
+        window.toggleToolbar()
+        assertFalse(window.tray.toolbarHidden)
         window.focused.editor!!.onToggleTabs!!.invoke()
         assertFalse(window.tabs.hidden)
         window.keep(first)

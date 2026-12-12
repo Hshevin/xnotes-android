@@ -40,6 +40,7 @@ internal class TapContacts {
         largest = maxOf(largest, previous + 1)
         mixed = mixed || !direct
     }
+    fun consumed() { mixed = true }
     fun accepts(count: Int) = !mixed && largest == count
 }
 
@@ -76,6 +77,8 @@ internal class PaneTouches(private val editor: InkEditor) : NSObject(), UIGestur
         observer.cancelsTouchesInView = false
         view.addGestureRecognizer(observer)
     }
+    fun hasPriorFinger(added: List<UITouch>) = down.any { it.type == UITouchTypeDirect && it !in added }
+    fun rulerStarted() = contacts.consumed()
     fun close() { down.clear(); onTouch = {} }
 
     fun deferTo(vararg navigation: UIGestureRecognizer?) {

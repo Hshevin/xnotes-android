@@ -66,6 +66,9 @@ internal class RulerGuide {
 
     fun contains(point: Pt) = visible && band.initialized && band.bodyContains(point)
 
+    fun canStartFingers(points: List<Pt>, anyAlreadyDown: Boolean): Boolean =
+        !anyAlreadyDown && points.size in 1..2 && points.all(::contains)
+
     fun begin(point: Pt, pencil: Boolean, time: Long): Boolean {
         if (!visible || !band.initialized || tracking) return false
         val handle = if (band.lockAngle) null else band.hitHandle(point, handleDistance, 24.0)
@@ -81,13 +84,14 @@ internal class RulerGuide {
         return true
     }
 
-    fun pair(a: Pt, b: Pt, time: Long) {
-        if (!tracking) return
+    fun pair(a: Pt, b: Pt, time: Long): Boolean {
+        if (!tracking || turning != 0) return false
         pairStart = band.center - (a + b) / 2.0
         pairAngle = band.angleRad - atan2(b.y - a.y, b.x - a.x)
         movingPair = true
         axes.begin()
         axes.angle(band.angleRad, time)
+        return true
     }
 
     fun move(point: Pt, other: Pt?, time: Long) {

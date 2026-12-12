@@ -261,7 +261,14 @@ internal class PagedView(
             override fun paper(page: Int) = places.getOrNull(page)
             override fun hasPage(page: Int) = page in places.indices
             override fun stopMomentum() {
-                if (decelerating) setContentOffset(contentOffset, animated = false)
+                if (!decelerating) return
+                val minX = -contentInset.useContents { left }
+                val minY = -contentInset.useContents { top }
+                val maxX = (contentSize.useContents { width } - bounds.useContents { size.width } +
+                    contentInset.useContents { right }).coerceAtLeast(minX)
+                val maxY = (contentSize.useContents { height } - bounds.useContents { size.height } +
+                    contentInset.useContents { bottom }).coerceAtLeast(minY)
+                setContentOffset(contentOffset.useContents { CGPointMake(x.coerceIn(minX, maxX), y.coerceIn(minY, maxY)) }, animated = false)
             }
             override fun writable(page: Int) = doc.pages.getOrNull(page)?.layers?.writable == true
             override fun pageAt(content: Pt) = places.indexOfFirst { it.contains(content) }.takeIf { it >= 0 }
@@ -282,7 +289,7 @@ internal class PagedView(
                 } else if (color.luminance() > 0.5) black else white
             }
         }
-        input = InkInput(editor, spaceRef) { enabled -> configure(editor.finger); panGestureRecognizer.enabled = enabled; pinchGestureRecognizer?.enabled = enabled && !editor.zoomLocked }
+        input = InkInput(editor, spaceRef, touches) { enabled -> configure(editor.finger); panGestureRecognizer.enabled = enabled; pinchGestureRecognizer?.enabled = enabled && !editor.zoomLocked }
         pdfController = PdfPageController(editor, spaceRef, painter, input::setNeedsDisplay)
         spaceController = InsertSpaceController(editor, spaceRef, input::setNeedsDisplay)
         input.pdf = pdfController
