@@ -3,6 +3,7 @@
 package com.xnotes.iosapp.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -118,6 +119,7 @@ internal fun HomeScreen(
     DisposableEffect(creator) {
         onDispose {
             creator.disposed = true
+            creator.picker.dispose()
             if (!creator.busy) creator.pending?.cleanUp()
         }
     }
@@ -249,6 +251,7 @@ internal class PickedFiles(val folder: Path, val copies: List<Path>) {
 }
 
 internal class Creator {
+    val picker = FixedPagePicker()
     var naming by mutableStateOf<Naming?>(null)
     var pending by mutableStateOf<PickedFiles?>(null)
     var disposed = false
@@ -265,7 +268,7 @@ private fun RowScope.CreateActions(state: HomeState) {
     val importer = rememberImporter(state)
     creates.filter { it.naming != Naming.FOLDER }.forEach { c ->
         PrimaryButton(c.icon, text(c.menu)) {
-            if (c.naming == null) FixedPagePicker.pick(controller, importer) else { creator.error = null; creator.naming = c.naming }
+            if (c.naming == null) { if (!creator.busy) creator.picker.pick(controller, importer) } else { creator.error = null; creator.naming = c.naming }
         }
     }
 }
@@ -322,7 +325,7 @@ private fun NewButton(state: HomeState, modifier: Modifier) {
             creates.forEach { c ->
                 MenuRow(text(c.menu), c.icon, height = HomeSize.menuRow) {
                     menu = false
-                    if (c.naming == null) FixedPagePicker.pick(controller, importer) else { creator.error = null; creator.naming = c.naming }
+                    if (c.naming == null) { if (!creator.busy) creator.picker.pick(controller, importer) } else { creator.error = null; creator.naming = c.naming }
                 }
             }
         }
@@ -367,6 +370,7 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
                                 if (created(opened)) owned = null
                             }
                         } finally {
+                            if (owned != null) ActiveDocuments.notifyChange()
                             owned?.session?.close()
                             picked.cleanUp()
                             creator.pending = null
@@ -541,20 +545,20 @@ private fun BatchImport(state: HomeState, creator: Creator, picked: PickedFiles)
 
 @Composable
 private fun ImportDialog(
-    title: String, lines: List<String>, dismiss: () -> Unit = {}, action: @Composable () -> Unit = {},
+    title: String, lines: List<String>, dismiss: () -> Unit = {}, action: (@Composable () -> Unit)? = null,
 ) {
     val p = LocalHome.current
     androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
         Column(
             Modifier.width(HomeSize.dialogWidth).clip(RoundedCornerShape(HomeSize.sheetCorner))
-                .background(p.sheet).padding(Space.s24),
+                .background(p.sheet).border(HomeSize.hairline, p.border, RoundedCornerShape(HomeSize.sheetCorner)).padding(Space.s24),
             verticalArrangement = Arrangement.spacedBy(Space.s16),
         ) {
             Label(title, p.text, TextSize.heading, weight = FontWeight.Medium, lines = 2)
             if (lines.isNotEmpty()) LazyColumn(Modifier.heightIn(max = HomeSize.dialogWidth).weight(1f, fill = false)) {
                 items(lines) { Label(it, p.text, TextSize.bodyLarge, Modifier.padding(vertical = Space.s4), lines = 4) }
             }
-            Box(Modifier.align(Alignment.End)) { action() }
+            if (action != null) Box(Modifier.align(Alignment.End)) { action() }
         }
     }
 }

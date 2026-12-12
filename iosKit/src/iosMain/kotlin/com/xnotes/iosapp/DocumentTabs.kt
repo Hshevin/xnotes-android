@@ -3,6 +3,11 @@ package com.xnotes.iosapp
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import com.xnotes.iosapp.home.HomeMenu
+import com.xnotes.iosapp.home.MenuRow
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -23,6 +28,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import com.xnotes.core.tabs.TabStrip
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
@@ -30,14 +36,13 @@ import com.xnotes.kio.KFiles
 import com.xnotes.storage.lite.LiteOpen
 import com.xnotes.storage.lite.LiteStore
 import com.xnotes.storage.ios.IosStorageLocations
-import kotlinx.coroutines.flow.first
 import okio.Path
 import platform.Foundation.NSUserDefaults
 
 internal data class FileTab(val path: Path, val id: String, val page: Int = 0)
 
 /** Check the actual opened bundle before asking the current viewer to save or leave. */
-internal fun FileTab.openForSwitch(store: LiteStore, current: Path, moved: (String) -> Path?): LiteOpen.Opened? {
+internal fun FileTab.openForSwitch(store: LiteStore, current: Path?, moved: (String) -> Path?): LiteOpen.Opened? {
     val candidate = try {
         val file = if (KFiles.system.exists(path)) path else moved(id) ?: return null
         if (file == current || store.pendingRecoveries().any { it.original == file }) return null
@@ -48,21 +53,9 @@ internal fun FileTab.openForSwitch(store: LiteStore, current: Path, moved: (Stri
     return null
 }
 
-internal class TabRequest(val target: FileTab?, val close: Boolean, val generation: Long)
-
 internal fun InkEditor.pageIndex(): Int = session.note?.pages?.indexOf(panels.page)?.coerceAtLeast(0) ?: 0
 
-internal suspend fun InkEditor.awaitReplacement(): Boolean {
-    while (true) {
-        when (prepareReplacement()) {
-            InkEditor.Replacement.READY -> return true
-            InkEditor.Replacement.FAILED -> return false
-            InkEditor.Replacement.WAIT -> snapshotFlow { replacementIdle }.first { it }
-        }
-    }
-}
-
-/** A window remembers file references only. The viewer owns the single live session. */
+/** Per-window file references. Only the visible panes may own decoded documents. */
 internal class DocumentTabs(
     scene: String,
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
@@ -70,10 +63,18 @@ internal class DocumentTabs(
 ) {
     val toolbar = TabToolbarPositions()
     private val key = "scene.$scene.tabs"
-    var open by mutableStateOf(load())
+    private var serial = 0L
+    private var files by mutableStateOf(load().associateBy { ++serial })
+    var strip by mutableStateOf(restoreStrip())
         private set
+    val open: List<FileTab> get() = strip.order.mapNotNull(files::get)
     var closed by mutableStateOf(emptyList<FileTab>())
         private set
+    var hidden by mutableStateOf(defaults.boolForKey("$key.hidden"))
+        private set
+
+    operator fun get(id: Long) = files[id]
+    fun keyOf(path: Path) = files.entries.firstOrNull { it.value.path == path }?.key
 
     private fun load(): List<FileTab> = defaults.stringArrayForKey(key).orEmpty().mapNotNull { raw ->
         val parts = (raw as? String)?.split('\t', limit = 3) ?: return@mapNotNull null
@@ -83,39 +84,121 @@ internal class DocumentTabs(
         FileTab(file, parts[0], parts[1].toIntOrNull()?.coerceAtLeast(0) ?: 0)
     }.distinctBy { it.path }
 
-    private fun replace(next: List<FileTab>) {
-        if (next == open) return
-        open = next
-        defaults.setObject(next.map { "${it.id}\t${it.page}\t${it.path.relativeTo(root)}" }, key)
+    private fun restoreStrip(): TabStrip {
+        val order = files.keys.toList()
+        val pairs = mutableMapOf<Long, Long>()
+        val joined = defaults.stringArrayForKey("$key.pairs").orEmpty().filterIsInstance<String>().toSet()
+        for ((a, b) in order.zipWithNext()) {
+            if (a !in pairs.values && pairToken(a, b) in joined) pairs[a] = b
+        }
+        return TabStrip(order, pairs)
+    }
+
+    private fun pairToken(a: Long, b: Long) = "${files.getValue(a).id}\t${files.getValue(b).id}"
+
+    private fun persist() {
+        defaults.setObject(open.map { "${it.id}\t${it.page}\t${it.path.relativeTo(root)}" }, key)
+        defaults.setObject(strip.pairs.map { (a, b) -> pairToken(a, b) }, "$key.pairs")
+    }
+
+    fun toggleHidden() {
+        hidden = !hidden
+        defaults.setBool(hidden, "$key.hidden")
     }
 
     fun clear() {
-        replace(emptyList())
+        files = emptyMap()
+        strip = TabStrip()
         closed = emptyList()
+        if (hidden) toggleHidden()
+        persist()
     }
 
-    fun shown(tab: FileTab) {
-        if (!tab.path.toString().startsWith("$root/")) return
-        val slot = open.indexOfFirst { it.path == tab.path }
-        replace(if (slot < 0) open + tab else open.toMutableList().also { it[slot] = tab })
+    /** Apply a strip command only after every requested document has opened and outgoing saves succeeded. */
+    fun apply(next: TabStrip) {
+        require(next.order.all { it in files })
+        val removed = strip.order.filterNot { it in next }
+        val layoutChanged = strip.order != next.order || strip.pairs != next.pairs
+        if (removed.isNotEmpty()) {
+            closed = (removed.mapNotNull(files::get) + closed).distinctBy { it.path }.take(10)
+            files = files - removed.toSet()
+        }
+        strip = next
+        if (layoutChanged) persist()
+    }
+
+    private fun register(tab: FileTab): Long {
+        val id = keyOf(tab.path) ?: ++serial
+        files = files + (id to tab)
         closed = closed.filterNot { it.path == tab.path }
+        return id
+    }
+
+    fun shown(tab: FileTab) = sync(listOf(tab), tab.path)
+
+    /** Follow panes opened outside the strip as well (Files, Home, links and recovery). */
+    fun sync(visible: List<FileTab>, focused: Path?) {
+        val valid = visible.distinctBy { it.path }.filter { it.path.toString().startsWith("$root/") }
+        val ids = valid.map(::register)
+        val left = ids.firstOrNull()
+        val right = ids.getOrNull(1)
+        var next = strip
+        if (left != null) {
+            if (left !in next) next = next.open(left)
+            if (right == null) {
+                next.mateOf(left)?.let { next = next.separate(it) }
+            } else if (next.pairs[left] != right) {
+                next.mateOf(left)?.let { next = next.separate(it) }
+                if (right !in next) next = next.copy(order = next.order + right)
+                next = next.copy(a = left, b = null, focusB = false).join(right, right = true)
+            }
+        }
+        strip = next.copy(a = left, b = right, focusB = right != null && files[right]?.path == focused)
+        persist()
+    }
+
+    fun focus(path: Path) {
+        val id = keyOf(path) ?: return
+        if (id in strip.shown && strip.current != id) strip = strip.select(id)
     }
 
     fun rememberPage(path: Path, page: Int) {
-        replace(open.map { if (it.path == path) it.copy(page = page) else it })
+        val id = keyOf(path) ?: return
+        val current = files.getValue(id)
+        if (current.page == page) return
+        files = files + (id to current.copy(page = page))
+        persist()
+    }
+
+    fun discardClosed(tab: FileTab) { closed = closed - tab }
+
+    /** Probe entire groups in proximity order. A stale neighbour cannot trap the closing document. */
+    fun afterClosing(ids: Collection<Long>): List<TabStrip> {
+        val next = strip.close(ids)
+        val start = next.current ?: return listOf(next)
+        val index = next.order.indexOf(start)
+        return buildList {
+            val tried = mutableSetOf<Long>()
+            for (distance in next.order.indices) {
+                for (slot in listOf(index + distance, index - distance)) {
+                    val id = next.order.getOrNull(slot) ?: continue
+                    if (!tried.add(id)) continue
+                    val candidate = next.select(id)
+                    tried.addAll(candidate.shown)
+                    add(candidate)
+                }
+            }
+            add(next.copy(a = null, b = null, focusB = false))
+        }
     }
 
     fun neighbour(path: Path): FileTab? {
-        val i = open.indexOfFirst { it.path == path }
-        if (i < 0) return null
-        return open.getOrNull(i + 1) ?: open.getOrNull(i - 1)
+        val id = keyOf(path) ?: return null
+        val i = strip.order.indexOf(id)
+        return (strip.mateOf(id) ?: strip.order.getOrNull(i + 1) ?: strip.order.getOrNull(i - 1))?.let(files::get)
     }
 
-    fun close(path: Path) {
-        val tab = open.firstOrNull { it.path == path } ?: return
-        closed = listOf(tab) + closed
-        replace(open - tab)
-    }
+    fun close(path: Path) { keyOf(path)?.let { apply(strip.close(listOf(it))) } }
 
     fun followMove(from: Path, to: Path?) {
         fun moved(tab: FileTab): FileTab? = when {
@@ -123,54 +206,130 @@ internal class DocumentTabs(
             tab.path.toString().startsWith("$from/") -> to?.let { tab.copy(path = it / tab.path.relativeTo(from)) }
             else -> tab
         }
-        replace(open.mapNotNull(::moved).distinctBy { it.path })
+        val seen = mutableSetOf<Path>()
+        files = strip.order.mapNotNull { id ->
+            files[id]?.let(::moved)?.takeIf { seen.add(it.path) }?.let { id to it }
+        }.toMap()
+        strip = strip.retain { it in files }
         closed = closed.mapNotNull(::moved)
+        persist()
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DocumentTabBar(
-    tabs: DocumentTabs,
-    current: Path,
+    window: WindowWorkspace,
     palette: ToolbarPalette,
-    enabled: Boolean,
-    switch: (FileTab?, Boolean) -> Unit,
-    home: () -> Unit,
+    extent: androidx.compose.ui.unit.Constraints,
+    onDropPreview: (Boolean?) -> Unit,
 ) {
+    val tabs = window.tabs
+    val strip = tabs.strip
     val list = rememberLazyListState()
-    val entries = tabs.open
-    LaunchedEffect(current, entries.size) {
-        val index = entries.indexOfFirst { it.path == current }
+    val enabled = !window.busy
+    val entries = strip.order
+    val current = strip.current
+    LaunchedEffect(current, entries) {
+        val index = entries.indexOf(current)
         if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
     }
     Row(Modifier.fillMaxWidth().height(MinTouchTarget).background(palette.fill),
         verticalAlignment = Alignment.CenterVertically) {
         BoxWithConstraints(Modifier.weight(1f)) {
-            val width = ((maxWidth - Space.s2 * (entries.size - 1).coerceAtLeast(0)) / entries.size.coerceAtLeast(1)).coerceIn(MinTouchTarget * 3, MinTouchTarget * 5)
+            val width = ((maxWidth - Space.s2 * (entries.size - 1).coerceAtLeast(0)) / entries.size.coerceAtLeast(1))
+                .coerceIn(MinTouchTarget * 3, MinTouchTarget * 5)
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val pitch = with(density) { (width + Space.s2).toPx() }
             LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
-                items(entries, key = { it.path.toString() }) { tab ->
-                    val active = tab.path == current
+                items(entries, key = { it }) { id ->
+                    val tab = tabs[id] ?: return@items
+                    val active = id == current
+                    val paired = strip.mateOf(id) != null
                     val title = if (AppPreferences.showExtensions) tab.path.name else DocumentKind.stripSuffix(tab.path.name)
                     val ink = if (active) palette.selectionForeground else palette.text
-                    Row(Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(topStart = Space.s8, topEnd = Space.s8))
-                        .background(if (active) palette.selectionBackground else palette.fill)
-                        .semantics { selected = active }
-                        .clickable(enabled && !active, role = Role.Tab) { switch(tab, false) }
-                        .padding(start = Space.s12), verticalAlignment = Alignment.CenterVertically) {
-                        BasicText(title, Modifier.weight(1f), style = TextStyle(color = ink, fontSize = TextSize.bodyLarge),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.size(MinTouchTarget).clickable(enabled, role = Role.Button) {
-                            if (active) switch(tabs.neighbour(current), true) else tabs.close(tab.path)
-                        }, contentAlignment = Alignment.Center) {
-                            Image(XnotesIcons.close, text("close") + " " + title, Modifier.size(Space.s16), colorFilter = ColorFilter.tint(ink))
+                    var menu by remember { mutableStateOf(false) }
+                    var offset by remember { mutableFloatStateOf(0f) }
+                    val shape = RoundedCornerShape(
+                        topStart = if (id in strip.pairs.values) Space.s2 else Space.s8,
+                        topEnd = if (id in strip.pairs.keys) Space.s2 else Space.s8,
+                    )
+                    Box(Modifier.width(width).fillMaxHeight().graphicsLayer { translationX = offset }) {
+                        Row(Modifier.fillMaxSize().clip(shape)
+                            .background(if (active) palette.selectionBackground else palette.fill)
+                            .then(if (paired) Modifier.border(Space.s2, palette.text, shape) else Modifier)
+                            .semantics { selected = active }
+                            .combinedClickable(enabled = enabled, role = Role.Tab,
+                                onLongClick = { menu = true }, onClick = { window.changeTabs(strip.select(id)) })
+                            .padding(start = Space.s12), verticalAlignment = Alignment.CenterVertically) {
+                            BasicText(title, Modifier.weight(1f).fillMaxHeight().pointerInput(id, enabled, strip, extent, pitch, window.stacked) {
+                                if (!enabled) return@pointerInput
+                                var drop: Boolean? = null
+                                var inside = false
+                                var x = 0f
+                                var y = 0f
+                                try {
+                                    detectDragGestures(
+                                        onDragStart = { point ->
+                                            x = (list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.offset ?: 0) + point.x
+                                            y = point.y
+                                        },
+                                        onDragEnd = {
+                                            val side = drop
+                                            if (side != null) window.changeTabs(strip.join(id, side))
+                                            else if (inside) {
+                                                val target = (entries.indexOf(id) + (offset / pitch).roundToInt()).coerceIn(entries.indices)
+                                                window.changeTabs(strip.moveUnit(id, strip.unitIndexOf(entries[target])))
+                                            }
+                                            offset = 0f
+                                            drop = null
+                                            onDropPreview(null)
+                                        },
+                                        onDragCancel = { offset = 0f; drop = null; onDropPreview(null) },
+                                    ) { change, delta ->
+                                        change.consume()
+                                        x += delta.x
+                                        y += delta.y
+                                        inside = y in 0f..size.height.toFloat() && x in 0f..extent.maxWidth.toFloat()
+                                        offset = if (inside) offset + delta.x else 0f
+                                        drop = if (y <= size.height || y > extent.maxHeight || x < 0 || x > extent.maxWidth) null
+                                            else if (window.stacked) y > extent.maxHeight / 2f else x > extent.maxWidth / 2f
+                                        onDropPreview(drop)
+                                    }
+                                } finally { offset = 0f; onDropPreview(null) }
+                            }.wrapContentHeight(), style = TextStyle(color = ink, fontSize = TextSize.bodyLarge),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Box(Modifier.size(MinTouchTarget).clickable(enabled, role = Role.Button) {
+                                window.closeTabs(listOf(id))
+                            }, contentAlignment = Alignment.Center) {
+                                Image(XnotesIcons.close, text("close") + " " + title, Modifier.size(Space.s16), colorFilter = ColorFilter.tint(ink))
+                            }
+                        }
+                        if (menu) HomeMenu({ menu = false }) {
+                            if (paired) MenuRow(text("tab_separate"), XnotesIcons.split) {
+                                menu = false
+                                window.changeTabs(strip.separate(id))
+                            } else if (entries.size > 1) MenuRow(text("tab_beside"), XnotesIcons.split) {
+                                menu = false
+                                window.changeTabs(strip.beside(id))
+                            }
+                            MenuRow(text("tab_show_folder"), XnotesIcons.folder) { menu = false; window.homeAll(tab.path.parent) }
+                            if (strip.othersThan(id).isNotEmpty()) MenuRow(text("tab_close_others")) {
+                                menu = false
+                                window.closeTabs(strip.othersThan(id))
+                            }
+                            if (strip.rightOf(id).isNotEmpty()) MenuRow(text("tab_close_right")) {
+                                menu = false
+                                window.closeTabs(strip.rightOf(id))
+                            }
+                            MenuRow(text("close"), XnotesIcons.close) { menu = false; window.closeTabs(listOf(id)) }
                         }
                     }
                 }
             }
         }
-        val recent = tabs.closed.firstOrNull()
-        if (recent != null) PanelIconAction(text("reopen_tab"), XnotesIcons.undo, enabled, palette) { switch(recent, false) }
-        PanelIconAction(text("open_another"), XnotesIcons.plus, enabled, palette, home)
+        if (tabs.closed.isNotEmpty()) PanelIconAction(text("reopen_tab"), XnotesIcons.undo, enabled, palette, window::reopen)
+        PanelIconAction(text("open_another"), XnotesIcons.plus, enabled, palette) { window.homeAll() }
     }
 }
 

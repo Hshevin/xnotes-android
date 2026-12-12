@@ -26,11 +26,11 @@ import platform.Foundation.NSUserDefaults
  */
 internal class DocumentLeases(private val identityOf: (Path) -> FileIdentity? = ::fileIdentity) {
     private val lock = NSLock()
-    private val writers = LinkedHashMap<Any, Holder>()
+    private val writers = LinkedHashMap<Long, Holder>()
     var revision by mutableIntStateOf(0)
         private set
 
-    private data class Holder(val sceneId: String, val token: Long)
+    private data class Holder(val sceneId: String, val path: Path, val identity: FileIdentity?)
     private var nextToken = 1L
 
     class Lease internal constructor(
@@ -45,50 +45,44 @@ internal class DocumentLeases(private val identityOf: (Path) -> FileIdentity? = 
         }
     }
 
-    private fun keyFor(path: Path): Any = identityOf(path) ?: path.normalized().toString()
+    // Saving can atomically replace a file. Match its normalized path as well as aliases
+    // of its current inode. A different pane in the same scene also needs its own lease.
+    private fun holder(path: Path, identity: FileIdentity?): Holder? = writers.values.firstOrNull {
+        it.path == path || identity != null && (it.identity == identity || identityOf(it.path) == identity)
+    }
 
     fun acquire(sceneId: String, path: Path): Lease {
-        val key = keyFor(path)
+        val file = path.normalized()
+        val identity = identityOf(file)
         lock.lock()
-        val token: Long?
-        try {
-            val existing = writers[key]
-            if (existing != null && existing.sceneId != sceneId) {
-                token = null
-            } else {
-                val assigned = nextToken++
-                writers[key] = Holder(sceneId, assigned)
-                token = assigned
+        val token = try {
+            if (holder(file, identity) != null) null else nextToken++.also {
+                writers[it] = Holder(sceneId, file, identity)
             }
-        } finally {
-            lock.unlock()
-        }
+        } finally { lock.unlock() }
         if (token == null) return Lease(writable = false) {}
         return Lease(writable = true) {
-            var changed = false
             lock.lock()
-            try {
-                val currentKey = writers.entries.firstOrNull { it.value.token == token }?.key
-                if (currentKey != null) {
-                    writers.remove(currentKey)
-                    changed = true
-                }
-            } finally {
-                lock.unlock()
-            }
+            val changed = try { writers.remove(token) != null } finally { lock.unlock() }
             if (changed) revision++
         }
     }
 
     fun isEditedElsewhere(sceneId: String, path: Path): Boolean {
-        val key = keyFor(path)
+        val file = path.normalized()
+        val identity = identityOf(file)
+        lock.lock()
+        return try { holder(file, identity)?.sceneId?.let { it != sceneId } == true }
+        finally { lock.unlock() }
+    }
+
+    fun inUse(path: Path): Boolean {
+        val file = path.normalized()
         lock.lock()
         return try {
-            val holder = writers[key]
-            holder != null && holder.sceneId != sceneId
-        } finally {
-            lock.unlock()
-        }
+            writers.values.any { it.path == file || it.path.toString().startsWith("$file/") } ||
+                holder(file, identityOf(file)) != null
+        } finally { lock.unlock() }
     }
 
     fun notifyChange() {
@@ -109,16 +103,18 @@ internal class LastPresentationStore(
 ) {
     private fun key(sceneId: String) = "scene.$sceneId.lastPresentation"
 
-    data class Entry(val path: Path, val pageIndex: Int)
+    data class Entry(val path: Path, val pageIndex: Int, val id: String? = null)
 
-    fun save(sceneId: String, path: Path, pageIndex: Int = 0) {
+    fun save(sceneId: String, path: Path, pageIndex: Int = 0, id: String? = null) {
         if (!path.toString().startsWith("$root/")) return
         val rel = path.relativeTo(root).toString()
+        defaults.setObject(id, key(sceneId) + ".id")
         defaults.setObject("${pageIndex.coerceAtLeast(0)}\t$rel", key(sceneId))
     }
 
     fun clear(sceneId: String) {
         defaults.removeObjectForKey(key(sceneId))
+        defaults.removeObjectForKey(key(sceneId) + ".id")
     }
 
     fun load(sceneId: String, pendingRecoveryPaths: Set<Path> = emptySet()): Entry? {
@@ -138,7 +134,7 @@ internal class LastPresentationStore(
             clear(sceneId)
             return null
         }
-        return Entry(target, page)
+        return Entry(target, page, defaults.stringForKey(key(sceneId) + ".id"))
     }
 }
 
@@ -188,9 +184,10 @@ object SceneUrlOpener {
     internal fun resolveIncomingUrl(
         url: NSURL,
         targetDir: Path = IosStorageLocations.documents,
+        root: Path = IosStorageLocations.documents,
+        storage: com.xnotes.storage.lite.LiteStore = store,
     ): Pair<Path?, LiteOpen.Opened?> {
         val rawPath = url.path?.takeIf { it.isNotBlank() } ?: return null to null
-        val root = IosStorageLocations.documents
         val normalizedRoot = KFiles.system.canonicalizeOrNull(root) ?: root
         val access = url.startAccessingSecurityScopedResource()
         try {
@@ -201,12 +198,12 @@ object SceneUrlOpener {
                 return (root / relative) to null
             }
             if (source.isFixedPageSource()) {
-                val opened = store.importFixedPage(targetDir, source.importStem(), canonical)
+                val opened = storage.importCoordinated(url, source, targetDir)
                 return opened?.session?.path to opened
             }
             val kind = DocumentKind.ofName(source.name)
             if (kind != DocumentKind.NOTE && kind != DocumentKind.CANVAS) return null to null
-            return store.importBundle(targetDir, canonical) to null
+            return storage.importBundle(targetDir, canonical) to null
         } catch (_: Throwable) {
             return null to null
         } finally {

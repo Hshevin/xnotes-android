@@ -97,6 +97,7 @@ internal class InkInput(
         get() = selecting || markingPdf || spacingPage || shaping || taping || screenshotting || mapOperating || mapBlankStartView != null
 
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {
+        editor.onFocus?.invoke()
         if (detached || editor.effectiveReadOnly || editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE ||
             (owner?.type == UITouchTypePencil && !specialTracking)) return
         val candidates = touches.filterIsInstance<UITouch>()
@@ -363,6 +364,11 @@ internal class InkInput(
         val key = presses.filterIsInstance<UIPress>().singleOrNull()?.key
         if (key != null) {
             val shift = key.modifierFlags and UIKeyModifierShift != 0L
+            if (shift && key.modifierFlags and (UIKeyModifierControl or UIKeyModifierCommand) != 0L &&
+                key.charactersIgnoringModifiers.lowercase() == "t" && AppPreferences.tabsEnabled) {
+                editor.onReopenTab?.invoke()
+                return
+            }
             if (key.modifierFlags and UIKeyModifierCommand != 0L) when (key.charactersIgnoringModifiers.lowercase()) {
                 "z" -> { editor.replay(!shift); return }
                 "f" -> { if (editor.session.note != null) { editor.search.show(); return } }
@@ -382,7 +388,7 @@ internal class InkInput(
     override fun drawRect(rect: CValue<CGRect>) {
         val context = UIGraphicsGetCurrentContext() ?: return
         editor.search.drawHighlights(context, space)
-        editor.session.note?.bookmarks?.forEach { mark ->
+        editor.session.note?.bookmarks?.distinctBy { it.page }?.forEach { mark ->
             val page = space.paper(mark.page) ?: return@forEach
             val points = com.xnotes.canvas.BookmarkCorner.ribbon(page, 1.0 / space.zoom)
             CGContextBeginPath(context)
@@ -391,7 +397,7 @@ internal class InkInput(
                 if (i == 0) CGContextMoveToPoint(context, v.x, v.y) else CGContextAddLineToPoint(context, v.x, v.y)
             }
             CGContextClosePath(context)
-            CGContextSetFillColorWithColor(context, (if (space.night(mark.page)) UIColor.whiteColor else UIColor.blackColor).CGColor)
+            CGContextSetFillColorWithColor(context, (if (space.overlayInk(mark.page) == white) UIColor.whiteColor else UIColor.blackColor).CGColor)
             CGContextFillPath(context)
         }
         hover?.let { point ->

@@ -20,10 +20,11 @@
 
 ### iPadOS（`ipados` 分支）
 
-- 结构：`:shared`（KMP，Android + iosArm64 + iosSimulatorArm64）放 `core/`、`format/`、`storage/`、`map/` 的纯逻辑与便携 IO `com.xnotes.kio`；`:nativelibs` 为 iOS 的 PDFium 与 tree-sitter；`:iosKit` 导出 `XNotesKit` 框架并独占 Compose Multiplatform；`iosApp/` 是 Xcode 工程，Swift 只做入口。平台代码用 Kotlin/Native 写在 `iosMain`。不得在 `:app` 或 `:shared` 的 Android 目标引入 Compose Multiplatform 或升级 Android 依赖。
+- 结构：`:shared`（KMP，Android + iosArm64 + iosSimulatorArm64）放 `core/`、`format/`、`storage/`、`map/` 的纯逻辑与便携 IO `com.xnotes.kio`；`:nativelibs` 为 iOS 的 PDFium、tree-sitter 和 DOCX 转换器；`:iosKit` 导出 `XNotesKit` 框架并独占 Compose Multiplatform；`iosApp/` 是 Xcode 工程，Swift 只做入口。平台代码用 Kotlin/Native 写在 `iosMain`。不得在 `:app` 或 `:shared` 的 Android 目标引入 Compose Multiplatform 或升级 Android 依赖。
 - 本机默认 `java` 为 25，Gradle 必须用 `JAVA_HOME=/opt/homebrew/opt/openjdk@21`。iOS 测试不走 standalone 模式，需先打开 iPadOS 18+ 模拟器，再以 `-PiosTestDevice=<UDID>` 运行 `:shared:iosSimulatorArm64Test`。
 - 两端笔记文件完全互通：改动编解码须通过 `shared/src/commonTest/fixtures/interop/` 金样在 JVM 与 iOS 上的测试；金样由迁移前的 Android 编解码器生成，不得用新代码重新生成。
 - 安装身份：应用名 XNotes，Bundle ID `com.xnotes.ipad`，仅 iPad，最低 iPadOS 18；笔记在「文稿」目录（「文件」App 可见），私有资料在 `Library/`。免费 Apple ID 签名，不提交签名团队；真机安装与 Android 一样需用户每次明确要求。
+- iPad 标签和分屏遵循 `WindowWorkspaceTest`。笔记和画布可在应用内分屏，同一份文档限一个写入者，切换前核验身份并等待输入和保存结束。左右分屏共用当前窗格的工具栏，上下分屏各自显示。
 - 模拟器结果不代表 iPad GPU、Apple Pencil 手感与延迟；这些在 iPad Air（M2 及以后）+ Apple Pencil Pro 上单独验收。
 
 ## Git、打包与发布
@@ -99,7 +100,7 @@
 
 ## 文档打开与分屏
 
-- 无限画布用于画画与草稿，独立打开，不进入分屏；含画布的旧分屏文件在替换工作区前拒绝，上次会话只恢复主窗格自身。见 `docs/movinkpad/editor/canvas-sketch-only-2026-11-07.md`。
+- 本分支的 Android 端无限画布用于画画与草稿，独立打开，不进入分屏；含画布的旧分屏文件在替换工作区前拒绝，上次会话只恢复主窗格自身。见 `docs/movinkpad/editor/canvas-sketch-only-2026-11-07.md`。
 - 主菜单打开普通文档进入单文档模式；窗格首页只替换该窗格。仅显式打开或恢复分屏才进入双窗格；关闭文档先回该窗格首页，再关闭首页才移除窗格。
 - 替换前等待待替换窗格已接受的保存和输入事务；打开失败或取消保留原工作区，旧回调不得修改新模型。不得为打开文件强制提交或取消笔画、选择或样式预览。
 - 更换模型只丢弃旧草稿、预览和异步请求，不把旧手势补交到新模型；旧事务由原拥有者收尾。

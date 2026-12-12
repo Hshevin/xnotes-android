@@ -25,17 +25,18 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun PageSidebar(editor: InkEditor, dark: Boolean, style: TextStyle, palette: ToolbarPalette) {
-    var tab by remember(editor) { mutableStateOf("pages") }
+    val revision = editor.revision
+    val hasPdf = editor.hasPdf
+    var tab by remember(editor, hasPdf) { mutableStateOf("pages") }
     val doc = checkNotNull(editor.session.note)
     val small = style.copy(fontSize = TextSize.body)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        for (name in listOfNotNull("pages", "bookmarks", "annotations".takeIf { editor.hasPdf })) {
+        for (name in listOfNotNull("pages", "bookmarks", "annotations".takeIf { hasPdf })) {
             Action(name, small, chosen = tab == name) { tab = name }
         }
     }
     if (tab == "pages") return PagePanel(editor, dark, style, palette)
     val panels = editor.panels
-    val revision = editor.revision
     val numbering = PageNumbering(doc.pages.size, doc.bodyStartPage ?: 0)
     fun label(index: Int) = numbering.displayLabel(index, AppPreferences.preferBodyPageNumbers)
     val enabled = editor.canChangePanel

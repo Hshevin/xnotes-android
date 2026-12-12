@@ -39,6 +39,7 @@ internal class PagedView(
     private val places get() = placement.places
     private val frames get() = placement.frames
     private val spaceRef: InkSpace
+    private val touches = PaneTouches(editor).also { it.observe(this) }
     private val input: InkInput
     private val pdfController: PdfPageController
     private val spaceController: InsertSpaceController

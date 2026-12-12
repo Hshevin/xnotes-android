@@ -88,7 +88,9 @@ internal class HomeState(
     var recents by mutableStateOf(loadRecents())
         private set
 
-    fun opened(path: Path, now: Long) = setRecents((listOf(RecentDoc(path, now)) + recents.filter { it.path != path }).take(RECENT_MAX))
+    fun refresh() { recents = loadRecents(); revision++ }
+
+    fun opened(path: Path, now: Long) = setRecents((listOf(RecentDoc(path, now)) + loadRecents().filter { it.path != path }).take(RECENT_MAX))
 
     /** Pins, per-folder views and Recent follow what moved from [from] to [to], or forget it when [to] is null. */
     fun followMove(from: Path, to: Path?) {

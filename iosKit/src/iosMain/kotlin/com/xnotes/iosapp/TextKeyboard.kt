@@ -178,6 +178,11 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
         val key = presses.filterIsInstance<UIPress>().singleOrNull()?.key
         if (key != null && input != null && input?.marked == null) {
             val shift = key.modifierFlags and UIKeyModifierShift != 0L
+            if (shift && key.modifierFlags and (UIKeyModifierControl or UIKeyModifierCommand) != 0L &&
+                key.charactersIgnoringModifiers.lowercase() == "t" && AppPreferences.tabsEnabled) {
+                surface.editor.onReopenTab?.invoke()
+                return
+            }
             if (key.modifierFlags and UIKeyModifierCommand != 0L) when (key.charactersIgnoringModifiers.lowercase()) {
                 "a" -> { selectAll(this); return }
                 "c" -> { copy(this); return }

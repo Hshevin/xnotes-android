@@ -44,13 +44,6 @@ import kotlinx.coroutines.*
 import okio.Path
 import okio.use
 
-internal class CreatedDocument {
-    private var pending: LiteOpen.Opened? = null
-    fun adopt(opened: LiteOpen.Opened) { close(); pending = opened }
-    fun take(path: Path) = pending?.takeIf { it.session.path == path }?.also { pending = null }
-    fun close() { pending?.session?.close(); pending = null }
-}
-
 @Composable
 internal fun PanelActions(editor: InkEditor, palette: ToolbarPalette) {
     for (panel in Panel.entries) {

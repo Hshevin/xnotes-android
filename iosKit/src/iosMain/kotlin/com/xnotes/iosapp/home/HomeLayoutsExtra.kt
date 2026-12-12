@@ -337,7 +337,7 @@ private fun GalleryItemTile(e: IosDocumentEntry, look: EntryLook, shelf: Dp, ope
         Spacer(Modifier.height(Space.s8))
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (code != null) { Box(Modifier.size(8.dp).clip(CircleShape).background(code)); Spacer(Modifier.width(Space.s6)) }
-            Label(shownName(e, state.prefs.showExtensions), p.text, TextSize.bodyLarge, Modifier.weight(1f, fill = false))
+            EntryTitle(e, p.text, TextSize.bodyLarge, Modifier.weight(1f, fill = false))
             if (!state.selecting) EntryMenuButton(e, p.textDim, 28.dp)
         }
         val countText = when {
@@ -442,7 +442,7 @@ internal fun ColumnsBody(
                                         ) {
                                             val preview = if (e.isFolder) null else HomeThumbs.cached(e, look.dark)
                                             Icon(kindIcon(kindOf(e, preview)), if (sel) fg else (code ?: p.textDim), 18.dp)
-                                            Label(shownName(e, state.prefs.showExtensions), fg, TextSize.bodyLarge, Modifier.weight(1f))
+                                            EntryTitle(e, fg, TextSize.bodyLarge, Modifier.weight(1f))
                                             if (e.isFolder) Icon(XnotesIcons.next, if (sel) fg else p.textDim, 14.dp)
                                         }
                                     }
@@ -484,7 +484,7 @@ private fun ColumnPreviewPane(e: IosDocumentEntry, look: EntryLook, state: HomeS
             Thumb(preview, Modifier.fillMaxSize(), whole = true)
         }
         Spacer(Modifier.height(Space.s16))
-        Label(shownName(e, state.prefs.showExtensions), p.text, TextSize.heading, weight = FontWeight.SemiBold)
+        EntryTitle(e, p.text, TextSize.heading, weight = FontWeight.SemiBold)
         Spacer(Modifier.height(Space.s4))
         val pages = preview?.pages?.takeIf { it > 0 }?.let { plural("pages_count", it) }
         val meta = listOfNotNull(kindLabel(kind), pages, formatSize(e.size), look.whenText(e).ifEmpty { null }).joinToString(" · ")
@@ -711,7 +711,7 @@ private fun TimelineFileCard(
         }
         Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Label(shownName(e, state.prefs.showExtensions), p.text, TextSize.body, Modifier.weight(1f))
+                EntryTitle(e, p.text, TextSize.body, Modifier.weight(1f))
                 if (!state.selecting) EntryMenuButton(e, p.textDim, 28.dp)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s4)) {

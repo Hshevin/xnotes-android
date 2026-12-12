@@ -184,6 +184,10 @@ internal fun PreferencesPane(state: HomeState) {
             OptionSwitch(text("pref_per_folder_views"), prefs.perFolderViews) { state.setEveryFolder(!it) }
             PrefDivider()
             OptionSwitch(text("pref_tabs"), prefs.tabsEnabled) { prefs.updateTabs(it) }
+            if (prefs.tabsEnabled) {
+                PrefDivider()
+                OptionSwitch(text("pref_four_finger"), prefs.fourFingerTabs) { prefs.updateFourFingerTabs(it) }
+            }
             PrefDivider()
             OptionSwitch(text("pref_show_extensions"), prefs.showExtensions) { prefs.updateShowExtensions(it) }
         }

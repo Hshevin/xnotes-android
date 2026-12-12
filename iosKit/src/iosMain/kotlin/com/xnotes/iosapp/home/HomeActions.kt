@@ -62,7 +62,14 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
 
     private fun failed(results: List<LibraryResult>): Int = results.count { it !is LibraryResult.Success }
 
+    private fun blocked(items: List<Path>): Boolean {
+        if (items.none(ActiveDocuments::inUse)) return false
+        state.say(text("file_busy"))
+        return true
+    }
+
     fun rename(item: Path, name: String, done: (String?) -> Unit) {
+        if (ActiveDocuments.inUse(item)) return done(text("file_busy"))
         scope.launch {
             val result = withContext(Dispatchers.Default) { library.rename(item, name) }
             if (result is LibraryResult.Success) {
@@ -75,7 +82,7 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
     }
 
     fun trash(items: List<Path>) {
-        if (items.isEmpty()) return
+        if (items.isEmpty() || blocked(items)) return
         state.selected = emptySet()
         var results = emptyList<LibraryResult>()
         io(after = {
@@ -94,7 +101,7 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
 
     /** Permanently deletes [items] when Trash is turned off (0 days). */
     fun deleteDirect(items: List<Path>) {
-        if (items.isEmpty()) return
+        if (items.isEmpty() || blocked(items)) return
         state.selected = emptySet()
         var results = emptyList<LibraryResult>()
         io(after = {
@@ -119,6 +126,7 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
     }
 
     fun moveInto(items: List<Path>, target: Path) {
+        if (blocked(items)) return
         state.selected = emptySet()
         var results = emptyList<LibraryResult>()
         io(after = {
@@ -135,6 +143,7 @@ internal class HomeActions(private val state: HomeState, private val scope: Coro
 
     fun paste(target: Path) {
         val clip = state.clip ?: return
+        if (clip.cut && blocked(clip.items)) return
         var results = emptyList<LibraryResult>()
         io(after = {
             if (clip.cut) clip.items.zip(results).forEach { (from, r) -> if (r is LibraryResult.Success) state.followMove(from, r.path) }

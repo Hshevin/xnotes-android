@@ -35,6 +35,7 @@ internal class CanvasView(
     private val ink = checkNotNull(MetalInk.createOrNull())
     private val view = CanvasViewport()
     private val paper get() = doc.background.paperColor ?: if (dark) black else white
+    private val paneTouches = PaneTouches(editor).also { it.observe(this) }
     private val night get() = NightInk.enabled(dark, paper)
     private var lastNight = NightInk.enabled(dark, doc.background.paperColor ?: if (dark) black else white)
     private val cache = mutableMapOf<CanvasItem, List<MetalPart>>()

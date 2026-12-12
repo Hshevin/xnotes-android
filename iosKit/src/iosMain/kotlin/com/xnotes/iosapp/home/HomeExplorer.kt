@@ -329,7 +329,7 @@ private fun FileTile(e: IosDocumentEntry, look: EntryLook, open: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
-                Label(shownName(e, state.prefs.showExtensions), p.text, TextSize.bodyLarge)
+                EntryTitle(e, p.text, TextSize.bodyLarge)
                 val meta = listOfNotNull(look.where(e), look.whenText(e).ifEmpty { null }, formatSize(e.size).takeIf { look.view.showSize }).joinToString(" · ")
                 if (meta.isNotEmpty()) Label(meta, p.textDim, TextSize.label)
             }
@@ -480,7 +480,7 @@ private fun ListRow(e: IosDocumentEntry, look: EntryLook, wide: Boolean, open: (
             horizontalArrangement = Arrangement.spacedBy(Space.s8),
         ) {
             Column(Modifier.weight(1f, fill = false)) {
-                Label(shownName(e, state.prefs.showExtensions), fg, TextSize.bodyLarge)
+                EntryTitle(e, fg, TextSize.bodyLarge)
                 val where = look.where(e)
                 if (!wide && !compact) Label(listOfNotNull(where, if (e.isFolder) look.folderMeta(e) else look.whenText(e)).joinToString(" · "), dim, TextSize.label)
                 else if (where != null && !compact) Label(where, dim, TextSize.label)
@@ -660,5 +660,21 @@ private fun LayoutSwitcher(state: HomeState) {
                 Icon(layoutIcon(layout), if (on) p.selectionForeground else p.text, HomeSize.navIcon)
             }
         }
+    }
+}
+
+/** All explorer layouts use the same open-tab indicator. */
+@Composable
+internal fun EntryTitle(
+    entry: IosDocumentEntry, fg: Color, size: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier, weight: FontWeight? = null,
+) {
+    val name = shownName(entry, LocalHomeState.current.prefs.showExtensions)
+    val tabs = com.xnotes.iosapp.LocalWorkspace.current?.tabs
+    if (tabs?.keyOf(entry.path) == null) Label(name, fg, size, modifier, weight)
+    else Row(modifier.semantics { contentDescription = name + ", " + text("open_in_tab") },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+        Box(Modifier.size(Space.s8).background(fg, androidx.compose.foundation.shape.CircleShape))
+        Label(name, fg, size, weight = weight)
     }
 }

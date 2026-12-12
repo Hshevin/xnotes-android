@@ -89,8 +89,7 @@ internal class DocumentPanels(private val editor: InkEditor) {
         val note = doc ?: return
         val index = note.pages.indexOf(target)
         if (index < 0) return
-        val existing = note.bookmarks.firstOrNull { it.page == index }
-        if (existing != null) updateBookmark(existing, null)
+        if (note.bookmarks.any { it.page == index }) editBookmarks { removeAll { it.page == index } }
         else {
             val numbering = PageNumbering(note.pages.size, note.bodyStartPage ?: 0)
             val label = text("page_label") + " " + numbering.displayLabel(index, AppPreferences.preferBodyPageNumbers)

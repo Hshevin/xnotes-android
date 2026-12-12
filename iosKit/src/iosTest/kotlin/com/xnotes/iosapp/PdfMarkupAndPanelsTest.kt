@@ -62,6 +62,21 @@ class PdfMarkupAndPanelsTest {
         }
     }
 
+    @Test fun tappingTheCornerRemovesAllMarksOnThatPageAsOneUndoableEdit() {
+        val session = assertIs<LiteOpen.Opened>(store.create(docs, "Several", LiteKind.NOTE)).session
+        session.use {
+            val editor = InkEditor(it, SaveWorker.Inline) {}
+            val note = it.note!!
+            editor.panels.add(false)
+            val marks = listOf(Bookmark(0, "One"), Bookmark(1, "Other"), Bookmark(0, "Two"))
+            note.bookmarks.addAll(marks)
+            editor.panels.toggleBookmark(note.pages.first())
+            assertEquals(listOf(marks[1]), note.bookmarks.toList())
+            editor.replay(true)
+            assertEquals(marks, note.bookmarks.toList())
+        }
+    }
+
     @Test fun markupAndInsertSpaceSettingsPersistAcrossRelaunch() {
         val first = ToolSettings(defaults)
         assertEquals(MarkupMode.HIGHLIGHT, first.markupMode)

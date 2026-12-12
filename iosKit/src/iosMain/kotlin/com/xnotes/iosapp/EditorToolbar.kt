@@ -110,6 +110,7 @@ internal fun EditorToolbar(
     dark: Boolean,
     titleStyle: TextStyle,
     backToMap: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
     back: () -> Unit,
 ) {
     // In reading mode on paged notes/PDFs, the full-width bar hides so ReadingIslandsOverlay floats over the page.
@@ -201,6 +202,7 @@ internal fun EditorToolbar(
                 SettingsButton(editor, palette)
             }
         }
+        trailing()
     }
 }
 
@@ -265,6 +267,9 @@ internal fun ToolbarIcon(
 ) {
     val label = text(button.labelKey)
     val motion = LocalToolbarMotion.current
+    if (motion != null) DisposableEffect(motion, button) {
+        onDispose { motion.positions.current.remove(button) }
+    }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(

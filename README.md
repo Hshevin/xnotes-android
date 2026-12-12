@@ -10,7 +10,7 @@
 - **图层**：分页笔记、PDF 和画布都有常驻图层侧栏，可排序、显隐、锁定，带缩略图。
 - **iPad 导入**：单份或批量导入 PDF 和 Word（.docx），在本机转换成可书写、可搜索的批注笔记，保留原文件。
 - **PDF 批注**：导入 PDF 直接书写，可加宽页边留出旁注空间，支持文字高亮、下划线、删除线与评论。
-- **双窗格**：并排打开两份笔记或 PDF，也可同时看同一份文档的两个位置。
+- **双窗格**：并排打开两份笔记或 PDF，也可同时看同一份文档的两个位置。iPad 还可将画布加入分屏，打开标签页后可拖动标签分屏。
 - **Pro Pen 3 与其他手写笔按键**：录入实体按键，绑定工具、撤销或重做；支持按住临时使用、按一下切换和双击动作。
 - **Zotero 文献库**：连上自己的 Zotero（含 WebDAV 同步的 PDF），在分类树里浏览、搜索，点一篇就打开它的 PDF 写批注，笔记按 Zotero 分类存放；再点回到同一本笔记。
 - **可选的 AI**：截图或附上 PDF 向自己配置的模型提问，支持多个供应商、思考深度和联网搜索；只有点击发送时才会联网。
@@ -44,7 +44,7 @@ JAVA_HOME=/path/to/jdk-21 ./gradlew assembleDebug
 
 只构建 ARM64。签名、测试版包名与发布流程见 [AGENTS.md](AGENTS.md)，开发记录见 [文档索引](docs/movinkpad/README.md)。
 
-构建 iPad 版还需 Xcode、Ninja 和 Rust 稳定版（安装 `aarch64-apple-ios` 和 `aarch64-apple-ios-sim` 两个目标）。用 Xcode 打开 `iosApp/XNotes.xcodeproj`。
+构建 iPad 版还需 Xcode、命令行可用的 CMake、Ninja 和 Rust 稳定版（安装 `aarch64-apple-ios` 和 `aarch64-apple-ios-sim` 两个目标）。用 Xcode 打开 `iosApp/XNotes.xcodeproj`。首次构建需要联网下载锁定版本的依赖。
 
 ## 许可
 

@@ -64,7 +64,11 @@ internal class InkEditor(
     val tools = ToolSettings()
     var dark by mutableStateOf(false)
     var readingMode by mutableStateOf(false); private set
-    val effectiveReadOnly: Boolean get() = readOnly || readingMode
+    var replacing by mutableStateOf(false)
+    val effectiveReadOnly: Boolean get() = readOnly || readingMode || replacing
+    var onFocus: (() -> Unit)? = null
+    var onReopenTab: (() -> Unit)? = null
+    var onToggleTabs: (() -> Unit)? = null
     val finger: Boolean get() = prefs.fingerDrawing
     val hasPdf: Boolean get() = session.note?.let { doc -> doc.pdfFile != null && doc.pages.any { it.pdfPage != null } } == true
     var warning by mutableStateOf<String?>(null); private set
@@ -219,6 +223,11 @@ internal class InkEditor(
 
     fun releaseOwner() {
         if (released) return
+        onFocus = null
+        onReopenTab = null
+        onToggleTabs = null
+        onRequestEnablePageIds = null
+        onSaved = null
         cancelPointer?.invoke()
         selection?.clear()
         pdfInteraction?.clear()
