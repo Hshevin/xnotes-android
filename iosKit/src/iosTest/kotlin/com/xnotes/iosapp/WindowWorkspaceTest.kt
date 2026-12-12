@@ -38,7 +38,6 @@ class WindowWorkspaceTest {
     @BeforeTest fun create() {
         fs.createDirectories(docs)
         library = LiteStore(fs, docs, root / "Private", CgImageCodec, CgTextMeasurer)
-        prefs.updateTabs(true)
     }
 
     @AfterTest fun clean() {

@@ -42,7 +42,7 @@ internal class HomeState(
     var pane by mutableStateOf(HomePane.FILES)
     var rail by mutableStateOf(defaults.boolForKey(RAIL))
         private set
-    // All panes share preferences. The last folder or ordering change must survive a later edit in another window.
+    // Folder and ordering changes must survive later edits from the other pane.
     val defaultView by derivedStateOf { prefs.viewRevision; loadDefaultView() }
     private val folderViews by derivedStateOf { prefs.viewRevision; loadFolderViews() }
 

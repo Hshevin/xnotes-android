@@ -250,10 +250,8 @@
 "delete_permanently_confirm" = "永久删除？";
 "delete_permanently_body" = "“%1$s”将被永久删除。此操作无法撤销。";
 
-"read_only_other_window" = "只读 · 正在另一窗口编辑";
-"new_window" = "新建窗口";
+"read_only_other_pane" = "只读 · 正在另一窗格编辑";
 "zotero_label" = "Zotero";
-"split_system_hint" = "通过 iPad 多任务再打开一个 XNotes 窗口，即可并排查看两份笔记。";
 "layout_gallery" = "画廊";
 "layout_columns" = "分栏";
 "layout_timeline" = "时间线";

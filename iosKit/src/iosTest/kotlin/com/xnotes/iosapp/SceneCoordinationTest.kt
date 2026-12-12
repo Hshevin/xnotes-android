@@ -23,11 +23,18 @@ class SceneCoordinationTest {
         fs.deleteRecursively(root)
     }
 
-    @Test fun tabsTrackPageAndMovesAcrossRelaunchWithoutOwningSessions() {
+    @Test fun openInTabsDefaultsOnAndRespectsAnExplicitChoiceUntilReset() {
         val prefs = IosPreferencesState(defaults)
-        assertFalse(prefs.tabsEnabled)
-        prefs.updateTabs(true)
+        assertTrue(prefs.tabsEnabled)
+        prefs.updateTabs(false)
+        val reloaded = IosPreferencesState(defaults)
+        assertFalse(reloaded.tabsEnabled)
+        reloaded.reset()
+        assertTrue(reloaded.tabsEnabled)
         assertTrue(IosPreferencesState(defaults).tabsEnabled)
+    }
+
+    @Test fun tabsTrackPageAndMovesAcrossRelaunchWithoutOwningSessions() {
         val tabs = DocumentTabs("one", defaults, root)
         val a = FileTab(root / "Week 1" / "A.xnote", "a")
         val b = FileTab(root / "B.xcanvas", "b")
@@ -57,11 +64,9 @@ class SceneCoordinationTest {
         tabs.sync(emptyList(), null)
         tabs.keepVisible()
         assertTrue(DocumentTabs("one", defaults, root).open.isEmpty())
-        prefs.reset()
-        assertFalse(prefs.tabsEnabled)
     }
 
-    @Test fun twoWindowsEditDifferentFilesWhileSameFileFallsBackToReadOnly() {
+    @Test fun twoPanesEditDifferentFilesWhileSameFileFallsBackToReadOnly() {
         val ids = mapOf(
             "/docs/A.xnote".toPath() to FileIdentity(1L, 101L),
             "/docs/alias/A.xnote".toPath() to FileIdentity(1L, 101L),

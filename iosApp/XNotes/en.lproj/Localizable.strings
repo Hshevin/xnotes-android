@@ -250,10 +250,8 @@
 "delete_permanently_confirm" = "Delete permanently?";
 "delete_permanently_body" = "“%1$s” will be permanently deleted. This can’t be undone.";
 
-"read_only_other_window" = "Read-only · Editing in another window";
-"new_window" = "New window";
+"read_only_other_pane" = "Read-only · Editing in the other pane";
 "zotero_label" = "Zotero";
-"split_system_hint" = "Open another XNotes window with iPad multitasking to view two notes side by side.";
 "layout_gallery" = "Gallery";
 "layout_columns" = "Columns";
 "layout_timeline" = "Timeline";

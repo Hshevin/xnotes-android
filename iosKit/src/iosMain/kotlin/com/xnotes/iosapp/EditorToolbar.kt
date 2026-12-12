@@ -148,7 +148,7 @@ internal fun EditorToolbar(
                         }
                     }
                     BasicText(
-                        text("read_only_other_window"),
+                        text("read_only_other_pane"),
                         Modifier.padding(horizontal = Space.s12),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

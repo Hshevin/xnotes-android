@@ -19,10 +19,8 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
 
 /**
- * Coordinates open documents across iPadOS Split View / multi-window scenes so two scenes never
- * mutate the same file at once: the first scene holds the write lease, and any second scene opening
- * the same file gets a read-only reference view (scrolling and zooming freely without saving over
- * the writer). Also broadcasts cross-scene file changes so open Home screens stay fresh.
+ * Only one pane can edit a file. A second view can scroll and zoom independently while the
+ * writer saves. File changes refresh Home and update references in the tab strip.
  */
 internal class DocumentLeases(private val identityOf: (Path) -> FileIdentity? = ::fileIdentity) {
     private val lock = NSLock()
@@ -87,7 +85,7 @@ internal class DocumentLeases(private val identityOf: (Path) -> FileIdentity? = 
 
     private val tabs = mutableSetOf<DocumentTabs>()
 
-    // A file operation can be initiated by either pane in any connected scene.
+    // A file operation can be initiated by either pane.
     fun register(strip: DocumentTabs) { tabs += strip }
     fun unregister(strip: DocumentTabs) { tabs -= strip }
     fun followMove(from: Path, to: Path?) { tabs.forEach { it.followMove(from, to) } }

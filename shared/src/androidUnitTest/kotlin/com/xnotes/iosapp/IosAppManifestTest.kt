@@ -45,8 +45,9 @@ class IosAppManifestTest {
     }
 
     @Test
-    fun theAppSupportsMultipleWindowsAndAllOrientations() {
-        assertTrue(Regex("<key>UIApplicationSupportsMultipleScenes</key>\\s*<true/>").containsMatchIn(plist))
+    fun theAppUsesOneWindowAndSupportsAllOrientations() {
+        assertEquals("Keep documents in tabs or split panes within one XNotes window.",
+            false, boolKey("UIApplicationSupportsMultipleScenes"))
         for (o in listOf("Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight")) {
             assertTrue(o, "UIInterfaceOrientation$o" in plist)
         }

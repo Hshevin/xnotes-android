@@ -16,7 +16,7 @@ internal fun coastStep(velocity: Pt, seconds: Double): ScrollStep {
     return ScrollStep(velocity * ((1.0 - decay) / 2.0), velocity * decay)
 }
 
-/** The application has one idle timer even when multiple iPad windows are visible. */
+/** Restore the application's previous idle timer setting when the last owner releases it. */
 internal class IdleTimerOwners(private val read: () -> Boolean, private val write: (Boolean) -> Unit) {
     private val owners = mutableSetOf<String>()
     private var previous = false

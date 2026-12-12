@@ -15,7 +15,7 @@ internal enum class FingerAction(val label: String) {
 /**
  * App-wide user preferences on iPad, persisted in [NSUserDefaults]. Only settings this iPad
  * actually honours live here; editor and home both observe the same instance so toggles take
- * effect immediately across open windows.
+ * effect immediately in both panes.
  */
 internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults) {
     var viewRevision by mutableStateOf(0)
@@ -47,7 +47,7 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         taps = taps + (count to action)
         defaults.setObject(action.name, "gesture.tap.$count")
     }
-    var tabsEnabled by mutableStateOf(defaults.boolForKey(TABS))
+    var tabsEnabled by mutableStateOf(loadBool(TABS, DEFAULT_TABS))
         private set
     var showExtensions by mutableStateOf(defaults.boolForKey(SHOW_EXT))
         private set
@@ -100,7 +100,7 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         updateSqueeze(ACTION_SYSTEM)
         updateTrashDays(DEFAULT_TRASH_DAYS)
         updateDateStyle("day")
-        updateTabs(false)
+        updateTabs(DEFAULT_TABS)
         updateKeepAwake(false)
         updateMomentum(true)
         updateMinimap(true)
@@ -173,6 +173,7 @@ internal class IosPreferencesState(private val defaults: NSUserDefaults = NSUser
         private const val MOMENTUM = "editor.scrollMomentum"
         private const val MINIMAP = "canvas.minimap"
         private const val TABS = "home.openInTabs"
+        private const val DEFAULT_TABS = true
         private const val SHOW_EXT = "home.showExtensions"
         private const val PER_FOLDER = "home.perFolderViews"
         private const val SWITCHER = "home.switcherLayouts"

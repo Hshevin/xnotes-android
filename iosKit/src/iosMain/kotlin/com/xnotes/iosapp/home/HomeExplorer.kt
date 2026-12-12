@@ -670,7 +670,7 @@ internal fun EntryTitle(
     modifier: Modifier = Modifier, weight: FontWeight? = null,
 ) {
     val name = shownName(entry, LocalHomeState.current.prefs.showExtensions)
-    val tabs = com.xnotes.iosapp.LocalWorkspace.current?.tabs
+    val tabs = if (LocalHomeState.current.prefs.tabsEnabled) com.xnotes.iosapp.LocalWorkspace.current?.tabs else null
     if (tabs?.keyOf(entry.path) == null) Label(name, fg, size, modifier, weight)
     else Row(modifier.semantics { contentDescription = name + ", " + text("open_in_tab") },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {

@@ -28,7 +28,6 @@ import com.xnotes.storage.ios.listIosDocuments
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.Path
-import platform.UIKit.UIApplication
 
 /** A sidebar destination: what it shows and whether this iPad has it yet. */
 private class Destination(
@@ -41,17 +40,6 @@ private class Destination(
     val go: () -> Unit = {},
 )
 
-private fun openNewWindow(state: HomeState) {
-    val app = UIApplication.sharedApplication
-    if (!app.supportsMultipleScenes) {
-        state.say(text("split_system_hint"))
-        return
-    }
-    app.requestSceneSessionActivation(null, userActivity = null, options = null) { err ->
-        if (err != null) state.say(text("split_system_hint"))
-    }
-}
-
 private fun destinations(state: HomeState, recoveries: Int, trash: Int): Pair<List<Destination>, List<Destination>> {
     val prefs = state.prefs
     val home = Destination(
@@ -60,7 +48,6 @@ private fun destinations(state: HomeState, recoveries: Int, trash: Int): Pair<Li
     ) { state.go(state.root) }
     val top = buildList {
         add(home)
-        add(Destination("new_window", XnotesIcons.split, true) { openNewWindow(state) })
         add(Destination("ai_label", XnotesIcons.ai, true, chosen = state.pane == HomePane.AI) { state.show(HomePane.AI) })
         add(Destination("zotero_label", XnotesIcons.library, true, chosen = state.pane == HomePane.ZOTERO) { state.show(HomePane.ZOTERO) })
         add(Destination("recovery_materials", XnotesIcons.restore, true, recoveries, state.pane == HomePane.RECOVERY) { state.show(HomePane.RECOVERY) })
