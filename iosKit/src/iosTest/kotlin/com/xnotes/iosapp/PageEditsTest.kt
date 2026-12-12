@@ -41,28 +41,7 @@ class PageEditsTest {
     private fun ink() = Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), listOf(
         Sample(13.0, 10.0, 0.6), Sample(35.0, 32.0, 0.4)))
 
-    private fun pdf(name: String, width: Int = 216): Path {
-        val stream = "BT /F1 12 Tf 15 75 Td ($name) Tj ET"
-        val objects = listOf(
-            "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
-            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $width 144] /Contents 4 0 R /Annots [8 0 R] /Resources << /Font << /F1 5 0 R >> >> >>",
-            "<< /Length ${stream.length} >>\nstream\n$stream\nendstream",
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
-            "<< /Title ($name) /Parent 6 0 R /Dest [3 0 R /XYZ 0 144 0] >>",
-            "<< /Type /Annot /Subtype /Link /Rect [10 10 50 20] /A << /S /GoTo /D [3 0 R /Fit] >> >>",
-        )
-        val body = buildString {
-            append("%PDF-1.4\n")
-            val offsets = objects.mapIndexed { i, obj -> length.also { append("${i + 1} 0 obj\n$obj\nendobj\n") } }
-            val start = length
-            append("xref\n0 9\n0000000000 65535 f \n")
-            offsets.forEach { append("${it.toString().padStart(10, '0')} 00000 n \n") }
-            append("trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n$start\n%%EOF\n")
-        }
-        return (root / "$name.pdf").also { fs.write(it) { writeUtf8(body) } }
-    }
+    private fun pdf(name: String, width: Int = 216) = testPagePdf(root, name, width)
 
     @Test fun selectionOrderOperationsAndLastPage() {
         note("Steps").use { session ->
@@ -395,4 +374,27 @@ class PageEditsTest {
             assertTrue(reference.sourceIsCurrent())
         }
     }
+}
+
+internal fun testPagePdf(root: Path, name: String, width: Int = 216): Path {
+    val stream = "BT /F1 12 Tf 15 75 Td ($name) Tj ET"
+    val objects = listOf(
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $width 144] /Contents 4 0 R /Annots [8 0 R] /Resources << /Font << /F1 5 0 R >> >> >>",
+        "<< /Length ${stream.length} >>\nstream\n$stream\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
+        "<< /Title ($name) /Parent 6 0 R /Dest [3 0 R /XYZ 0 144 0] >>",
+        "<< /Type /Annot /Subtype /Link /Rect [10 10 50 20] /A << /S /GoTo /D [3 0 R /Fit] >> >>",
+    )
+    val body = buildString {
+        append("%PDF-1.4\n")
+        val offsets = objects.mapIndexed { i, obj -> length.also { append("${i + 1} 0 obj\n$obj\nendobj\n") } }
+        val start = length
+        append("xref\n0 9\n0000000000 65535 f \n")
+        offsets.forEach { append("${it.toString().padStart(10, '0')} 00000 n \n") }
+        append("trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n$start\n%%EOF\n")
+    }
+    return (root / "$name.pdf").also { KFiles.system.write(it) { writeUtf8(body) } }
 }

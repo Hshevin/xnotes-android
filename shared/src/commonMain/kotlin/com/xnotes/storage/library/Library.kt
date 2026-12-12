@@ -1,6 +1,7 @@
 package com.xnotes.storage.library
 
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.Document
 import com.xnotes.core.pal.asAssetFile
 import com.xnotes.core.pal.assetPath
 import com.xnotes.core.util.CoreLock
@@ -9,8 +10,10 @@ import com.xnotes.core.util.locked
 import com.xnotes.format.BundleMigration
 import com.xnotes.kio.Uuids
 import com.xnotes.storage.lite.LiteKind
+import com.xnotes.storage.lite.LiteRecovery
 import com.xnotes.storage.lite.LiteSession
 import com.xnotes.storage.lite.LiteStore
+import com.xnotes.storage.lite.linkNewFile
 import okio.FileMetadata
 import okio.FileSystem
 import okio.Path
@@ -183,11 +186,30 @@ class Library(
 
     /** Recovery records carry a source stamp and may be held by an existing session with that exact path. */
     private fun moveUnlessProtected(from: Path, to: Path) = store.withRecoveryIndex { recoveries ->
-        if (recoveries.any { files.withinEntry(it.original, from) || files.withinEntry(it.original, to) }) {
-            refuse(LibraryFailure.PENDING_RECOVERY)
-        }
+        if (protectedByRecovery(listOf(from, to), recoveries)) refuse(LibraryFailure.PENDING_RECOVERY)
         files.moveNew(from, to)
     }
+
+    private fun protectedByRecovery(items: List<Path>, recoveries: List<LiteRecovery>) =
+        recoveries.any { recovery -> items.any { files.withinEntry(recovery.original, it) } }
+
+    fun hasPendingRecovery(items: List<Path>) = store.withRecoveryIndex { protectedByRecovery(items, it) }
+
+    /** Check again under the recovery lock at publication. A null result means a pending recovery. */
+    fun publishMerge(items: List<Path>, name: String, note: Document, checkActive: () -> Unit, checkSources: () -> Unit): Path? =
+        try {
+            store.extract(items.first(), name, note, checkActive) { stage, target ->
+                store.withRecoveryIndex { recoveries ->
+                    if (protectedByRecovery(items + target, recoveries)) refuse(LibraryFailure.PENDING_RECOVERY)
+                    checkSources()
+                    checkActive()
+                    linkNewFile(stage, target)
+                }
+            }
+        } catch (failure: Refusal) {
+            if (failure.reason != LibraryFailure.PENDING_RECOVERY) throw failure
+            null
+        }
 
     fun copyInto(items: List<Path>, target: Path): List<LibraryResult> = changes(items) { item ->
         val info = checkTarget(item, target)

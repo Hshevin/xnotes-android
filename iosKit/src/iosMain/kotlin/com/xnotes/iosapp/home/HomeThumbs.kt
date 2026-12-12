@@ -3,6 +3,7 @@ package com.xnotes.iosapp.home
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.Document
 import com.xnotes.core.pal.NightInk
 import com.xnotes.iosapp.PageImages
 import com.xnotes.iosapp.PanelMapScene
@@ -23,6 +24,11 @@ import kotlin.math.roundToInt
 /** What a tile shows of a document once it has been read: its first page or drawing, how many pages, and whether it marks up a PDF. */
 internal class DocPreview(val image: ImageBitmap?, val pages: Int, val pdf: Boolean)
 
+internal fun Document.thumbnailImages(dark: Boolean): PageImages {
+    val filter = noteViews.load(identity.documentId).pdfFilter
+    return PageImages(this, dark, filterProvider = { filter }, thumbnail = true)
+}
+
 /** First-page previews for the home tiles, read one document at a time and kept for as long as the file is unchanged. */
 internal object HomeThumbs {
     /** Long side of a rendered preview, in pixels: a medium tile at 2x with room to spare. */
@@ -30,7 +36,7 @@ internal object HomeThumbs {
     private const val CANVAS_H = 340
     private val previews = mutableStateMapOf<String, DocPreview>()
     // PDFium and the document reader are not shared between threads; one reader keeps them serial.
-    private val reader = Mutex()
+    internal val reader = Mutex()
 
     private var filters by mutableIntStateOf(0)
 
@@ -56,7 +62,7 @@ internal object HomeThumbs {
         return opened.session.use { session ->
             runCatching {
                 session.note?.let { doc ->
-                    PageImages(doc, dark, filterProvider = { noteViews.load(session.documentId).pdfFilter }, thumbnail = true).use { images -> DocPreview(images.page(0, EDGE).bitmap(), doc.pages.size, doc.pdfFile != null) }
+                    doc.thumbnailImages(dark).use { images -> DocPreview(images.page(0, EDGE).bitmap(), doc.pages.size, doc.pdfFile != null) }
                 } ?: session.canvas?.let { canvas ->
                     val paper = canvas.background.paperColor ?: if (dark) black else white
                     val night = NightInk.enabled(dark, paper)
