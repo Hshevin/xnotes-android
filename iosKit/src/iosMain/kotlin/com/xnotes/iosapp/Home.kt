@@ -1,5 +1,9 @@
 package com.xnotes.iosapp
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -299,6 +303,19 @@ private fun ColumnScope.Viewer(
                         }
                     },
                 )
+            }
+            if (model.session.canvas != null) {
+                var opening by remember(model) { mutableStateOf(true) }
+                LaunchedEffect(model) {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    opening = false
+                }
+                val paper = model.session.canvas?.background?.paperColor?.let { Color(it.r, it.g, it.b) }
+                    ?: if (dark) Color.Black else Color.White
+                androidx.compose.animation.AnimatedVisibility(opening, enter = EnterTransition.None, exit = fadeOut(tween(180))) {
+                    Box(Modifier.fillMaxSize().background(paper))
+                }
             }
         }
         ScreenshotActionBar(model, dark)

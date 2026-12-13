@@ -2,8 +2,6 @@ package com.xnotes.iosapp
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -134,7 +132,15 @@ internal class BarTurn(
     suspend fun run() {
         if (progress.value == 1f) return
         steadyFrames()
-        progress.animateTo(1f, tween(GLIDE_MS, easing = LinearEasing))
+        var last = withFrameNanos { it }
+        var elapsed = 0L
+        while (elapsed < GLIDE_DURATION_NS) {
+            val now = withFrameNanos { it }
+            elapsed = barGlideNextElapsed(elapsed, now - last, GLIDE_DURATION_NS)
+            last = now
+            progress.snapTo((elapsed.toFloat() / GLIDE_DURATION_NS.toFloat()).coerceIn(0f, 1f))
+        }
+        progress.snapTo(1f)
         before = emptyMap()
         beforeExtent = null
     }
@@ -145,21 +151,27 @@ internal val LocalBarGlide = staticCompositionLocalOf<BarGlide?> { null }
 
 private val LocalBarTurn = staticCompositionLocalOf<BarTurn?> { null }
 
-private const val GLIDE_MS = 280
-private val GLIDE_EASING = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
-private const val FADED_SCALE = 0.8f
+private const val GLIDE_MS = 340
+private const val GLIDE_DURATION_NS = GLIDE_MS * 1_000_000L
+private const val MAX_FRAME_STEP_NS = 24_000_000L
+private val GLIDE_EASING = CubicBezierEasing(0.22f, 0.8f, 0.25f, 1f)
+private const val FADED_SCALE = 0.72f
 
 /** Old buttons are gone by here and new ones come from here on, so the two hardly show through each other. */
-private const val OUT_BY = 0.6f
-private const val IN_FROM = 0.2f
+private const val OUT_BY = 0.55f
+private const val IN_FROM = 0.22f
 
 internal fun barFadeOut(t: Float): Float = (1f - t / OUT_BY).coerceIn(0f, 1f)
 internal fun barFadeIn(t: Float): Float = ((t - IN_FROM) / (1f - IN_FROM)).coerceIn(0f, 1f)
 
+/** Advances glide elapsed time with a per-frame cap so a main-thread document draw hitch never swallows the animation. */
+internal fun barGlideNextElapsed(elapsedNs: Long, frameDeltaNs: Long, durationNs: Long = GLIDE_DURATION_NS): Long =
+    (elapsedNs + frameDeltaNs.coerceIn(0L, MAX_FRAME_STEP_NS)).coerceAtMost(durationNs)
+
 /** A frame this soon after the last counts as the screen running smoothly again. */
 private const val STEADY_GAP_NS = 24_000_000L
-private const val STEADY_FRAMES = 2
-private const val SETTLE_MAX_NS = 400_000_000L
+private const val STEADY_FRAMES = 3
+private const val SETTLE_MAX_NS = 450_000_000L
 
 /**
  * Returns once frames come steadily again. A tab switched to builds its document in the same

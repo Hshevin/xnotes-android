@@ -110,11 +110,10 @@ internal fun Modifier.barSurface(look: ToolbarLook, palette: ToolbarPalette): Mo
 internal fun BarLine(hug: Boolean, trailing: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
     val bar = LocalBar.current
     val scroll = rememberScrollState()
-    val overscroll = rememberSpringOverscrollEffect(bar.vertical, scroll)
     if (bar.vertical) Box(Modifier.width(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxHeight())) {
         Column(Modifier.then(if (hug) Modifier else Modifier.fillMaxHeight()), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(
-                Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().verticalScroll(scroll, overscrollEffect = overscroll).padding(vertical = Space.s4),
+                Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().verticalScroll(scroll, overscrollEffect = null).padding(vertical = Space.s4),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) { content() }
@@ -124,7 +123,7 @@ internal fun BarLine(hug: Boolean, trailing: (@Composable () -> Unit)? = null, c
     } else Box(Modifier.height(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxWidth())) {
         Row(Modifier.then(if (hug) Modifier else Modifier.fillMaxWidth()), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().horizontalScroll(scroll, overscrollEffect = overscroll).padding(horizontal = Space.s4),
+                Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().horizontalScroll(scroll, overscrollEffect = null).padding(horizontal = Space.s4),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) { content() }

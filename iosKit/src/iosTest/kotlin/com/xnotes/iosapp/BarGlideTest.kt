@@ -98,6 +98,16 @@ class BarGlideTest {
         assertEquals(Offset(520f, 0f), standing.getValue("offscreen").at)
     }
 
+    @Test fun slowFramesAreClampedSoAHitchNeverSwallowsTheGlide() {
+        // A 200 ms main-thread stall on a document switch only advances by one clamped step (24 ms).
+        val afterHitch = barGlideNextElapsed(0L, 200_000_000L, 340_000_000L)
+        assertEquals(24_000_000L, afterHitch)
+        // Normal 16 ms frames advance at real time and clamp cleanly at duration.
+        val afterNormal = barGlideNextElapsed(afterHitch, 16_000_000L, 340_000_000L)
+        assertEquals(40_000_000L, afterNormal)
+        assertEquals(340_000_000L, barGlideNextElapsed(330_000_000L, 16_000_000L, 340_000_000L))
+    }
+
     @Test fun oldButtonsFadeOutAndNewOnesFadeInGradually() {
         assertEquals(listOf(1f, 0f), listOf(barFadeOut(0f), barFadeOut(1f)))
         assertEquals(listOf(0f, 1f), listOf(barFadeIn(0f), barFadeIn(1f)))

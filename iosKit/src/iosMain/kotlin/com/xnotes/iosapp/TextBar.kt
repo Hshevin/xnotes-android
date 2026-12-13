@@ -47,8 +47,7 @@ internal fun FormatBar(surface: TextSurface, palette: ToolbarPalette) {
         Spacer(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
         Box(Modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
             val scroll = rememberScrollState()
-            val overscroll = rememberSpringOverscrollEffect(vertical = false, scrollState = scroll)
-            Row(Modifier.horizontalScroll(scroll, overscrollEffect = overscroll), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.horizontalScroll(scroll, overscrollEffect = null), verticalAlignment = Alignment.CenterVertically) {
                 FormatButtons(surface, palette) { dialog = true }
             }
         }

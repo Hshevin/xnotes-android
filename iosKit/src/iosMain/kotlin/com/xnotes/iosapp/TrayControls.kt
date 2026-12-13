@@ -87,9 +87,8 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
     }
     if (tray.items.isNotEmpty()) {
         val trayScroll = rememberScrollState()
-        val trayOverscroll = rememberSpringOverscrollEffect(vertical = false, scrollState = trayScroll)
         Row(
-            Modifier.widthIn(max = maxWidth).clipToBounds().horizontalScroll(trayScroll, overscrollEffect = trayOverscroll).fillMaxHeight(),
+            Modifier.widthIn(max = maxWidth).clipToBounds().horizontalScroll(trayScroll, overscrollEffect = null).fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
         for (item in tray.items) key(item) {

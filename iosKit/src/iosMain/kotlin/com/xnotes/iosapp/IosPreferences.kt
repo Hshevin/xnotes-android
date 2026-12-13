@@ -7,6 +7,7 @@ import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageSizeChoice
+import com.xnotes.core.tools.ToolbarEntry
 import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.core.tools.ToolbarSection
@@ -129,7 +130,7 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
     var toolbarColors by integer("toolbar.colors", ToolSettings.SWATCHES) { it.coerceIn(1, InkPalette.MAX_SWATCHES) }
     /** The bars hold only [IPAD_ITEMS]; what is left out of them never shows here. */
     var noteToolbar by keep("toolbar.note", NOTE_BAR_DEFAULT, { key -> arrayForKey(key)?.let { readLayout(it, NOTE_BAR, NOTE_BAR_DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
-    var canvasToolbar by keep("toolbar.canvas", CANVAS_BAR_DEFAULT, { key -> arrayForKey(key)?.let { readLayout(it, CANVAS_BAR, CANVAS_BAR_DEFAULT) } }) { key, v -> setObject(writeLayout(v), key) }
+    var canvasToolbar by keep("toolbar.canvas", CANVAS_BAR_DEFAULT, { key -> arrayForKey(key)?.let { readCanvasLayout(it) } }) { key, v -> setObject(writeLayout(v), key) }
 
     fun updateFingerDrawing(on: Boolean) { fingerDrawing = on }
     fun updateDoubleTap(action: String) { if (action in PENCIL_ACTIONS) doubleTapAction = action }
@@ -195,7 +196,18 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
         val CANVAS_BAR: Set<ToolbarItem> = (ToolbarLayout.CANVAS_ITEMS intersect IPAD_ITEMS) - ToolbarItem.TEXT_BOX
 
         val NOTE_BAR_DEFAULT: ToolbarLayout = ToolbarLayout.DEFAULT.on(NOTE_BAR)
-        val CANVAS_BAR_DEFAULT: ToolbarLayout = ToolbarLayout.CANVAS_DEFAULT.on(CANVAS_BAR)
+        /** Matches Android's note-aligned canvas bar order so common tools glide together instead of crossing paths. */
+        val CANVAS_BAR_DEFAULT: ToolbarLayout = ToolbarLayout(
+            listOf(
+                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.PEN), ToolbarEntry(ToolbarItem.HIGHLIGHTER), ToolbarEntry(ToolbarItem.ERASER))),
+                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.PAN), ToolbarEntry(ToolbarItem.SELECT), ToolbarEntry(ToolbarItem.LASSO), ToolbarEntry(ToolbarItem.SCREENSHOT), ToolbarEntry(ToolbarItem.AI))),
+                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.TAPE), ToolbarEntry(ToolbarItem.SHAPE), ToolbarEntry(ToolbarItem.MAP), ToolbarEntry(ToolbarItem.RULER), ToolbarEntry(ToolbarItem.TEXT))),
+                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.IMAGE))),
+                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.COLORS))),
+                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.UNDO), ToolbarEntry(ToolbarItem.REDO))),
+            ),
+        )
+        private val CANVAS_BAR_DEFAULT_BEFORE: ToolbarLayout = ToolbarLayout.CANVAS_DEFAULT.on(CANVAS_BAR)
 
         /** This layout with only the [among] items, and no section left empty by it. */
         private fun ToolbarLayout.on(among: Set<ToolbarItem>): ToolbarLayout =
@@ -208,6 +220,9 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
             saved.map { section -> (section as? List<*>).orEmpty().filterIsInstance<String>().map { it.drop(1) to it.startsWith("+") } },
             among, default,
         )
+
+        private fun readCanvasLayout(saved: List<*>): ToolbarLayout =
+            readLayout(saved, CANVAS_BAR, CANVAS_BAR_DEFAULT).let { if (it == CANVAS_BAR_DEFAULT_BEFORE) CANVAS_BAR_DEFAULT else it }
 
         private fun writePage(page: PageSizeChoice): Map<Any?, *> = mapOf(
             "size" to page.size.displayName, "landscape" to if (page.orientation == Orientation.LANDSCAPE) 1 else 0,
