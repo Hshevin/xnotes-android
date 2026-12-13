@@ -3,6 +3,7 @@ package com.xnotes.iosapp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -91,7 +92,7 @@ internal fun ToolbarAround(look: ToolbarLook, modifier: Modifier = Modifier, bar
 internal fun Modifier.barSurface(look: ToolbarLook, palette: ToolbarPalette): Modifier {
     if (look.floating) {
         val shape = RoundedCornerShape(MenuSize.corner)
-        return padding(Space.s8).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)
+        return padding(Space.s8).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).glidePillExtent(look.position.vertical)
     }
     return (if (look.position.vertical) fillMaxHeight() else fillMaxWidth()).background(palette.menu).drawBehind {
         val line = MenuSize.hairline.toPx()
@@ -104,20 +105,32 @@ internal fun Modifier.barSurface(look: ToolbarLook, palette: ToolbarPalette): Mo
     }
 }
 
-/** One line of tools along the bar: [lead] and [tail] stay put while [tools] scroll between them; [hug] keeps it only as long as they are. */
+/** One line of tools along the bar: [content] centres while it fits and scrolls once it overflows, while [trailing] stays pinned at the end. */
 @Composable
-internal fun BarLine(hug: Boolean, lead: @Composable () -> Unit, tools: @Composable () -> Unit, tail: @Composable () -> Unit) {
+internal fun BarLine(hug: Boolean, trailing: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
     val bar = LocalBar.current
     val scroll = rememberScrollState()
     val overscroll = rememberSpringOverscrollEffect(bar.vertical, scroll)
-    if (bar.vertical) Column(Modifier.width(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxHeight()), horizontalAlignment = Alignment.CenterHorizontally) {
-        lead()
-        Column(Modifier.weight(1f, fill = !hug).clipToBounds().verticalScroll(scroll, overscrollEffect = overscroll), horizontalAlignment = Alignment.CenterHorizontally) { tools() }
-        tail()
-    } else Row(Modifier.height(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxWidth()), verticalAlignment = Alignment.CenterVertically) {
-        lead()
-        Row(Modifier.weight(1f, fill = !hug).clipToBounds().horizontalScroll(scroll, overscrollEffect = overscroll), verticalAlignment = Alignment.CenterVertically) { tools() }
-        tail()
+    if (bar.vertical) Box(Modifier.width(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxHeight())) {
+        Column(Modifier.then(if (hug) Modifier else Modifier.fillMaxHeight()), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().verticalScroll(scroll, overscrollEffect = overscroll).padding(vertical = Space.s4),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) { content() }
+            if (trailing != null) Column(horizontalAlignment = Alignment.CenterHorizontally) { trailing() }
+        }
+        BarGlideLeaving()
+    } else Box(Modifier.height(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxWidth())) {
+        Row(Modifier.then(if (hug) Modifier else Modifier.fillMaxWidth()), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().horizontalScroll(scroll, overscrollEffect = overscroll).padding(horizontal = Space.s4),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) { content() }
+            if (trailing != null) Row(verticalAlignment = Alignment.CenterVertically) { trailing() }
+        }
+        BarGlideLeaving()
     }
 }
 

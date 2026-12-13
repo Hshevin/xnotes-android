@@ -22,42 +22,56 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.sign
 
 /**
- * Pure rubber-band math for scrollable bars: asymptotic resistance while dragging past a bound
- * and exact inverse mapping so grabbing mid-spring resumes smoothly with no jump.
+ * Pure hyperbolic rubber-band math (matching UIKit UIScrollView resistance) for scrollable bars:
+ * smooth resistance while dragging past a bound and exact inverse mapping so grabbing mid-spring
+ * resumes continuously with no jump.
  */
 internal object OverscrollMath {
-    const val MAX_PULL_DP = 56f
+    const val MAX_PULL_DP = 120f
     const val RESISTANCE = 0.55f
-    const val SETTLE_THRESHOLD_PX = 0.25f
-    const val SPRING_DAMPING = 0.86f
-    const val SPRING_STIFFNESS = 340f
-    const val MAX_RELEASE_VELOCITY_PX = 900f
-    const val EDGE_FLING_THRESHOLD_PX = 160f
-    const val EDGE_FLING_SCALE = 0.32f
+    const val SETTLE_THRESHOLD_PX = 0.5f
+    const val INTERACTION_THRESHOLD_PX = 2f
+    const val SPRING_DAMPING = 0.92f
+    const val SPRING_STIFFNESS = 180f
+    const val OUTWARD_VELOCITY_SCALE = 0.15f
+    const val MAX_OUTWARD_VELOCITY_PX = 220f
+    const val MAX_INWARD_VELOCITY_PX = 450f
+    const val EDGE_FLING_THRESHOLD_PX = 120f
+    const val EDGE_FLING_SCALE = 0.35f
+    const val MAX_EDGE_IMPULSE_PX = 750f
 
     fun rubberBand(rawPullPx: Float, maxPullPx: Float): Float {
         if (rawPullPx == 0f || maxPullPx <= 0f) return 0f
         val mag = abs(rawPullPx)
-        return sign(rawPullPx) * maxPullPx * (1f - exp(-(mag * RESISTANCE) / maxPullPx))
+        val scaled = mag * RESISTANCE
+        return sign(rawPullPx) * (maxPullPx * scaled) / (maxPullPx + scaled)
     }
 
     fun inverseRubberBand(visualPx: Float, maxPullPx: Float): Float {
         if (visualPx == 0f || maxPullPx <= 0f) return 0f
-        val clamped = abs(visualPx).coerceAtMost(maxPullPx * 0.99f)
-        val mag = -(maxPullPx / RESISTANCE) * ln(1f - clamped / maxPullPx)
+        val clamped = abs(visualPx).coerceAtMost(maxPullPx * 0.98f)
+        val mag = (maxPullPx * clamped) / (RESISTANCE * (maxPullPx - clamped))
         return sign(visualPx) * mag
+    }
+
+    /** Computes a bounded initial spring velocity on release so outward momentum glides smoothly instead of hitting a clamp. */
+    fun releaseVelocity(visualOffset: Float, axisVelocity: Float): Float {
+        if (axisVelocity == 0f || visualOffset == 0f) return 0f
+        return if (sign(axisVelocity) == sign(visualOffset)) {
+            (axisVelocity * OUTWARD_VELOCITY_SCALE).coerceIn(-MAX_OUTWARD_VELOCITY_PX, MAX_OUTWARD_VELOCITY_PX)
+        } else {
+            axisVelocity.coerceIn(-MAX_INWARD_VELOCITY_PX, MAX_INWARD_VELOCITY_PX)
+        }
     }
 }
 
 /**
- * Smooth elastic overscroll for horizontal and vertical toolbars. Unlike Compose Multiplatform's
- * default Cupertino overscroll, slow releases and cancelled drags past the limit always glide back
- * to zero with a spring instead of snapping abruptly.
+ * Smooth elastic overscroll for horizontal and vertical toolbars. Both normal releases, flings into
+ * a bound, and cancelled drags share one spring job so there is never a snap, clamp freeze, or
+ * competing coroutine when gliding back to zero.
  */
 internal class SpringOverscrollEffect(
     private val vertical: Boolean,
@@ -70,7 +84,7 @@ internal class SpringOverscrollEffect(
     private var settleJob: Job? = null
 
     override val isInProgress: Boolean
-        get() = abs(visualOffset) > OverscrollMath.SETTLE_THRESHOLD_PX || settleJob?.isActive == true
+        get() = abs(visualOffset) > OverscrollMath.INTERACTION_THRESHOLD_PX
 
     override val node: DelegatableNode = object : Modifier.Node(), LayoutModifierNode {
         override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
@@ -136,56 +150,57 @@ internal class SpringOverscrollEffect(
     ) {
         val axisVel = axis(velocity)
         if (abs(visualOffset) > OverscrollMath.SETTLE_THRESHOLD_PX) {
-            val clampedVel = axisVel.coerceIn(-OverscrollMath.MAX_RELEASE_VELOCITY_PX, OverscrollMath.MAX_RELEASE_VELOCITY_PX)
-            animateBack(clampedVel)
+            val initialVel = OverscrollMath.releaseVelocity(visualOffset, axisVel)
+            launchSettle(initialVel).join()
             return
         }
         val consumed = performFling(velocity)
         val remaining = axisVel - axis(consumed)
         if (abs(remaining) > OverscrollMath.EDGE_FLING_THRESHOLD_PX) {
             val impulse = (remaining * OverscrollMath.EDGE_FLING_SCALE)
-                .coerceIn(-OverscrollMath.MAX_RELEASE_VELOCITY_PX, OverscrollMath.MAX_RELEASE_VELOCITY_PX)
-            animateBack(impulse)
+                .coerceIn(-OverscrollMath.MAX_EDGE_IMPULSE_PX, OverscrollMath.MAX_EDGE_IMPULSE_PX)
+            launchSettle(impulse).join()
         } else if (abs(visualOffset) > OverscrollMath.SETTLE_THRESHOLD_PX) {
-            animateBack(0f)
+            launchSettle(0f).join()
         }
     }
 
     /** Guard for cancelled gestures that end scrolling without invoking [applyToFling]. */
     fun ensureSettled() {
         if (abs(visualOffset) <= OverscrollMath.SETTLE_THRESHOLD_PX || settleJob?.isActive == true) return
-        settleJob = scope.launch {
-            try {
-                animateBack(0f)
-            } finally {
-                settleJob = null
-            }
-        }
+        launchSettle(0f)
     }
 
-    private suspend fun animateBack(initialVelocity: Float) {
+    private fun launchSettle(initialVelocity: Float): Job {
         settleJob?.cancel()
-        val anim = Animatable(visualOffset)
-        try {
-            anim.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = OverscrollMath.SPRING_DAMPING,
-                    stiffness = OverscrollMath.SPRING_STIFFNESS,
-                ),
-                initialVelocity = initialVelocity,
-            ) {
-                val bounded = value.coerceIn(-maxPullPx, maxPullPx)
-                visualOffset = bounded
-                rawPull = OverscrollMath.inverseRubberBand(bounded, maxPullPx)
+        lateinit var job: Job
+        job = scope.launch {
+            val anim = Animatable(visualOffset)
+            try {
+                anim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = OverscrollMath.SPRING_DAMPING,
+                        stiffness = OverscrollMath.SPRING_STIFFNESS,
+                        visibilityThreshold = OverscrollMath.SETTLE_THRESHOLD_PX,
+                    ),
+                    initialVelocity = initialVelocity,
+                ) {
+                    visualOffset = value
+                    rawPull = OverscrollMath.inverseRubberBand(value, maxPullPx)
+                }
+                visualOffset = 0f
+                rawPull = 0f
+            } catch (cancelled: CancellationException) {
+                // Preserve the live mid-spring visualOffset so an immediate re-grab feels continuous.
+                rawPull = OverscrollMath.inverseRubberBand(visualOffset, maxPullPx)
+                throw cancelled
+            } finally {
+                if (settleJob === job) settleJob = null
             }
-            visualOffset = 0f
-            rawPull = 0f
-        } catch (cancelled: CancellationException) {
-            // Preserve the live mid-spring visualOffset so an immediate re-grab feels continuous.
-            rawPull = OverscrollMath.inverseRubberBand(visualOffset, maxPullPx)
-            throw cancelled
         }
+        settleJob = job
+        return job
     }
 }
 

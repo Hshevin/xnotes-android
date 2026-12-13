@@ -118,49 +118,37 @@ internal fun EditorToolbar(
     val bar = LocalBar.current
     val layout = AppPreferences.run { if (editor.session.canvas != null) canvasToolbar else noteToolbar }
     val sections = layout.sections.map { s -> s.visibleEntries.mapNotNull { e -> e.item.takeIf { it.shownFor(editor) } } }.filter { it.isNotEmpty() }
-    BarGlideHost(bar.vertical) {
-        BarLine(
-            hug = AppPreferences.toolbarLook.floating,
-            lead = {
-                GlideIcon(ToolbarButton.BACK, "back", palette, onClick = back)
-                if (backToMap != null) GlidePiece("back-to-map", ghost = { BackToMapPill(null, palette, titleStyle) {} }) {
-                    BackToMapPill(editor, palette, titleStyle, backToMap)
-                }
-                if (filename.isNotEmpty() && !bar.vertical) GlidePiece("title") {
-                    BasicText(
-                        filename, Modifier.widthIn(max = ToolbarSize.maxFilename).padding(end = Space.s12),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
-                    )
-                }
-                if (!editor.readOnly || editor.session.note != null) PanelActions(editor, palette)
-            },
-            tools = {
-                if (editor.readOnly) {
-                    if (!bar.vertical) BasicText(
-                        text("read_only_other_pane"), Modifier.padding(horizontal = Space.s12),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle.copy(color = palette.secondary),
-                    )
-                } else sections.dropLast(1).forEachIndexed { si, section ->
-                    GlidePiece("sep-$si", ghost = { ToolbarSeparator(palette) }) { ToolbarSeparator(palette) }
-                    section.forEach { ToolbarTool(it, editor, palette) }
-                }
-            },
-            tail = {
-                // The last group is clear of the scrolling tools, so it is in reach on every iPad width.
-                if (!editor.readOnly && sections.isNotEmpty()) {
-                    GlidePiece("sep-tail", ghost = { ToolbarSeparator(palette) }) { ToolbarSeparator(palette) }
-                    sections.last().forEach { ToolbarTool(it, editor, palette) }
-                }
-                GlidePiece("sep-end", ghost = { ToolbarSeparator(palette) }) { ToolbarSeparator(palette) }
-                if (editor.session.note != null) GlideIcon(
-                    ToolbarButton.SEARCH, "search", palette, chosen = editor.search.open, enabled = !editor.active,
-                ) {
-                    if (editor.search.open) editor.search.close() else editor.search.show()
-                }
-                SettingsButton(editor, palette)
-                trailing()
-            },
-        )
+    BarLine(
+        hug = AppPreferences.toolbarLook.floating,
+        trailing = trailing,
+    ) {
+        GlideIcon(ToolbarButton.BACK, "back", palette, onClick = back)
+        if (backToMap != null) GlidePiece("back-to-map", ghost = { BackToMapPill(null, palette, titleStyle) {} }) {
+            BackToMapPill(editor, palette, titleStyle, backToMap)
+        }
+        if (filename.isNotEmpty() && !bar.vertical) GlidePiece("title") {
+            BasicText(
+                filename, Modifier.widthIn(max = ToolbarSize.maxFilename).padding(end = Space.s12),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
+            )
+        }
+        if (!editor.readOnly || editor.session.note != null) PanelActions(editor, palette)
+        if (editor.readOnly) {
+            if (!bar.vertical) BasicText(
+                text("read_only_other_pane"), Modifier.padding(horizontal = Space.s12),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle.copy(color = palette.secondary),
+            )
+        } else sections.forEachIndexed { si, section ->
+            GlidePiece("sep-$si", ghost = { ToolbarSeparator(palette) }) { ToolbarSeparator(palette) }
+            section.forEach { ToolbarTool(it, editor, palette, dark) }
+        }
+        GlidePiece("sep-end", ghost = { ToolbarSeparator(palette) }) { ToolbarSeparator(palette) }
+        if (editor.session.note != null) GlideIcon(
+            ToolbarButton.SEARCH, "search", palette, chosen = editor.search.open, enabled = !editor.active,
+        ) {
+            if (editor.search.open) editor.search.close() else editor.search.show()
+        }
+        SettingsButton(editor, palette)
     }
 }
 
@@ -182,9 +170,9 @@ internal val ToolbarItem.button: ToolbarButton? get() = when (this) {
 }
 
 @Composable
-private fun ToolbarTool(item: ToolbarItem, editor: InkEditor, palette: ToolbarPalette) {
+private fun ToolbarTool(item: ToolbarItem, editor: InkEditor, palette: ToolbarPalette, dark: Boolean) {
     when (item) {
-        ToolbarItem.COLORS -> InkSwatches(editor, palette)
+        ToolbarItem.COLORS -> InkSwatches(editor, palette, dark)
         ToolbarItem.UNDO -> GlideIcon(ToolbarButton.UNDO, item.id, palette, enabled = !editor.active && editor.canUndo) { editor.replay(true) }
         ToolbarItem.REDO -> GlideIcon(ToolbarButton.REDO, item.id, palette, enabled = !editor.active && editor.canRedo) { editor.replay(false) }
         ToolbarItem.AI -> GlideIcon(ToolbarButton.AI, item.id, palette, chosen = editor.aiOpen, enabled = !editor.active) { editor.showAi(!editor.aiOpen) }

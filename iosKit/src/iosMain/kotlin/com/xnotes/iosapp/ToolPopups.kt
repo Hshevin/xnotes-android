@@ -123,11 +123,11 @@ internal fun ToolButton(editor: InkEditor, button: ToolbarButton, palette: Toolb
 
 /** The ink swatches; tapping the active swatch opens the colour picker, as on Android. */
 @Composable
-internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette) {
+internal fun InkSwatches(editor: InkEditor, palette: ToolbarPalette, dark: Boolean = editor.dark) {
     val custom = editor.tools.customColor
     val drag = LocalWorkspace.current?.colors
     val bar = LocalBar.current
-    ToolSettings.swatches(editor.dark).take(AppPreferences.toolbarColors).forEachIndexed { index, baseInk ->
+    ToolSettings.swatches(dark).take(AppPreferences.toolbarColors).forEachIndexed { index, baseInk ->
         val chosen = index == editor.tools.colorIndex
         val shownInk = if (chosen && custom != null) custom else baseInk
         val color = Color(shownInk.r, shownInk.g, shownInk.b)

@@ -1,8 +1,11 @@
 package com.xnotes.iosapp
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BarGlideTest {
@@ -51,6 +54,48 @@ class BarGlideTest {
         glide.clear()
         assertTrue(glide.next(false).before.isEmpty())
         assertEquals(1f, glide.next(false).progress.value)
+    }
+
+    @Test fun floatingPillExtentGlidesFromOldWidthAndResetsOnStyleChange() {
+        val glide = BarGlide()
+        val first = glide.next(vertical = false, floating = true).apply {
+            stand("pen" to 100f)
+            extent = 1240f
+        }
+        assertEquals(1240f, first.animatedExtent(1240f, 1f), 1e-3f)
+
+        val second = glide.next(vertical = false, floating = true).apply {
+            stand("pen" to 60f)
+            extent = 1350f
+        }
+        assertEquals(1240f, second.beforeExtent)
+        assertEquals(1240f, second.animatedExtent(1350f, 0f), 1e-3f)
+        val mid = second.animatedExtent(1350f, 0.5f)
+        assertTrue(mid > 1250f && mid < 1350f)
+        assertEquals(1350f, second.animatedExtent(1350f, 1f), 1e-3f)
+
+        // Switching midway carries the current live extent (still 1240 at progress=0) into the reversal.
+        val reversed = glide.next(vertical = false, floating = true)
+        assertEquals(1240f, reversed.beforeExtent)
+
+        // Toggling from floating to docked drops the floating pill extent memory.
+        val docked = glide.next(vertical = false, floating = false)
+        assertNull(docked.beforeExtent)
+    }
+
+    @Test fun scrolledOffPiecesKeepPositionForGlidingButAreMarkedNotVisibleForGhosts() {
+        val glide = BarGlide()
+        val first = glide.next(vertical = false, floating = true).apply {
+            viewport = Rect(0f, 0f, 500f, 60f)
+            enter("pen") {}
+            place("pen", Offset(100f, 0f), Offset(52f, 52f))
+            enter("offscreen") {}
+            place("offscreen", Offset(520f, 0f), Offset(52f, 52f))
+        }
+        val standing = first.standing()
+        assertTrue(standing.getValue("pen").visible)
+        assertFalse(standing.getValue("offscreen").visible)
+        assertEquals(Offset(520f, 0f), standing.getValue("offscreen").at)
     }
 
     @Test fun oldButtonsFadeOutAndNewOnesFadeInGradually() {

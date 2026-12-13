@@ -123,21 +123,25 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
     }
     if (editor.readingMode || window.hideTools) return
     val look = AppPreferences.toolbarLook
-    BoxWithConstraints(Modifier.barSurface(look, palette)) {
+    BoxWithConstraints {
         val compact = maxWidth < MinTouchTarget * 14
         key(editor) {
-            val name = editor.fileName
-            EditorToolbar(
-                filename = if (window.showTabs || compact) "" else if (AppPreferences.showExtensions) name else DocumentKind.stripSuffix(name),
-                editor = editor,
-                dark = dark,
-                titleStyle = titleStyle,
-                backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
-                trailing = {
-                    if (window.trayHost === editor) GlidePiece("tray-add") { AddToTray(window, palette) }
-                    GlidePiece("split") { SplitControls(window, pane, palette) }
-                },
-            ) { if (!window.busy) editor.save(back = true) }
+            BarGlideScope(look.position.vertical, look.floating) {
+                Box(Modifier.barSurface(look, palette)) {
+                    val name = editor.fileName
+                    EditorToolbar(
+                        filename = if (window.showTabs || compact) "" else if (AppPreferences.showExtensions) name else DocumentKind.stripSuffix(name),
+                        editor = editor,
+                        dark = dark,
+                        titleStyle = titleStyle,
+                        backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
+                        trailing = {
+                            if (window.trayHost === editor) GlidePiece("tray-add") { AddToTray(window, palette) }
+                            GlidePiece("split") { SplitControls(window, pane, palette) }
+                        },
+                    ) { if (!window.busy) editor.save(back = true) }
+                }
+            }
         }
     }
 }
