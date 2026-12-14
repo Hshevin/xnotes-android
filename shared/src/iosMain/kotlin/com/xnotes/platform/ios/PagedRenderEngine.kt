@@ -360,3 +360,34 @@ fun computeSharpTile(
         scale = scale,
     )
 }
+
+/**
+ * Keep the PDF at display resolution even when a single bitmap would exceed the tile budget.
+ * Anchor the grid to the page so a pan reuses existing tiles. One extra pixel on the trailing
+ * edges covers fractional UIKit frame boundaries without changing the sampling grid.
+ */
+fun pdfDisplayTiles(cover: Rect, viewport: Rect, scale: Double, baseEdge: Int): List<SharpTileSpec> {
+    if (!scale.isFinite() || scale <= 0.0 || maxOf(cover.w, cover.h) * scale <= baseEdge + 0.5) return emptyList()
+    val left = maxOf(cover.left, viewport.left)
+    val top = maxOf(cover.top, viewport.top)
+    val right = minOf(cover.right, viewport.right)
+    val bottom = minOf(cover.bottom, viewport.bottom)
+    if (!(right > left && bottom > top)) return emptyList()
+
+    val step = 1024
+    fun cells(start: Double, end: Double): IntRange =
+        kotlin.math.floor(start * scale / step).toInt() until kotlin.math.ceil(end * scale / step).toInt()
+    val columns = cells(left - cover.left, right - cover.left)
+    val rows = cells(top - cover.top, bottom - cover.top)
+    return buildList {
+        for (row in rows) for (column in columns) {
+            val x = column * step.toDouble() / scale
+            val y = row * step.toDouble() / scale
+            val w = minOf(cover.w - x, (step + 1) / scale)
+            val h = minOf(cover.h - y, (step + 1) / scale)
+            if (w <= 0.0 || h <= 0.0) continue
+            add(SharpTileSpec(Rect(cover.x + x, cover.y + y, w, h),
+                (w * scale).roundToInt().coerceAtLeast(1), (h * scale).roundToInt().coerceAtLeast(1), scale))
+        }
+    }
+}

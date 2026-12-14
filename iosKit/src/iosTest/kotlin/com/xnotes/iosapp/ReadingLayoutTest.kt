@@ -15,6 +15,8 @@ import com.xnotes.platform.ios.CgTextMeasurer
 import com.xnotes.storage.lite.*
 import kotlinx.cinterop.useContents
 import platform.CoreGraphics.CGRectMake
+import platform.UIKit.UIImageView
+import platform.UIKit.UIView
 import kotlin.test.*
 
 class ReadingLayoutTest {
@@ -27,6 +29,43 @@ class ReadingLayoutTest {
             repeat(pages - 1) { editor.panels.add() }
             editor.panels.page = editor.session.note!!.pages.first()
             try { test(editor) } finally { editor.resetView(); editor.releaseOwner() }
+        } finally { KFiles.system.deleteRecursively(root) }
+    }
+
+    @Test fun importedPdfGetsDisplayTilesAtFitAndSmallZoom() {
+        val root = KFiles.tempDirectory() / Uuids.random()
+        val docs = (root / "Documents").also(KFiles.system::createDirectories)
+        try {
+            val store = LiteStore(KFiles.system, docs, root / "Private", CgImageCodec, CgTextMeasurer)
+            val session = assertIs<LiteOpen.Opened>(store.importPdf(docs, "Reading", testPagePdf(root, "Paper", 72))).session
+            val editor = InkEditor(session, SaveWorker.Inline) {}
+            val host = PagedView(editor, false) { fail("PDF rendering failed") }
+            try {
+                host.contentScaleFactor = 2.0
+                host.setFrame(CGRectMake(0.0, 0.0, 1000.0, 700.0))
+                host.layoutIfNeeded()
+                fun tiles() = host.subviews.filterIsInstance<UIView>()
+                    .flatMap { it.subviews.filterIsInstance<UIImageView>() }
+                    .flatMap { it.subviews.filterIsInstance<UIImageView>() }
+                fun awaitTiles(): List<UIImageView> {
+                    repeat(100) {
+                        val ready = tiles()
+                        if (ready.size >= 2) return ready
+                        platform.CoreFoundation.CFRunLoopRunInMode(platform.CoreFoundation.kCFRunLoopDefaultMode, 0.03, false)
+                    }
+                    fail("Expected multiple PDF tiles")
+                }
+                val fit = awaitTiles()
+                editor.viewport!!.zoomBy(1.1)
+                host.layoutIfNeeded()
+                assertTrue(fit.all { it.superview == null })
+                val zoomed = awaitTiles()
+                assertTrue(zoomed.all { it.image != null })
+            } finally {
+                host.close()
+                editor.resetView()
+                editor.releaseOwner()
+            }
         } finally { KFiles.system.deleteRecursively(root) }
     }
 

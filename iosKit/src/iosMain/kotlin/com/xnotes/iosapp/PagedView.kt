@@ -11,6 +11,7 @@ import com.xnotes.core.tools.Tool
 import com.xnotes.platform.ios.FlowCodeProvider
 import com.xnotes.platform.ios.SharpTileSpec
 import com.xnotes.platform.ios.computeSharpTile
+import com.xnotes.platform.ios.pdfDisplayTiles
 import com.xnotes.platform.ios.paperRect
 import kotlinx.cinterop.*
 import kotlinx.coroutines.*
@@ -22,6 +23,7 @@ import platform.UIKit.*
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_queue_create
+import kotlin.concurrent.Volatile
 import kotlin.math.roundToInt
 
 /** Minimum zoom allowed on paged notes and PDFs, permitting shrinking well below screen width. */
@@ -69,10 +71,16 @@ internal class PagedView(
     private var wet = emptyMap<Int, List<Stroke>>()
     private var panelFocus: Page? = null
     private val wetViews = mutableMapOf<Int, PageWetImage>()
-    private val sharpViews = mutableMapOf<Int, Pair<SharpTileSpec, UIImageView>>()
+    private data class TileKey(val index: Int, val spec: SharpTileSpec)
+    private class Tile {
+        @Volatile var cancelled = false
+        var view: UIImageView? = null
+    }
+    private val sharpViews = mutableMapOf<TileKey, Tile>()
+    private val baseEdges = mutableMapOf<Int, Int>()
     private var sharpDirty = false
+    private var sharpViewport: Rect? = null
     private var renderGen = 0
-    private var sharpGen = 0
     private var fitZoom = 1.0
     private var caretBottomInset = 0.0
 
@@ -81,7 +89,7 @@ internal class PagedView(
         val edge = baseEdge(page)
         val gen = renderGen
         val isPdf = placement.pages.getOrNull(pageIndex)?.pdfPage != null
-        val sharpEntry = sharpViews[pageIndex]
+        baseEdges[pageIndex] = edge
 
         if (!isPdf || painter.isBaseCached(pageIndex, edge)) {
             existing.image = painter.page(pageIndex, edge, null)
@@ -100,22 +108,10 @@ internal class PagedView(
             }
         }
 
-        if (sharpEntry != null) {
-            val (spec, tileView) = sharpEntry
-            if (!isPdf || painter.isRegionCached(pageIndex, spec)) {
-                tileView.image = painter.pageRegion(pageIndex, spec)
-                sharpDirty = false
-            } else {
-                sharpViews.remove(pageIndex)?.second?.removeFromSuperview()
-                sharpGen++
-                sharpDirty = true
-                if (!dragging && !decelerating && !zooming) refreshSharpTiles()
-            }
-        } else if (zoomScale > fitZoom * 1.25) {
-            sharpGen++
-            sharpDirty = true
-            if (!dragging && !decelerating && !zooming) refreshSharpTiles()
-        }
+        // Tiles include ink and text. Never let an old composition cover a new edit.
+        removePageTiles(pageIndex)
+        sharpDirty = true
+        setNeedsLayout()
     }
 
     private fun scheduleHighlight() {
@@ -132,7 +128,6 @@ internal class PagedView(
     private fun repaintCode() {
         painter.invalidateFlow()
         renderGen++
-        sharpGen++
         // A page under the pen gets a fresh base when its wet overlay is removed.
         for ((index, view) in visible.toList()) {
             if (index !in wet && index in places.indices) refreshPageInPlace(index, view)
@@ -142,7 +137,6 @@ internal class PagedView(
     private val invalidatePages: () -> Unit = {
         scheduleHighlight()
         renderGen++
-        sharpGen++
         val nextPages = painter.displayPages.toList()
         val nextFrames = nextPages.map { it.paperRect(doc) }
         val modeChanged = editor.view.let { placement.mode != it.mode || placement.rotation != it.rotation || placement.vertical != it.verticalScroll }
@@ -166,7 +160,7 @@ internal class PagedView(
         }
         painter.invalidateFlow()
         if (structureChanged) {
-            visible.values.forEach { it.removeFromSuperview() }; visible.clear(); wetViews.clear()
+            visible.values.forEach { it.removeFromSuperview() }; visible.clear(); baseEdges.clear(); wetViews.clear()
             clearSharpTiles()
             sharpDirty = true
             setNeedsLayout()
@@ -186,8 +180,7 @@ internal class PagedView(
             if (existing != null) {
                 refreshPageInPlace(pageIndex, existing)
             } else {
-                sharpViews.remove(pageIndex)?.second?.removeFromSuperview()
-                sharpGen++
+                removePageTiles(pageIndex)
                 sharpDirty = true
                 setNeedsLayout()
             }
@@ -199,10 +192,13 @@ internal class PagedView(
 
     private val visible = mutableMapOf<Int, UIImageView>()
     private var bordered = !AppPreferences.hidePageBorders
-    private fun clearSharpTiles() {
-        sharpViews.values.forEach { it.second.removeFromSuperview() }
-        sharpViews.clear()
+    private fun removeTile(key: TileKey) {
+        val tile = sharpViews.remove(key) ?: return
+        tile.cancelled = true
+        tile.view?.removeFromSuperview()
     }
+    private fun removePageTiles(index: Int) = sharpViews.keys.filter { it.index == index }.forEach(::removeTile)
+    private fun clearSharpTiles() = sharpViews.keys.toList().forEach(::removeTile)
     /** The zoom range: the reader's own limits, else well below the width fit up to eight times it. */
     private fun zoomRange(): ClosedFloatingPointRange<Double> {
         val low = AppPreferences.minZoom?.let { fitZoom * it / 100 } ?: minOf(fitZoom, computePagedMinZoom(fitZoom))
@@ -229,7 +225,7 @@ internal class PagedView(
         scrollClamped(middle.x * zoomScale - sidebar - width / 2, middle.y * zoomScale - height / 2)
         settleRow()
         editor.noteZoom(zoomScale / fitZoom)
-        sharpGen++; clearSharpTiles(); sharpDirty = true
+        clearSharpTiles(); sharpDirty = true
         refreshSharpTiles()
     }
 
@@ -473,7 +469,6 @@ internal class PagedView(
         }
         override fun scrollViewWillBeginZooming(scrollView: UIScrollView, withView: UIView?) {
             panelFocus = null
-            sharpGen++
             clearSharpTiles()
         }
         override fun scrollViewDidEndZooming(scrollView: UIScrollView, withView: UIView?, atScale: Double) {
@@ -656,21 +651,10 @@ internal class PagedView(
 
     private fun refreshSharpTiles() {
         if (closed || fittedWidth == 0.0 || wet.isNotEmpty()) return
-        if (zoomScale <= fitZoom * 1.25) {
-            if (sharpViews.isNotEmpty()) clearSharpTiles()
-            sharpDirty = false
-            return
-        }
         val screenScale = window?.screen?.scale ?: contentScaleFactor
         val viewport = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
-        val visibleIndices = places.indices.filter { places[it].intersects(viewport) }.toSet()
-        for (stale in sharpViews.keys - visibleIndices) {
-            sharpViews.remove(stale)?.second?.removeFromSuperview()
-        }
-        val gen = ++sharpGen
-        val requests = mutableListOf<Triple<Int, SharpTileSpec, UIImageView>>()
-        for (index in visibleIndices) {
-            val baseView = visible[index] ?: continue
+        val wanted = mutableSetOf<TileKey>()
+        for (index in visible.keys) {
             val pageRect = places[index]
             val cover = frames[index]
             val visibleInPage = Rect(
@@ -679,26 +663,39 @@ internal class PagedView(
                 viewport.w,
                 viewport.h,
             )
-            val spec = computeSharpTile(cover, visibleInPage, zoomScale, screenScale) ?: continue
-            val existing = sharpViews[index]
-            if (!sharpDirty && existing != null && existing.first == spec) continue
-            requests.add(Triple(index, spec, baseView))
+            if (placement.pages[index].pdfPage != null) {
+                val edge = baseEdges.getValue(index)
+                for (spec in pdfDisplayTiles(cover, visibleInPage, zoomScale * screenScale, edge)) {
+                    wanted.add(TileKey(index, spec))
+                }
+            } else if (zoomScale > fitZoom * 1.25) {
+                computeSharpTile(cover, visibleInPage, zoomScale, screenScale)?.let { wanted.add(TileKey(index, it)) }
+            }
         }
         sharpDirty = false
-        if (requests.isEmpty()) return
-        dispatch_async(renderQueue) {
-            autoreleasepool {
-                for ((index, spec, baseView) in requests) {
-                    if (closed || gen != sharpGen) return@autoreleasepool
-                    val tileImage = runCatching { painter.pageRegion(index, spec) }.getOrNull() ?: continue
+        sharpViewport = viewport
+        (sharpViews.keys - wanted).forEach(::removeTile)
+        // Pending and displayed tiles share a key, so repeated layout passes reuse both.
+        for (key in wanted - sharpViews.keys) {
+            val (index, spec) = key
+            val baseView = visible.getValue(index)
+            val tile = Tile()
+            sharpViews[key] = tile
+            dispatch_async(renderQueue) {
+                autoreleasepool {
+                    if (tile.cancelled) return@autoreleasepool
+                    val image = runCatching { painter.pageRegion(index, spec) }.getOrNull()
                     NSOperationQueue.mainQueue.addOperationWithBlock {
-                        if (closed || gen != sharpGen || visible[index] != baseView) return@addOperationWithBlock
-                        val cover = frames.getOrNull(index) ?: return@addOperationWithBlock
-                        sharpViews.remove(index)?.second?.removeFromSuperview()
-                        val tileView = UIImageView(image = tileImage)
+                        if (closed || tile.cancelled || visible[index] != baseView) return@addOperationWithBlock
+                        if (image == null) {
+                            removeTile(key)
+                            return@addOperationWithBlock
+                        }
+                        val cover = frames[index]
+                        val tileView = UIImageView(image = image)
                         tileView.setFrame(CGRectMake(spec.clipRect.x - cover.x, spec.clipRect.y - cover.y, spec.clipRect.w, spec.clipRect.h))
                         baseView.addSubview(tileView)
-                        sharpViews[index] = spec to tileView
+                        tile.view = tileView
                     }
                 }
             }
@@ -716,7 +713,7 @@ internal class PagedView(
         val aspect = width / if (turned) clear else tall
         if (!placement.vertical && placement.aspect != aspect) {
             placement = place(placement.pages, aspect); sizePaper()
-            visible.values.forEach { it.removeFromSuperview() }; visible.clear(); wetViews.clear(); clearSharpTiles()
+            visible.values.forEach { it.removeFromSuperview() }; visible.clear(); baseEdges.clear(); wetViews.clear(); clearSharpTiles()
             fittedWidth = 0.0
         }
         if (fittedWidth != width) {
@@ -724,6 +721,7 @@ internal class PagedView(
             val before = shownWindow()
             val previous = fittedWidth
             fittedWidth = width
+            sharpDirty = true
             fitZoom = width / placement.fitWidth
             val reading = doc.pages.indexOf(editor.panels.page).takeIf { started && it >= 0 } ?: initialPage.coerceIn(places.indices)
             started = true
@@ -748,8 +746,8 @@ internal class PagedView(
         if (!editor.active) editor.panels.page = panelFocus ?: doc.pages[placement.readAt(shownWindow().center).coerceAtMost(doc.pages.lastIndex)]
         val indices = places.indices.filter { places[it].intersects(viewport) }.toSet()
         for (index in visible.keys - indices) {
-            visible.remove(index)?.removeFromSuperview(); wetViews.remove(index)
-            sharpViews.remove(index)?.second?.removeFromSuperview()
+            visible.remove(index)?.removeFromSuperview(); baseEdges.remove(index); wetViews.remove(index)
+            removePageTiles(index)
         }
         for (index in wetViews.keys - wet.keys) {
             wetViews.remove(index)?.removeFromSuperview()
@@ -766,7 +764,9 @@ internal class PagedView(
                 val page = places[index]
                 val edge = baseEdge(page)
                 visible.remove(index)?.removeFromSuperview()
-                sharpViews.remove(index)?.second?.removeFromSuperview()
+                removePageTiles(index)
+                baseEdges[index] = edge
+                sharpDirty = true
                 val model = placement.pages[index]
                 val isPdf = model.pdfPage != null
                 val image = UIImageView()
@@ -791,10 +791,6 @@ internal class PagedView(
                             NSOperationQueue.mainQueue.addOperationWithBlock {
                                 if (!closed && gen == renderGen && visible[index] == image) {
                                     image.image = rendered
-                                    if (zoomScale > fitZoom * 1.25 && !dragging && !decelerating && !zooming) {
-                                        sharpDirty = true
-                                        refreshSharpTiles()
-                                    }
                                 }
                             }
                         }
@@ -814,7 +810,11 @@ internal class PagedView(
                     }
                 }
             }
-            if (sharpDirty && !dragging && !decelerating && !zooming) refreshSharpTiles()
+            // Programmatic scrolling and window resizing may have no drag-end callback.
+            if (!dragging && !decelerating && !zooming &&
+                (sharpDirty || (viewport != sharpViewport && indices.any { placement.pages[it].pdfPage != null }))) {
+                refreshSharpTiles()
+            }
         } catch (_: Exception) { close(); fail() }
     }
 
@@ -861,7 +861,7 @@ internal class PagedView(
     fun close() {
         if (closed) return
         editor.autoScroll = false
-        closed = true; followAutoScroll(); renderGen++; sharpGen++; delegate = null; clearSharpTiles()
+        closed = true; followAutoScroll(); renderGen++; delegate = null; clearSharpTiles()
         highlightScope.cancel()
         touches.close()
         editor.search.attachProviders(null, null)

@@ -375,3 +375,28 @@ class PagedRenderEngineTest {
         }
     }
 }
+
+class PdfDisplayTilesTest {
+    @Test fun fitAndSmallZoomUsePhysicalPixelsOnlyWhenNeeded() {
+        val cover = Rect(-50.0, 10.0, 1000.0, 1400.0)
+        assertTrue(pdfDisplayTiles(cover, cover, 1.5, 2100).isEmpty())
+        val fit = pdfDisplayTiles(cover, cover, 2.0, 2560)
+        assertEquals(6, fit.size)
+        assertEquals(cover.left, fit.first().clipRect.left)
+        assertEquals(cover.bottom, fit.last().clipRect.bottom)
+        assertEquals(cover.right, fit.last().clipRect.right)
+        assertTrue(fit.all { it.scale == 2.0 && it.pixelWidth <= 1025 && it.pixelHeight <= 1025 })
+        assertTrue(pdfDisplayTiles(cover, cover, 1.6, 2100).isNotEmpty())
+    }
+
+    @Test fun zoomedPanReusesGridAndCoversSeams() {
+        val page = Rect(0.0, 0.0, 2000.0, 3000.0)
+        val tiles = pdfDisplayTiles(page, Rect(512.0, 0.0, 1024.0, 512.0), 4.0, 2560)
+        assertEquals(8, tiles.size)
+        assertTrue(tiles.all { it.scale == 4.0 && it.pixelWidth == 1025 && it.pixelHeight == 1025 })
+        assertEquals(1.0, (tiles[0].clipRect.right - tiles[1].clipRect.left) * 4)
+        assertEquals(1.0, (tiles[0].clipRect.bottom - tiles[4].clipRect.top) * 4)
+        assertEquals(tiles[1], pdfDisplayTiles(page, Rect(770.0, 0.0, 10.0, 10.0), 4.0, 2560).single())
+        assertTrue(pdfDisplayTiles(page, Rect(-500.0, 0.0, 100.0, 100.0), 4.0, 2560).isEmpty())
+    }
+}
