@@ -1,5 +1,11 @@
 package com.xnotes.iosapp.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -181,6 +187,7 @@ internal fun SelectionBar(all: List<Path>) {
     var colors by remember { mutableStateOf(false) }
     val trashOff = state.prefs.trashDays == 0
     val onlyFiles = picked.all { DocumentKind.ofName(it.name) != null }
+    val openable = picked.all { DocumentKind.ofName(it.name).let { k -> k == DocumentKind.NOTE || k == DocumentKind.CANVAS } }
     Row(Modifier.fillMaxWidth().height(HomeSize.chipRow).padding(top = Space.s8), verticalAlignment = Alignment.CenterVertically) {
         HomeIconButton(XnotesIcons.close, text("clear_selection")) { state.selected = emptySet() }
         Label(fmt("n_selected", picked.size), p.text, TextSize.bodyLarge, Modifier.padding(horizontal = Space.s8), FontWeight.Medium)
@@ -193,8 +200,27 @@ internal fun SelectionBar(all: List<Path>) {
             }
         }
         val opener = LocalOpener.current
-        if (onlyFiles && picked.size == 2) opener.pair?.let { pair ->
-            HomeIconButton(XnotesIcons.split, text("open_side_by_side")) { state.selected = emptySet(); pair(picked[0], picked[1]) }
+        val enter = fadeIn(tween(180)) + expandHorizontally(tween(180), expandFrom = Alignment.End)
+        val exit = fadeOut(tween(120)) + shrinkHorizontally(tween(180), shrinkTowards = Alignment.End)
+        val canSplit = openable && picked.size == 2 && opener.pair != null
+        val canTabs = openable && picked.size >= 2 && opener.tabs != null
+        AnimatedVisibility(visible = canSplit, enter = enter, exit = exit) {
+            HomeIconButton(XnotesIcons.split, text("open_side_by_side")) {
+                if (canSplit) {
+                    val first = picked[0]
+                    val second = picked[1]
+                    state.selected = emptySet()
+                    opener.pair?.invoke(first, second)
+                }
+            }
+        }
+        AnimatedVisibility(visible = canTabs, enter = enter, exit = exit) {
+            HomeIconButton(XnotesIcons.tabs, text("open_in_tabs")) {
+                if (canTabs) {
+                    state.selected = emptySet()
+                    opener.tabs?.invoke(picked)
+                }
+            }
         }
         if (picked.size >= 2 && picked.all { DocumentKind.ofName(it.name) == DocumentKind.NOTE }) {
             HomeIconButton(XnotesIcons.layers, text("merge_ellipsis")) { sheet.value = HomeSheet.Merge(picked) }

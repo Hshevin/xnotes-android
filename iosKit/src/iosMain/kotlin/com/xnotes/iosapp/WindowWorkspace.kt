@@ -274,6 +274,30 @@ internal class WindowWorkspace(
         }
     }
 
+    /** Opens several documents picked in Home as tabs, showing the first one. */
+    fun openTabs(pane: WindowPane, paths: List<Path>) {
+        if (split || !prefs.tabsEnabled || pane !in panes) return
+        val unique = paths.distinct()
+        if (unique.size < 2) return
+        runChange {
+            val first = unique.first()
+            val old = tabs.keyOf(first)?.let(tabs::get)
+            if (!replace(pane, first, old?.page ?: 0, pageOwner = old?.id)) return@runChange
+            val known = unique.drop(1).associateWith { path -> tabs.keyOf(path)?.let(tabs::get) }
+            val rest = withContext(Dispatchers.Default) {
+                unique.drop(1).mapNotNull { path ->
+                    known[path]
+                        ?: runCatching { identify(path) }.getOrNull()?.let { FileTab(path, it) }
+                        ?: storage.documentId(path)?.let { FileTab(path, it) }
+                }
+            }
+            if (disposed || !prefs.tabsEnabled || focused.path != first) return@runChange
+            if (tabs.hidden) tabs.toggleHidden()
+            tabs.openBatch(first, rest)
+            updatePreload()
+        }
+    }
+
     fun swap() {
         if (!split || !canResize) return
         val next = tabs.strip.a?.let { tabs.strip.swapSides(it) }

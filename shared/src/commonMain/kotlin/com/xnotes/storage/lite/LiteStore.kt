@@ -233,6 +233,18 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         }
     }
 
+    fun documentId(path: Path): String? {
+        if (LiteKind.of(path) == null || !inDocuments(path)) return null
+        return runCatching {
+            coordinateLiteRead(path) {
+                openRead(path).use { input ->
+                    val directory = ZipTail.read(input, allowComment = true)
+                    directory?.let { BundleHeader.read(input, it) }
+                }?.identity?.documentId ?: BundleHeader.read(path.asAssetFile()).identity?.documentId
+            }
+        }.getOrNull()
+    }
+
     private fun open(path: Path, inspect: ((ZipTail.Directory) -> Unit)?): LiteOpen = opening {
         val kind = LiteKind.of(path) ?: return@opening LiteOpen.Refused(LiteRefusal.UNSUPPORTED_KIND)
         if (!inDocuments(path)) return@opening LiteOpen.Refused(LiteRefusal.UNSUPPORTED_KIND)

@@ -60,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import com.xnotes.R
@@ -88,6 +90,7 @@ private val CLOSE_W = 22.dp
 private val STRIP_SLACK = 24.dp
 
 private const val LONG_PRESS_MS = 450L
+private const val SWAP_ANIM_MS = 240
 private val GLIDE = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
 private val LAYOUT = UniformStripLayout(start = 8f, gap = 4f, minW = 96f, maxW = 200f)
@@ -111,6 +114,31 @@ internal class TabBarState {
     var draggedW by mutableStateOf(0f)
 
     var sideBySide by mutableStateOf(true)
+}
+
+private class TabSwapTracker(initial: TabStrip) {
+    private var last = initial
+    var active by mutableStateOf(emptySet<Long>())
+        private set
+    var generation by mutableStateOf(0)
+        private set
+
+    fun observe(strip: TabStrip): Set<Long> {
+        if (strip == last) return active
+        val swapped = strip.swappedWith(last)
+        last = strip
+        if (swapped.isNotEmpty()) {
+            active = swapped
+            generation++
+        } else if (active.isNotEmpty()) {
+            active = emptySet()
+        }
+        return active
+    }
+
+    fun finish(gen: Int) {
+        if (generation == gen && active.isNotEmpty()) active = emptySet()
+    }
 }
 
 internal fun stripShown(tabs: OpenTabs, tray: Tray): Boolean {
@@ -217,9 +245,18 @@ internal fun TabBar(editor: Editor, bar: TabBarState, onClose: (List<Long>) -> U
             anyShown != null -> { indX = anyShown.x; indW = anyShown.w; indFill = panel; indOn = true }
             else -> { indX = 0f; indW = 0f; indFill = panel; indOn = false }
         }
-        // Nothing on the strip moves on its own: a switch, a close or a drop lands at once. Only while
-        // a drag is on do the tabs slide, parting where the dragged one would go.
+        // Nothing on the strip moves on its own: a switch, a close or a drop lands at once.
+        // Only a drag or a split swap slides tabs smoothly into their new slots.
+        val swapTracker = remember { TabSwapTracker(strip) }
+        val swapping = swapTracker.observe(strip)
+        LaunchedEffect(swapTracker.generation) {
+            val gen = swapTracker.generation
+            if (gen == 0) return@LaunchedEffect
+            delay(SWAP_ANIM_MS.toLong())
+            swapTracker.finish(gen)
+        }
         val move: AnimationSpec<Float> = if (drag != null) tween(200, easing = GLIDE) else snap()
+        val swapMove: AnimationSpec<Float> = tween(SWAP_ANIM_MS, easing = GLIDE)
         val ix by animateFloatAsState(indX, move, label = "indX")
         val iw by animateFloatAsState(indW, move, label = "indW")
         val ifill = indFill
@@ -300,7 +337,8 @@ internal fun TabBar(editor: Editor, bar: TabBarState, onClose: (List<Long>) -> U
             }
             for (u in placed.units) {
                 if (u.ids.size != 2) continue
-                key("pair", u.ids[0]) {
+                val pairKey = minOf(u.ids[0], u.ids[1]) to maxOf(u.ids[0], u.ids[1])
+                key("pair", pairKey) {
                     val on = curPair != null && u.ids[0] == curPair.ids[0]
                     // Off screen a pair is one faint rounded block, its halves parted by a hairline; on screen the
                     // tab shape takes over, with the hairline still between its halves.
@@ -316,8 +354,10 @@ internal fun TabBar(editor: Editor, bar: TabBarState, onClose: (List<Long>) -> U
             }
             for (t in placed.tabs) {
                 key(t.id) {
-                    val tx by animateFloatAsState(t.x, move, label = "tabX")
-                    val tw by animateFloatAsState(t.w, move, label = "tabW")
+                    val isSwapping = drag == null && t.id in swapping
+                    val tabMove = if (isSwapping) swapMove else move
+                    val tx by animateFloatAsState(t.x, tabMove, label = "tabX")
+                    val tw by animateFloatAsState(t.w, tabMove, label = "tabW")
                     StripTab(
                         title = titles[t.id].orEmpty(),
                         kind = tabs[t.id]?.kind ?: DocumentKind.NOTE,
@@ -329,7 +369,10 @@ internal fun TabBar(editor: Editor, bar: TabBarState, onClose: (List<Long>) -> U
                         closable = closable,
                         description = describe(tabs, t.id, cur, shown, titles),
                         closeLabel = stringResource(R.string.tab_close_named, titles[t.id].orEmpty()),
-                        modifier = Modifier.offset((tx - scroll).dp, 0.dp).size(tw.dp, TAB_H),
+                        modifier = Modifier
+                            .offset((tx - scroll).dp, 0.dp)
+                            .size(tw.dp, TAB_H)
+                            .zIndex(if (isSwapping && t.id == cur) 1f else 0f),
                     )
                 }
             }

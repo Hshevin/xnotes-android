@@ -242,7 +242,7 @@ internal fun SelectionBar(
     count: Int,
     onClear: () -> Unit,
     onSelectAll: (() -> Unit)?,
-    actions: @Composable () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.medium

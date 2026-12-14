@@ -44,4 +44,21 @@ class SplitPairSelectionTest {
         assertNull(splitPairSelection(listOf(note,other),allowNativePairs=false))
         assertNull(splitPairSelection(listOf(map,note),allowNativePairs=false))
     }
+
+    @Test fun tabSelectionAcceptsTwoOrMoreNotesAndCanvasesInSelectionOrder() {
+        val second = note.copy(name = "second.xnote", documentUri = "content://library/second")
+        val sketch = note.copy(name = "sketch.xcanvas", documentUri = "content://library/sketch")
+        assertEquals(listOf(second, note), tabSelection(listOf(second, note)))
+        assertEquals(listOf(sketch, note, second), tabSelection(listOf(sketch, note, second)))
+        assertNull(tabSelection(listOf(note)))
+        assertNull(tabSelection(listOf(note, second), allowTabs = false))
+    }
+
+    @Test fun tabSelectionRefusesDirectoriesMapsUnknownFilesAndDuplicateSingleUri() {
+        val second = note.copy(name = "second.xnote", documentUri = "content://library/second")
+        assertNull(tabSelection(listOf(note, second, map)))
+        assertNull(tabSelection(listOf(note, second, note.copy(isDir = true, documentUri = "content://library/dir"))))
+        assertNull(tabSelection(listOf(note, second, note.copy(name = "raw.json", documentUri = "content://library/raw"))))
+        assertNull(tabSelection(listOf(note, note.copy(name = "alias.xnote"))))
+    }
 }

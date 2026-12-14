@@ -92,4 +92,49 @@ class OpenTabsRestoreTest {
             assertFalse(fresh.restoreOpen())
         }
     }
+
+    @Test
+    fun openBatchAddsRemainingFilesAfterActiveTabPreservingExistingTabs() = runParkingScenario { f ->
+        f.seed(f.source)
+        f.seed(f.target)
+        val thirdUri = "content://library/third"
+        val fourthUri = "content://library/fourth"
+        withContext(Dispatchers.Main) {
+            val editor = f.editor
+            val tabs = editor.tabs
+            tabs.turn(true)
+
+            editor.openAsync(f.sourceUri, "source.xnote")
+            tabs.sync()
+            assertEquals(1, tabs.openCount)
+            tabs.toggleHidden()
+            assertTrue(tabs.hidden)
+
+            // Open target as the active document, then register the rest of a multi-file batch.
+            editor.openAsync(f.targetUri, "target.xnote")
+            tabs.openBatch(
+                listOf(
+                    f.targetUri to "target.xnote",
+                    thirdUri to "third.xnote",
+                    f.sourceUri to "source.xnote",
+                    fourthUri to "fourth.xcanvas",
+                ),
+            )
+            assertFalse(tabs.hidden)
+            assertEquals(4, tabs.openCount)
+            assertEquals(
+                listOf(f.sourceUri, f.targetUri, thirdUri, fourthUri),
+                tabs.strip.order.map { tabs[it]?.uri },
+            )
+            assertEquals(f.targetUri, tabs[tabs.strip.a!!]?.uri)
+            assertEquals(null, tabs.strip.b)
+
+            // Subsequent sync preserves the newly added hidden tabs.
+            tabs.sync()
+            assertEquals(
+                listOf(f.sourceUri, f.targetUri, thirdUri, fourthUri),
+                tabs.strip.order.map { tabs[it]?.uri },
+            )
+        }
+    }
 }

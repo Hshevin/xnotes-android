@@ -1198,6 +1198,28 @@ private fun EditorScreen(
         }
     }
 
+    fun openTabs(entries: List<com.xnotes.ui.BrowseEntry>) {
+        if (!editor.tabs.enabled || entries.size < 2 || editor.openPanes.any { it.stylusInContact }) return
+        val first = entries.first()
+        val batch = entries.map { it.documentUri to it.name }
+        guardedAll { discarded ->
+            val hostCurrent = captureNativeHost()
+            scope.launch {
+                editor.openSingleFromHome(
+                    first.documentUri,
+                    first.name,
+                    discarded,
+                    stillCurrent = hostCurrent,
+                    onAdopted = {
+                        mapSourceOpener.userOpenedElsewhere()
+                        paneHomes = emptyMap(); paneHomeViews = emptyMap(); homeFocus = null; mainMenu = false
+                        editor.tabs.openBatch(batch)
+                    },
+                )
+            }
+        }
+    }
+
     fun openPairOneByOne(firstUri: String, secondUri: String) {
         if (editor.openPanes.any { it.stylusInContact }) return
         guardedAll {
@@ -1555,6 +1577,7 @@ private fun EditorScreen(
                 onOpenSplitEntries = { first, second ->
                     openSplit(first.documentUri,second.documentUri,first.name,second.name)
                 },
+                onOpenTabsEntries = ::openTabs,
                 onShareFiles = { uris -> shareFiles(uris) },
                 onOpenBeside = { uri ->
                     editor.visibleDocumentUri?.takeIf {
@@ -2195,7 +2218,7 @@ private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, clo
         if (idle()) app.splitSideBySide = !(app.splitSideBySide ?: automatic)
     }) else null
     val split: (() -> Unit)? = if (!app.inSplit) ({ actions.onSplitDocument(editor) }) else null
-    val swapSides: (() -> Unit)? = if (app.inSplit) ({ if (idle()) app.splitReversed = !app.splitReversed }) else null
+    val swapSides: (() -> Unit)? = if (app.inSplit) ({ if (idle()) { app.splitReversed = !app.splitReversed; app.tabs.sync() } }) else null
     val exitSplit: (() -> Unit)? = if (closable) ({ actions.onExitSplit(editor) }) else null
     if (editor.canvasOpen) {
         val renameFailed = stringResource(R.string.err_rename_note)

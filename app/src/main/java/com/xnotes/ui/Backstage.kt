@@ -12,8 +12,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -204,6 +206,7 @@ fun Backstage(
     onBackup: (export: Boolean) -> Unit = {},
     onOpenSplit: (String, String) -> Unit = { _, _ -> },
     onOpenSplitEntries: (BrowseEntry, BrowseEntry) -> Unit = { first,second -> onOpenSplit(first.documentUri,second.documentUri) },
+    onOpenTabsEntries: (List<BrowseEntry>) -> Unit = {},
     allowSplits: Boolean = true,
     allowNativePairs: Boolean = allowSplits,
     initialDocument: String? = null,
@@ -228,6 +231,7 @@ fun Backstage(
         saveCopyFile = onSaveCopyFile,
         exportFilePdf = onExportFilePdf,
         openSplit = onOpenSplitEntries,
+        openTabs = onOpenTabsEntries,
         allowNativePairs = allowNativePairs,
         openBeside = onOpenBeside,
         exportPdfs = onExportPdfs,
@@ -952,6 +956,7 @@ private class ExplorerCalls(
     val saveCopyFile: (String) -> Unit,
     val exportFilePdf: (String) -> Unit,
     val openSplit: (BrowseEntry, BrowseEntry) -> Unit,
+    val openTabs: (List<BrowseEntry>) -> Unit,
     val allowNativePairs: Boolean,
     val openBeside: (String) -> (() -> Unit)?,
     val exportPdfs: (List<BrowseEntry>, String, () -> Unit) -> Unit,
@@ -1908,12 +1913,31 @@ private fun ExplorerSection(
                 SelectionBar(selection.size, onClear = { selection.clear() }, onSelectAll = { selection.clear(); selection.addAll(arranged.orEmpty()) }) {
                     val files = selection.filterNot { it.isDir }
                     val fg = palette.selectionForeground.toComposeColor()
-                    if (selection.size == 1) ExplorerIcon(XnotesIcons.edit, stringResource(R.string.rename), fg) { renaming = selection.first(); selection.clear() }
-                    val pair = splitPairSelection(selection,allowNativePairs=calls.allowSplits || calls.allowNativePairs)
-                    val pairFiles=pair?.map {uri->files.first {it.documentUri==uri}}
-                    if (pairFiles != null) ExplorerIcon(XnotesIcons.split, stringResource(R.string.open_side_by_side), fg) {
-                        val first=pairFiles[0];val second=pairFiles[1]
-                        selection.clear();calls.openSplit(first,second)
+                    val enter = fadeIn(tween(180)) + expandHorizontally(tween(180), expandFrom = Alignment.End)
+                    val exit = fadeOut(tween(120)) + shrinkHorizontally(tween(180), shrinkTowards = Alignment.End)
+                    AnimatedVisibility(visible = selection.size == 1, enter = enter, exit = exit) {
+                        ExplorerIcon(XnotesIcons.edit, stringResource(R.string.rename), fg) {
+                            selection.singleOrNull()?.let { renaming = it; selection.clear() }
+                        }
+                    }
+                    val pair = splitPairSelection(selection, allowNativePairs = calls.allowSplits || calls.allowNativePairs)
+                    val pairFiles = pair?.map { uri -> files.first { it.documentUri == uri } }
+                    AnimatedVisibility(visible = pairFiles != null, enter = enter, exit = exit) {
+                        ExplorerIcon(XnotesIcons.split, stringResource(R.string.open_side_by_side), fg) {
+                            pairFiles?.let { (first, second) ->
+                                selection.clear()
+                                calls.openSplit(first, second)
+                            }
+                        }
+                    }
+                    val tabFiles = tabSelection(selection, allowTabs = calls.allowSplits && editor.tabs.enabled)
+                    AnimatedVisibility(visible = tabFiles != null, enter = enter, exit = exit) {
+                        ExplorerIcon(XnotesIcons.tabs, stringResource(R.string.open_in_tabs), fg) {
+                            tabFiles?.let { picked ->
+                                selection.clear()
+                                calls.openTabs(picked)
+                            }
+                        }
                     }
                     ExplorerIcon(XnotesIcons.moveToFolder, stringResource(R.string.move_to_folder), fg) { moving = selection.toList() }
                     ExplorerIcon(XnotesIcons.copy, stringResource(R.string.copy), fg) { clipboard = ClipItem(selection.toList(), false); selection.clear() }

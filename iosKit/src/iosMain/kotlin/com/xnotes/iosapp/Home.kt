@@ -190,6 +190,7 @@ private fun DocumentsHome(sceneId: String) {
                                             open = { window.open(pane, it) },
                                             beside = if (window.split) null else ({ window.openBeside(pane, it) }),
                                             pair = if (window.split) null else ({ a, b -> window.openPair(pane, a, b) }),
+                                            tabs = if (window.split || !AppPreferences.tabsEnabled) null else ({ window.openTabs(pane, it) }),
                                         ),
                                         restore = { window.open(pane, it.original, it) },
                                         created = { window.created(pane, it) },

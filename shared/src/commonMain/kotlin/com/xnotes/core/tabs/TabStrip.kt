@@ -68,6 +68,14 @@ data class TabStrip(
         return copy(order = next, a = id, b = null, focusB = false).touch(id)
     }
 
+    fun addAfter(anchor: Long, ids: List<Long>): TabStrip {
+        val fresh = ids.distinct().filter { it !in order }
+        if (fresh.isEmpty()) return this
+        val at = if (anchor in order) order.indexOf(unitOf(anchor).last()) + 1 else order.size
+        val next = order.toMutableList().apply { addAll(at, fresh) }
+        return copy(order = next)
+    }
+
     fun close(ids: Collection<Long>): TabStrip {
         var s = this
         for (id in ids) {
@@ -161,6 +169,13 @@ data class TabStrip(
         val pairs = pairs - left + (right to left)
         val next = copy(order = order, pairs = pairs)
         return if (a == left && b == right) next.copy(a = right, b = left, focusB = !focusB) else next
+    }
+
+    /** Returns the two shown tab ids when this strip is an in-place split swap of [previous]. */
+    fun swappedWith(previous: TabStrip): Set<Long> {
+        val left = a ?: return emptySet()
+        val right = b ?: return emptySet()
+        return if (previous.a == right && previous.b == left) setOf(left, right) else emptySet()
     }
 
     fun unitIndexOf(id: Long): Int = units().indexOfFirst { id in it }

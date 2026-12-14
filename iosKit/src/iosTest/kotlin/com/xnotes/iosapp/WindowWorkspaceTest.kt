@@ -1026,4 +1026,69 @@ class WindowWorkspaceTest {
         assertFalse(window.hasDocument)
         assertEquals(b, library.pendingRecoveries().single().original)
     }
+
+    @Test fun openTabsShowsFirstDocumentAddsRestAsSwitchableTabsAndPreservesExistingPairs() = exercise {
+        val existingLeft = file("ExistingLeft")
+        val existingRight = file("ExistingRight")
+        val first = file("First")
+        val second = file("Second", LiteKind.CANVAS)
+        val third = file("Third")
+        window.openPair(window.focused, existingLeft, existingRight)
+        finish()
+        val pairBefore = window.tabs.strip.pairs
+        window.homeAll()
+        finish()
+        window.tabs.toggleHidden()
+        assertTrue(window.tabs.hidden)
+
+        window.openTabs(window.focused, listOf(first, second, third))
+        finish()
+
+        assertFalse(window.split)
+        assertFalse(window.tabs.hidden)
+        assertEquals(first, window.focused.path)
+        assertEquals(listOf(existingLeft, existingRight, first, second, third), window.tabs.open.map { it.path })
+        assertEquals(pairBefore, window.tabs.strip.pairs)
+
+        // Switching to a background tab added by openTabs verifies its real documentId and opens cleanly.
+        val secondId = assertNotNull(window.tabs.keyOf(second))
+        window.changeTabs(window.tabs.strip.select(secondId))
+        finish()
+        assertEquals(second, window.focused.path)
+        assertNotNull(window.focused.editor?.session?.canvas)
+
+        val thirdId = assertNotNull(window.tabs.keyOf(third))
+        window.changeTabs(window.tabs.strip.select(thirdId))
+        finish()
+        assertEquals(third, window.focused.path)
+        assertNotNull(window.focused.editor?.session?.note)
+    }
+
+    @Test fun openTabsHandlesTwoFilesDisabledPreferenceAndMissingFirstFile() = exercise {
+        val a = file("Alpha")
+        val b = file("Beta")
+        val missing = docs / "Missing.xnote"
+
+        // If the first file fails to open, no background tabs are added.
+        window.openTabs(window.focused, listOf(missing, b))
+        finish()
+        assertFalse(window.hasDocument)
+        assertTrue(window.tabs.open.isEmpty())
+
+        // Disabled preference refuses batch tab opening.
+        prefs.updateTabs(false)
+        window.openTabs(window.focused, listOf(a, b))
+        finish()
+        assertFalse(window.hasDocument)
+        assertTrue(window.tabs.open.isEmpty())
+
+        // Two files open cleanly as two separate tabs with the first active.
+        prefs.updateTabs(true)
+        window.openTabs(window.focused, listOf(a, b))
+        finish()
+        assertFalse(window.split)
+        assertEquals(a, window.focused.path)
+        assertEquals(listOf(a, b), window.tabs.open.map { it.path })
+        assertTrue(window.tabs.strip.pairs.isEmpty())
+    }
 }

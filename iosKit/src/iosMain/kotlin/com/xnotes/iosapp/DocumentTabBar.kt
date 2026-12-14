@@ -1,5 +1,6 @@
 package com.xnotes.iosapp
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.xnotes.core.tabs.StripLayout
+import com.xnotes.core.tabs.TabStrip
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.iosapp.home.HomeMenu
 import com.xnotes.iosapp.home.MenuRow
@@ -37,7 +39,36 @@ import com.xnotes.iosapp.home.RenameDialog
 import com.xnotes.iosapp.home.fmt
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+
+private const val SWAP_ANIM_MS = 240
+private val SWAP_GLIDE = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+
+private class TabSwapTracker(initial: TabStrip) {
+    private var last = initial
+    var active by mutableStateOf(emptySet<Long>())
+        private set
+    var generation by mutableStateOf(0)
+        private set
+
+    fun observe(strip: TabStrip): Set<Long> {
+        if (strip == last) return active
+        val swapped = strip.swappedWith(last)
+        last = strip
+        if (swapped.isNotEmpty()) {
+            active = swapped
+            generation++
+        } else if (active.isNotEmpty()) {
+            active = emptySet()
+        }
+        return active
+    }
+
+    fun finish(gen: Int) {
+        if (generation == gen && active.isNotEmpty()) active = emptySet()
+    }
+}
 
 private val FileTab.title get() = if (AppPreferences.showExtensions) path.name else DocumentKind.stripSuffix(path.name)
 
@@ -109,6 +140,17 @@ private fun TabRow(
         }
     }
     val drag = state.drag
+    val swapTracker = remember { TabSwapTracker(strip) }
+    val swapping = swapTracker.observe(strip)
+    LaunchedEffect(swapTracker.generation) {
+        val gen = swapTracker.generation
+        if (gen == 0) return@LaunchedEffect
+        delay(SWAP_ANIM_MS.toLong())
+        swapTracker.finish(gen)
+    }
+    val swapPair = if (drag == null && swapping.isNotEmpty()) {
+        track.placed.units.firstOrNull { it.ids.size == 2 && it.ids.all { id -> id in swapping } }
+    } else null
     val next = drag?.order ?: strip
     val preview = remember(track, next) { track.preview(next).tabs.associateBy { it.id } }
     val moving = drag?.let { if (it.detach) listOf(it.id) else strip.unitOf(it.id) }.orEmpty()
@@ -116,18 +158,32 @@ private fun TabRow(
         Box(Modifier.width(with(density) { track.placed.trackW.toDp() }).fillMaxHeight()
             .onGloballyPositioned { state.track = it }
             .tabGestures(window, state, track, LocalHapticFeedback.current, with(density) { Space.s20.toPx() }) { menu = it }) {
+            swapPair?.let { pair ->
+                val pairW = with(density) { pair.w.toDp() }
+                val leftW = track.placed.widths[pair.ids[0]] ?: (pair.w / 2f)
+                Box(Modifier.offset { IntOffset(pair.x.roundToInt(), 0) }.width(pairW).fillMaxHeight()) {
+                    Box(Modifier.fillMaxSize().padding(top = Space.s4).background(palette.menu, RoundedCornerShape(topStart = Space.s8, topEnd = Space.s8)))
+                    Box(Modifier.offset { IntOffset(leftW.roundToInt(), 0) }.align(Alignment.CenterStart).width(MenuSize.hairline).height(Space.s24).background(palette.border))
+                }
+            }
             for (item in track.placed.tabs) {
                 val id = item.id
                 val tab = window.tabs[id] ?: continue
                 key(id) {
                     val target = preview.getValue(id)
                     val picked = id in moving
-                    val x by animateFloatAsState(target.x, tween(150), label = "tab")
+                    val isSwapping = swapPair != null && id in swapping
+                    val x by animateFloatAsState(
+                        target.x,
+                        if (isSwapping) tween(SWAP_ANIM_MS, easing = SWAP_GLIDE) else tween(150),
+                        label = "tab",
+                    )
                     val w = with(density) { item.w.toDp() }
                     val paired = target.half && !(picked && drag?.detach == true)
                     val right = paired && id in next.pairs.values
                     val shown = id in strip.shown
                     val face = when {
+                        isSwapping -> Color.Transparent
                         picked && drag?.order != null -> palette.selectionBackground
                         shown -> palette.menu
                         paired -> palette.border.copy(alpha = 0.55f)
@@ -139,10 +195,10 @@ private fun TabRow(
                     )
                     Box(Modifier.offset {
                         IntOffset(if (picked && drag?.order != null) (item.x + drag.distance).roundToInt() else x.roundToInt(), 0)
-                    }.width(w).fillMaxHeight().zIndex(if (picked) 1f else 0f)
+                    }.width(w).fillMaxHeight().zIndex(if (picked || (isSwapping && id == strip.current)) 1f else 0f)
                         .graphicsLayer { alpha = if (picked && drag?.order == null) 0.4f else 1f }) {
                         Box(Modifier.fillMaxSize().padding(top = Space.s4).background(face, shape))
-                        if (right || !shown && !paired && id != strip.order.firstOrNull()) {
+                        if (!isSwapping && (right || !shown && !paired && id != strip.order.firstOrNull())) {
                             Box(Modifier.align(Alignment.CenterStart).width(MenuSize.hairline).height(Space.s24).background(palette.border))
                         }
                         TabLabel(window, palette, tab, id, w, picked && drag?.order != null) { menu = id }

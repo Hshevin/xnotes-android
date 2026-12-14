@@ -62,8 +62,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import okio.Path
 
-/** How Home opens documents; [beside] and [pair] are null while the window already shows two. */
-internal class HomeOpener(val open: (Path) -> Unit, val beside: ((Path) -> Unit)? = null, val pair: ((Path, Path) -> Unit)? = null)
+/** How Home opens documents; [beside], [pair], and [tabs] are null while the window already shows two (or tabs are off). */
+internal class HomeOpener(
+    val open: (Path) -> Unit,
+    val beside: ((Path) -> Unit)? = null,
+    val pair: ((Path, Path) -> Unit)? = null,
+    val tabs: ((List<Path>) -> Unit)? = null,
+)
 
 internal val LocalOpener = staticCompositionLocalOf<HomeOpener> { error("No opener") }
 

@@ -115,6 +115,15 @@ internal class DocumentTabs(
 
     fun shown(tab: FileTab) = sync(listOf(tab), tab.path)
 
+    fun openBatch(anchorPath: Path, rest: List<FileTab>) {
+        val anchor = keyOf(anchorPath) ?: return
+        val valid = rest.distinctBy { it.path }.filter { it.path != anchorPath && it.path.toString().startsWith("$root/") }
+        if (valid.isEmpty()) return
+        val ids = valid.map { tab -> keyOf(tab.path) ?: register(tab) }
+        strip = strip.addAfter(anchor, ids)
+        persist()
+    }
+
     /** Follow panes opened outside the strip as well (Files, Home, links and recovery). */
     fun sync(visible: List<FileTab>, focused: Path?) {
         val valid = visible.distinctBy { it.path }.filter { it.path.toString().startsWith("$root/") }

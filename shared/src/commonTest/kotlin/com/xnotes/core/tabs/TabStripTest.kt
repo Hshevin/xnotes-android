@@ -34,6 +34,18 @@ class TabStripTest {
         assertFalse(s.split)
     }
 
+    @Test fun addAfterInsertsFreshIdsInOrderAndPreservesExistingPairs() {
+        val base = paired().open(9)
+        val added = base.addAfter(9, listOf(10, 2, 11, 10, 9))
+        assertEquals(listOf(1L, 5, 9, 10, 11, 2, 3, 4), added.order)
+        assertEquals(mapOf(1L to 5L), added.pairs)
+        assertEquals(9L, added.a)
+        assertNull(added.b)
+        val afterPair = paired().addAfter(1, listOf(8, 9))
+        assertEquals(listOf(1L, 5, 8, 9, 2, 3, 4), afterPair.order)
+        assertEquals(mapOf(1L to 5L), afterPair.pairs)
+    }
+
     @Test fun tappingAnotherTabShowsItAloneAndThePairWaits() {
         val s = paired().select(3)
         assertEquals(3L, s.a)
@@ -141,12 +153,16 @@ class TabStripTest {
     }
 
     @Test fun swappingSidesKeepsTheFocusOnItsTab() {
-        val s = paired().swapSides(5)
+        val before = paired()
+        val s = before.swapSides(5)
         assertEquals(listOf(5L, 1, 2, 3, 4), s.order)
         assertEquals(mapOf(5L to 1L), s.pairs)
         assertEquals(5L, s.a)
         assertEquals(1L, s.b)
         assertEquals(5L, s.current)
+        assertEquals(setOf(1L, 5L), s.swappedWith(before))
+        assertTrue(before.select(3).swappedWith(before).isEmpty())
+        assertTrue(before.swappedWith(before).isEmpty())
     }
 
     @Test fun aPlainDragMovesAPairAsOne() {

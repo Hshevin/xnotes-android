@@ -107,7 +107,11 @@ class OpenTabs internal constructor(private val app: Editor) {
                 val (left, right) = shown[0].second to shown[1].second
                 if (left !in s) s = s.open(left)
                 if (right !in s) s = s.copy(order = s.order + right)
-                if (s.pairs[left] != right) s = s.copy(a = left, b = null).join(right, right = true)
+                when {
+                    s.pairs[left] == right -> Unit
+                    s.pairs[right] == left -> s = s.swapSides(right)
+                    else -> s = s.copy(a = left, b = null).join(right, right = true)
+                }
                 s = s.copy(a = left, b = right, focusB = app.active === shown[1].first)
             }
         }
@@ -201,6 +205,32 @@ class OpenTabs internal constructor(private val app: Editor) {
         val id = restoreTarget() ?: return false
         select(id)
         return true
+    }
+
+    fun openBatch(entries: List<Pair<String, String>>) {
+        if (!enabled || entries.isEmpty()) return
+        if (hidden) hidden = false
+        sync()
+        val anchor = strip.a ?: return
+        val shownUri = tabs[anchor]?.uri
+        if (shownUri != null) closed.removeAll { app.isSameDocument(it.first, shownUri) }
+        val ids = ArrayList<Long>()
+        for ((uri, name) in entries.drop(1)) {
+            if (shownUri != null && app.isSameDocument(shownUri, uri)) continue
+            val existing = tabFor(uri)
+            val tab = if (existing != null) {
+                existing.uri = uri
+                if (name.isNotBlank()) existing.name = name
+                existing
+            } else {
+                Tab(nextId++, uri, name).also { tabs[it.id] = it }
+            }
+            closed.removeAll { app.isSameDocument(it.first, uri) }
+            ids += tab.id
+        }
+        strip = strip.addAfter(anchor, ids)
+        forgetClosed()
+        afterSync()
     }
 
     fun select(id: Long) = realize(strip.select(id))
