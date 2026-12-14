@@ -161,6 +161,8 @@ internal class PagedView(
             if (modeChanged && reading != null && reading in doc.pages) jump(reading)
             if (panelFocus !in doc.pages) panelFocus = null
             if (editor.panels.page !in doc.pages) editor.panels.page = doc.pages.first()
+            // A row taken away, by undo say, leaves the window over a gap.
+            if (!modeChanged && !dragging && fittedWidth > 0.0) settleRow(placement.readAt(shownWindow().center))
         }
         painter.invalidateFlow()
         if (structureChanged) {
@@ -296,6 +298,7 @@ internal class PagedView(
     private var dragRow = 0
     private var pullHint: UILabel? = null
     private var pullReady = false
+    private var adding = false
     private val canAddByPull get() = !editor.effectiveReadOnly && !editor.active && caretBottomInset == 0.0 && textInput.target == null
 
     /** How far the window hangs past the end of the note, in points as read. */
@@ -339,12 +342,11 @@ internal class PagedView(
         hint.center = placement.toView(at).let { CGPointMake(it.x * zoomScale, it.y * zoomScale) }
     }
 
-    /** True when the pull past the end was long enough and a page is on its way. */
-    private fun releasePull(): Boolean {
-        if (!canAddByPull || pulledPastEnd() < pullNeeded) return false
+    /** A pull past the end that was long enough asks for a page. */
+    private fun releasePull() {
+        if (!canAddByPull || pulledPastEnd() < pullNeeded) return
         pullHint?.removeFromSuperview(); pullHint = null; pullReady = false
-        NSOperationQueue.mainQueue.addOperationWithBlock { if (!closed && canAddByPull) editor.panels.add(doc.pages.last()) }
-        return true
+        adding = true
     }
 
     /** Where a side-by-side drag comes to rest: on its own row, or the next once it was pulled clear. */
@@ -485,7 +487,7 @@ internal class PagedView(
             scrollView: UIScrollView, withVelocity: CValue<CGPoint>, targetContentOffset: CPointer<CGPoint>?,
         ) {
             if (targetContentOffset == null) return
-            val adding = releasePull()
+            releasePull()
             if (!placement.vertical) {
                 val at = rowTarget(withVelocity.useContents { Pt(x, y) }, Pt(targetContentOffset.pointed.x, targetContentOffset.pointed.y))
                 targetContentOffset.pointed.x = at.x
@@ -502,6 +504,15 @@ internal class PagedView(
             refreshSharpTiles()
         }
         override fun scrollViewDidEndDragging(scrollView: UIScrollView, willDecelerate: Boolean) {
+            if (adding) {
+                adding = false
+                // The bounce has to be under way before it can be stopped, or it would carry the new page off again.
+                NSOperationQueue.mainQueue.addOperationWithBlock {
+                    if (closed || !canAddByPull) return@addOperationWithBlock
+                    setContentOffset(contentOffset, animated = false)
+                    editor.panels.add(doc.pages.last())
+                }
+            }
             if (!willDecelerate) {
                 sharpDirty = true
                 refreshSharpTiles()

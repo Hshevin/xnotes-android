@@ -9,9 +9,10 @@ class IosSettingsKeysTest {
     private val portable = mapOf(
         "HomeState.kt" to setOf("LAYOUT", "SORT", "DESCENDING", "GROUP", "VIEW_BLOB"),
         "NoteView.kt" to setOf("DEFAULTS"),
+        "CodeColors.kt" to setOf("nameKey"),
     )
     private val local = mapOf(
-        "HomeState.kt" to setOf("RAIL", "LAST_FOLDER", "PINNED", "RECENTS", "FOLDER_VIEWS"),
+        "HomeState.kt" to setOf("RAIL", "keyPrefix + LAST_FOLDER", "keyPrefix + PINNED", "keyPrefix + RECENTS", "keyPrefix + FOLDER_VIEWS"),
         "NoteView.kt" to setOf("NOTE + document"),
         "ZoteroPane.kt" to setOf("PREF_SELECTED", "PREF_EXPANDED", "PREF_TREE_HIDDEN"),
         "WindowTray.kt" to setOf("key"),
