@@ -1,10 +1,10 @@
 package com.xnotes.core.text
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 class MarkdownParserTest {
 
@@ -115,6 +115,19 @@ class MarkdownParserTest {
         assertEquals("Bob | Co", paras[b.cellFirstPara(2, 0)].plainText())
         assertEquals("", paras[b.cellFirstPara(2, 1)].plainText())
         assertEquals("after", paras.last().plainText())
+    }
+
+    @Test
+    fun tableStyleAndHighlightArePreservedInCells() {
+        val style = TableStyle(paddingPt = 8.0, borders = TableBorders.HORIZONTAL, banded = true)
+        val color = com.xnotes.core.model.Rgba(14, 30, 10, 90)
+        val cells = MarkdownParser.parse("| A | B |\n| --- | --- |\n| ==第一列== |", style, color)
+        assertEquals(4, cells.size)
+        val table = assertNotNull(cells.first().table)
+        assertTrue(cells.all { it.table === table && it.cellStart })
+        assertEquals(style.copy(headerRow = true), table.style)
+        assertEquals(color, cells[2].runs.single().style.highlight)
+        assertEquals("", cells[3].plainText())
     }
 
     @Test

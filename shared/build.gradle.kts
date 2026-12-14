@@ -5,6 +5,23 @@ plugins {
 
 val emojiSource = layout.projectDirectory.file("src/commonMain/data/emoji.tsv")
 val emojiKotlin = layout.buildDirectory.dir("generated/emoji/kotlin")
+// Use the exact HTML5 name table shipped with our Android parser as build input only.
+val entitySource = configurations.create("markdownEntitySource") { isTransitive = false }
+dependencies { add(entitySource.name, libs.commonmark.core) }
+val entityKotlin = layout.buildDirectory.dir("generated/markdown-entities/kotlin")
+val generateMarkdownEntities by tasks.registering {
+    inputs.files(entitySource)
+    outputs.dir(entityKotlin)
+    doLast {
+        val target = entityKotlin.get().file("com/xnotes/core/text/MarkdownEntities.kt").asFile
+        target.parentFile.mkdirs()
+        val data = zipTree(entitySource.singleFile).matching {
+            include("org/commonmark/internal/util/entities.txt")
+        }.singleFile.readText()
+        target.writeText("package com.xnotes.core.text\n\ninternal const val markdownEntities = \"\"\"" +
+            data.replace("$", "${'$'}{'$'}") + "\"\"\"\n")
+    }
+}
 val interopFixtures = layout.projectDirectory.dir("src/commonTest/fixtures/interop")
 val fixtureKotlin = layout.buildDirectory.dir("generated/interop-test/kotlin")
 val generateInteropFixtures by tasks.registering {
@@ -57,6 +74,7 @@ kotlin {
 
     sourceSets {
         commonMain { kotlin.srcDir(generateEmojiAliases) }
+        iosMain { kotlin.srcDir(generateMarkdownEntities) }
         commonTest { kotlin.srcDir("src/commonTestFixtures/kotlin"); kotlin.srcDir(generateInteropFixtures) }
         commonMain.dependencies { api(libs.okio); api(libs.kotlinx.datetime) }
         iosMain.dependencies {

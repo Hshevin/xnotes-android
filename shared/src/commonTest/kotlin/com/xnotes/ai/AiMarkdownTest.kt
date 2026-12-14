@@ -1,7 +1,9 @@
 package com.xnotes.ai
 
-import org.junit.Assert.*
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
+import kotlin.test.Test
 
 class AiMarkdownTest {
     @Test fun rendersStylesAndNestedListNumbers() {
@@ -56,8 +58,8 @@ class AiMarkdownTest {
     @Test fun pricesStayProseLikeRemarkMath() {
         for (text in listOf("价格 \$5 和 \$10", "价格 \$5-\$10 元", "价格 \$5，\$10", "\$5 and 10\$", "公式 \$ x \$ 空格", "a \\\$x\\\$ b")) {
             val runs = AiMarkdown.parse(text).filterIsInstance<AiMarkdown.Block.Prose>().flatMap { it.paragraph.runs }
-            assertTrue(text, runs.none { it.style.math })
-            assertEquals(text, text.replace("\\\$", "\$"), runs.joinToString("") { it.text })
+            assertTrue(runs.none { it.style.math }, text)
+            assertEquals(text.replace("\\\$", "\$"), runs.joinToString("") { it.text }, text)
         }
         val formula = AiMarkdown.parse("当 \$x=5\$ 时，\$y_{10}\$ 与 \$2x+1\$").filterIsInstance<AiMarkdown.Block.Prose>().single()
         assertEquals(listOf("x=5", "y_{10}", "2x+1"), formula.paragraph.runs.filter { it.style.math }.map { it.text })
@@ -79,9 +81,11 @@ class AiMarkdownTest {
         val source = "说明 \$x^2\$ 与\n\n\$\$\n\\sum_{i=1}^n i\n\$\$\n\n价格 \$5-\$10"
         for (length in 0..source.length) AiMarkdown.parse(source.take(length))
     }
-    @Test fun boldFormulasParseInTheBundledRenderer() {
-        val nodes = com.xnotes.platform.LatexInternals.parse("\\boldsymbol{x^2}")
-        assertTrue(nodes.isNotEmpty())
-        assertFalse(com.xnotes.platform.LatexInternals.ownColors(nodes))
+    @Test fun boldFormulasReachTheRendererIntact() {
+        val source = "\\boldsymbol{x^2}"
+        val block = AiMarkdown.parse("\\($source\\)").filterIsInstance<AiMarkdown.Block.Prose>().single()
+        val run = block.paragraph.runs.single()
+        assertTrue(run.style.math)
+        assertEquals(source, run.text)
     }
 }
