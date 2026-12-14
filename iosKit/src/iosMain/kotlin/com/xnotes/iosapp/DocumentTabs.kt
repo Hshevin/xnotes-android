@@ -33,6 +33,7 @@ internal class DocumentTabs(
 ) {
     private val key = workspacePrefix(root) + "scene.$scene.tabs"
     private var serial = 0L
+    private var lastActive: Long? = null
     private var files by mutableStateOf(load().associateBy { ++serial })
     var strip by mutableStateOf(restoreStrip())
         private set
@@ -78,6 +79,7 @@ internal class DocumentTabs(
     fun keepVisible() {
         files = files.filterKeys { it in strip.shown }
         strip = strip.retain { it in files }
+        if (lastActive?.let { it !in strip } == true) lastActive = null
         closed = emptyList()
         if (hidden) toggleHidden()
         persist()
@@ -95,6 +97,8 @@ internal class DocumentTabs(
             files = files - removed.toSet()
         }
         strip = next
+        next.current?.let { lastActive = it }
+        if (lastActive?.let { it !in strip } == true) lastActive = null
         if (layoutChanged) persist()
     }
 
@@ -125,13 +129,23 @@ internal class DocumentTabs(
             }
         }
         strip = next.copy(a = left, b = right, focusB = right != null && files[right]?.path == focused)
+        strip.current?.let { lastActive = it }
+        if (lastActive?.let { it !in strip } == true) lastActive = null
         persist()
     }
 
     fun focus(path: Path) {
         val id = keyOf(path) ?: return
-        if (id in strip.shown && strip.current != id) strip = strip.select(id)
+        if (id in strip.shown && strip.current != id) {
+            strip = strip.select(id)
+            strip.current?.let { lastActive = it }
+        }
     }
+
+    fun restoreTarget(): Long? = strip.current?.takeIf { it in strip }
+        ?: lastActive?.takeIf { it in strip }
+        ?: strip.used.entries.filter { it.key in strip }.maxByOrNull { it.value }?.key
+        ?: strip.order.firstOrNull()
 
     fun rememberPage(path: Path, page: Int) {
         val id = keyOf(path) ?: return

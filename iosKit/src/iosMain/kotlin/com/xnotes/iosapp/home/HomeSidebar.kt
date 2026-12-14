@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.xnotes.iosapp.LocalWorkspace
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
@@ -42,7 +43,13 @@ private class Destination(
     val go: () -> Unit = {},
 )
 
-private fun destinations(state: HomeState, recoveries: Int, trash: Int): Pair<List<Destination>, List<Destination>> {
+private fun destinations(
+    state: HomeState,
+    recoveries: Int,
+    trash: Int,
+    openTabs: Int = 0,
+    onRestoreTabs: () -> Unit = {},
+): Pair<List<Destination>, List<Destination>> {
     val prefs = state.prefs
     val home = Destination(
         "home", XnotesIcons.home, true,
@@ -50,6 +57,9 @@ private fun destinations(state: HomeState, recoveries: Int, trash: Int): Pair<Li
     ) { state.go(state.root) }
     val top = buildList {
         add(home)
+        if (openTabs > 0) {
+            add(Destination("restore_open_tabs", XnotesIcons.tabs, true, openTabs) { onRestoreTabs() })
+        }
         add(Destination("ai_label", XnotesIcons.ai, true, chosen = state.pane == HomePane.AI) { state.show(HomePane.AI) })
         add(Destination("zotero_label", XnotesIcons.library, true, chosen = state.pane == HomePane.ZOTERO) { state.show(HomePane.ZOTERO) })
         add(Destination("recovery_materials", XnotesIcons.restore, true, recoveries, state.pane == HomePane.RECOVERY) { state.show(HomePane.RECOVERY) })
@@ -75,7 +85,8 @@ internal fun HomeSidebar(state: HomeState, recoveries: Int, modifier: Modifier =
     val p = LocalHome.current
     val actions = LocalActions.current
     val prefs = state.prefs
-    val (top, bottom) = destinations(state, recoveries, trashCount(state))
+    val window = LocalWorkspace.current
+    val (top, bottom) = destinations(state, recoveries, trashCount(state), window?.openTabCount ?: 0) { window?.restoreTabs() }
     SidebarSheet(HomeSize.sidebar, modifier) {
         Row(Modifier.fillMaxWidth().height(HomeSize.header).padding(start = Space.s20, end = Space.s8), verticalAlignment = Alignment.CenterVertically) {
             WorkFolder(state, Modifier.weight(1f))
@@ -113,7 +124,8 @@ internal fun HomeSidebar(state: HomeState, recoveries: Int, modifier: Modifier =
 /** The sidebar folded to its icons, with a menu button to open it again. */
 @Composable
 internal fun HomeRail(state: HomeState, recoveries: Int, modifier: Modifier = Modifier) {
-    val (top, bottom) = destinations(state, recoveries, trashCount(state))
+    val window = LocalWorkspace.current
+    val (top, bottom) = destinations(state, recoveries, trashCount(state), window?.openTabCount ?: 0) { window?.restoreTabs() }
     SidebarSheet(HomeSize.rail, modifier) {
         Box(Modifier.fillMaxWidth().height(HomeSize.header), contentAlignment = Alignment.Center) {
             HomeIconButton(XnotesIcons.menu, text("expand_sidebar")) { state.toggleRail() }

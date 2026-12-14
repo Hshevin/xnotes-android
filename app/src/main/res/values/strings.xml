@@ -348,6 +348,7 @@
     <string name="tab_other_pane">%1$s, in the other pane</string>
     <string name="tab_paired">%1$s, in a split with %2$s</string>
     <string name="tab_open_mark">Open in a tab</string>
+    <string name="restore_open_tabs">Restore tabs</string>
     <string name="paste_image">Paste image</string>
     <string name="insert_image_ellipsis">Insert image…</string>
     <string name="stickers">Stickers</string>

@@ -491,8 +491,6 @@ private fun EditorScreen(
     val editorActivity=context as? EditorActivity
     val coldPresentation=editorActivity?.documentPresentation
     val coldBootstrap=editorActivity?.presentationBootstrap
-    val recentWriter=remember(context.applicationContext) {com.xnotes.ui.SplitRecentWriter.forFilesDir(context.filesDir)}
-    val recentState by recentWriter.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     // The LaTeX renderer resolves its fonts through the composition, so this is the
     // only place it can be built; the flow reaches it through MathRendering after.
@@ -1538,7 +1536,6 @@ private fun EditorScreen(
                 },
                 allowSplits = target == null,
                 allowNativePairs = true,
-                canRestoreSplit = recentState.loaded && (recentState.read as? com.xnotes.ui.SplitArrangementRead.Ready)?.request is com.xnotes.ui.SplitOpenRequest.Native,
                 initialDocument = target?.let { paneHomes[it.pane] },
                 backEnabled = target == null || homeFocus == target.pane,
                 onExitApp = { if (target == null) (context as? android.app.Activity)?.finish() else closePaneHome(target) },
@@ -1568,16 +1565,7 @@ private fun EditorScreen(
                         }
                     }
                 },
-                onChooseSplitPair = {
-                    if (editor.browseRoot == null) editor.useInternalStorage()
-                    editor.secondaryPane()
-                    paneHomes = mapOf(com.xnotes.ui.Pane.PRIMARY to null, com.xnotes.ui.Pane.SECONDARY to null)
-                    homeFocus = com.xnotes.ui.Pane.PRIMARY
-                    editor.splitRatio = 0.5f
-                    mainMenu = false
-                },
-                onOpenSplitFile = ::openArrangement,
-                onRestoreSplit = {openArrangement()},
+                onRestoreTabs = { editor.tabs.restoreOpen() },
                 onPickRoot = { browsePickerPane = target; pickRootLauncher.launch(null) },
                 onShareFile = { uri ->
                     if(kindOf(uri) in listOf(com.xnotes.core.util.DocumentKind.MIND_MAP,com.xnotes.core.util.DocumentKind.SPLIT)) shareFile(uri,asPdf=false)
@@ -1759,6 +1747,7 @@ private fun EditorScreen(
                     override fun openPair(first: String, second: String) = openSplit(first, second)
                     override fun closePane(pane: Editor) = closeTabPane(pane) { editor.tabs.closeStopped() }
                     override fun showHome() = actions.onMainMenu()
+                    override fun resumeShown() { mainMenu = false; parkedDocuments = null }
                 }
             }
             val second = editor.secondary

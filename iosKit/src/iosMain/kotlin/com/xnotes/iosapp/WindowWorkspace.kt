@@ -107,6 +107,8 @@ internal class WindowWorkspace(
     val singleBar get() = !stacked && split && panes.all { it.editor != null }
     val hasDocument get() = panes.any { it.editor != null }
     val showTabs get() = prefs.tabsEnabled && !tabs.hidden && hasDocument
+    val canRestoreTabs get() = !split && prefs.tabsEnabled && !hasDocument && tabs.open.isNotEmpty()
+    val openTabCount get() = if (canRestoreTabs) tabs.open.size else 0
     val canReopenTab get() = prefs.tabsEnabled && tabs.closed.isNotEmpty()
     val showTray get() = hasDocument && tray.items.isNotEmpty()
     val trayHost get() = if (showTabs || showTray) null else focused.editor ?: panes.firstNotNullOfOrNull { it.editor }
@@ -592,6 +594,29 @@ internal class WindowWorkspace(
                 Outcome.APPLIED -> if (evenSplit) { ratio = 0.5f; saveRatio() }
                 Outcome.BLOCKED -> Unit
             }
+        }
+    }
+
+    fun restoreTabs() {
+        if (!canRestoreTabs || busy) return
+        val id = tabs.restoreTarget() ?: return
+        runChange {
+            val first = tabs.strip.select(id)
+            val candidates = buildList {
+                add(first)
+                for (other in tabs.strip.order) {
+                    if (other in first.shown) continue
+                    add(tabs.strip.select(other))
+                }
+            }.distinctBy { it.shown }
+            for (next in candidates) {
+                when (realize(next)) {
+                    Outcome.APPLIED -> return@runChange
+                    Outcome.BLOCKED -> return@runChange
+                    Outcome.UNAVAILABLE -> continue
+                }
+            }
+            focused.say(text("tab_unavailable"))
         }
     }
 
