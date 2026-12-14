@@ -315,7 +315,6 @@ internal fun kindOf(e: IosDocumentEntry, preview: DocPreview?): EntryKind = when
     null -> EntryKind.FOLDER
     DocumentKind.CANVAS -> EntryKind.CANVAS
     DocumentKind.MIND_MAP -> EntryKind.MIND_MAP
-    DocumentKind.SPLIT -> EntryKind.SPLIT
     DocumentKind.PDF -> EntryKind.PDF
     DocumentKind.NOTE -> if (preview?.pdf == true) EntryKind.PDF else EntryKind.NOTE
 }

@@ -5,6 +5,8 @@ import com.xnotes.core.model.Document
 import com.xnotes.core.model.enableReferenceAnchors
 import com.xnotes.edit.PageOps
 import com.xnotes.kio.fileIdentity
+import com.xnotes.kio.openRead
+import com.xnotes.format.ZipTail
 import com.xnotes.core.pal.ImageCodec
 import com.xnotes.core.pal.TextMeasurer
 import com.xnotes.core.pal.asAssetFile
@@ -43,6 +45,10 @@ class LiteInkCopy(val path: Path, val omitted: Int)
 sealed interface LiteOpen {
     data class Opened(val session: LiteSession) : LiteOpen
     data class Refused(val reason: LiteRefusal) : LiteOpen
+}
+
+class LiteTab internal constructor(val opened: LiteOpen.Opened, internal val directory: ZipTail.Directory) : AutoCloseable {
+    override fun close() = opened.session.close()
 }
 
 sealed interface LiteSave {
@@ -200,14 +206,41 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         override fun close() = release(directory)
     }
 
-    fun open(path: Path): LiteOpen = opening {
+    fun open(path: Path): LiteOpen = open(path, null)
+
+    /** A private decode, without an editor, lease, or recovery adoption. */
+    fun preload(path: Path, id: String, limitBytes: Long): LiteTab? {
+        if (limitBytes <= 0) return null
+        var version: ZipTail.Directory? = null
+        val opened = open(path) { directory ->
+            require(directory.entries.sumOf { it.size } <= limitBytes)
+            version = directory
+        } as? LiteOpen.Opened ?: return null
+        if (opened.session.documentId == id) return LiteTab(opened, checkNotNull(version))
+        opened.session.close()
+        return null
+    }
+
+    fun stillCurrent(tab: LiteTab): Boolean {
+        val path = tab.opened.session.path
+        return inDocuments(path) && coordinateLiteRead(path) {
+            openRead(path).use { input ->
+                val directory = ZipTail.read(input, allowComment = true) ?: return@use false
+                tab.directory.sameAs(directory) &&
+                    BundleHeader.read(input, directory)?.identity?.documentId == tab.opened.session.documentId &&
+                    tab.opened.session.sourceIsCurrent()
+            }
+        }
+    }
+
+    private fun open(path: Path, inspect: ((ZipTail.Directory) -> Unit)?): LiteOpen = opening {
         val kind = LiteKind.of(path) ?: return@opening LiteOpen.Refused(LiteRefusal.UNSUPPORTED_KIND)
         if (!inDocuments(path)) return@opening LiteOpen.Refused(LiteRefusal.UNSUPPORTED_KIND)
         coordinateLiteRead(path) {
             val stamp = fileStamp(path) ?: return@coordinateLiteRead LiteOpen.Refused(LiteRefusal.NOT_FOUND)
             require(fs.metadata(path).isRegularFile)
             openWithAssets { assets ->
-                val decoded = codec.read(path, kind, assets)
+                val decoded = codec.read(path, kind, assets, inspect)
                 checkSource(path, stamp)
                 LiteSession(this, path, assets, decoded, stamp, null)
             }

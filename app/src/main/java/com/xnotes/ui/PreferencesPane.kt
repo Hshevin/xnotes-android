@@ -468,8 +468,8 @@ fun PreferencesPane(
                 R.string.pref_cache_memory_auto, R.string.pref_cache_memory_mb, R.string.pref_cache_help,
             ) { update(prefs.copy(cacheMemoryMb = it)) }
             CacheSlider(
-                prefs.tabCacheMb, TabCacheBudget.STEP_MB, TabCacheBudget.STEP_MB, TabCacheBudget.maxMb(),
-                TabCacheBudget.automaticMb(),
+                prefs.tabCacheMb, TabCacheBudget.STEP_MB, TabCacheBudget.STEP_MB, TabCacheBudget.maxMb(Runtime.getRuntime().maxMemory()),
+                TabCacheBudget.automaticMb(Runtime.getRuntime().maxMemory()),
                 R.string.pref_tab_cache_auto, R.string.pref_tab_cache_mb, R.string.pref_tab_cache_help,
             ) { update(prefs.copy(tabCacheMb = it)) }
             CheckRow(stringResource(R.string.pref_disable_front_buffering), prefs.disableFrontBuffering) {

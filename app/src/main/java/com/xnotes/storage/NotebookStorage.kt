@@ -282,7 +282,7 @@ class NotebookStorage internal constructor(private val context:Context,
         identity
     }
     suspend fun rediscover(id: String, roots: List<String>): String? {
-        require(id.isNotBlank()) { StorageText.t(StorageMsg.SPLIT_MISSING_DOCUMENT_ID) }
+        require(id.isNotBlank()) { StorageText.t(StorageMsg.MISSING_RESTORE_ID) }
         val matches=linkedSetOf<String>()
         val coroutine=kotlinx.coroutines.currentCoroutineContext()
         var inspected=0

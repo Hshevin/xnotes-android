@@ -738,36 +738,17 @@ class SplitEditorTest {
         assertEquals(1.8, a.state.zoom, 0.001)
     }
 
-    @Test fun invalidSplitDoesNotCloseCurrentDocument() = kotlinx.coroutines.runBlocking {
+    @Test fun missingPairDoesNotCloseCurrentDocument() = kotlinx.coroutines.runBlocking {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            val context = PenTestRunner.instance.targetContext
-            val a = Editor(ContextThemeWrapper(context, R.style.Theme_Xnotes))
+            val a = Editor(ContextThemeWrapper(PenTestRunner.instance.targetContext, R.style.Theme_Xnotes))
             a.newNote(); a.addPageAtEnd()
             val original = a.state.document
-            val file = java.io.File(java.io.File(context.filesDir, "splits").apply { mkdirs() }, "invalid-test.xsplit")
             try {
-                file.writeText("""{"format":"xnotes-split","version":1,"primaryPath":"content://missing/first","secondPath":"content://missing/second"}""")
-                assertFalse(a.openSplitFile(android.net.Uri.fromFile(file).toString()))
+                assertNull(a.prepareNativePairOpen(com.xnotes.ui.NativeSplitSource("content://missing/first"),
+                    com.xnotes.ui.NativeSplitSource("content://missing/second")))
                 assertTrue(a.noteOpen); assertSame(original, a.state.document)
                 assertTrue(a.dirty)
-            } finally { file.delete(); a.goHomeAll() }
-        }
-    }
-
-    @Test fun savedSplitWithCanvasIsRefusedWithoutDetaching() = kotlinx.coroutines.runBlocking {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            val context = PenTestRunner.instance.targetContext
-            val a = Editor(ContextThemeWrapper(context, R.style.Theme_Xnotes))
-            a.newNote(); a.addPageAtEnd()
-            val original = a.state.document
-            val file = java.io.File(java.io.File(context.filesDir, "splits").apply { mkdirs() }, "canvas-split-test.xsplit")
-            try {
-                file.writeText("""{"format":"xnotes-split","version":2,"primaryPath":"content://missing/first","secondPath":"content://missing/second","secondCanvas":true}""")
-                assertFalse(a.openSplitFile(android.net.Uri.fromFile(file).toString()))
-                assertTrue(a.noteOpen); assertSame(original, a.state.document)
-                assertTrue(a.dirty)
-                assertNull(a.secondary)
-            } finally { file.delete(); a.goHomeAll() }
+            } finally { a.goHomeAll() }
         }
     }
 

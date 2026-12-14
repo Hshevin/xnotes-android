@@ -86,8 +86,8 @@ object CgTextMeasurer : TextMeasurer, BoxTextHost {
         return count
     }
 
-    fun labelCaretLines(text: String, font: FontSpec, width: Double): List<Pair<Int, DoubleArray>> = buildList {
-        lines(text, font, width, true, carets = { start, offsets -> add(start to offsets) })
+    fun labelCaretLines(text: String, font: FontSpec, width: Double, wrap: Boolean = true): List<Pair<Int, DoubleArray>> = buildList {
+        lines(text, font, width, wrap, carets = { start, offsets -> add(start to offsets) })
     }
 
     override fun measure(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags) =

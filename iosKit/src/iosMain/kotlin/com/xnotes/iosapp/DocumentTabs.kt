@@ -6,16 +6,19 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.storage.ios.iosDocumentEntry
 import com.xnotes.storage.lite.LiteOpen
 import com.xnotes.storage.lite.LiteStore
+import com.xnotes.storage.lite.LiteTab
 import okio.Path
 import platform.Foundation.NSUserDefaults
 
 internal data class FileTab(val path: Path, val id: String, val page: Int = 0)
 
 /** Check the actual opened bundle before asking the current viewer to save or leave. */
-internal fun FileTab.openForSwitch(store: LiteStore, current: Path?, moved: (String) -> Path?): LiteOpen.Opened? {
+internal fun FileTab.openForSwitch(store: LiteStore, current: Path?, cached: LiteTab? = null, moved: (String) -> Path?): LiteOpen.Opened? {
     val candidate = try {
         val file = if (iosDocumentEntry(path) != null) path else moved(id) ?: return null
         if (file == current || store.pendingRecoveries().any { it.original == file }) return null
+        if (cached != null && cached.opened.session.path == file && cached.opened.session.documentId == id &&
+            runCatching { store.stillCurrent(cached) }.getOrDefault(false)) return cached.opened
         store.open(file) as? LiteOpen.Opened ?: return null
     } catch (_: Exception) { return null }
     if (candidate.session.documentId == id) return candidate
@@ -25,12 +28,13 @@ internal fun FileTab.openForSwitch(store: LiteStore, current: Path?, moved: (Str
 
 internal fun InkEditor.pageIndex(): Int = session.note?.pages?.indexOf(panels.page)?.coerceAtLeast(0) ?: 0
 
-/** Per-window file references. Only the visible panes may own decoded documents. */
+/** Per-window file references. Only references and page positions are persisted. */
 internal class DocumentTabs(
     scene: String,
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
     private val root: Path = Workspaces.current.root,
 ) {
+    var onMove: (() -> Unit)? = null
     private val key = workspacePrefix(root) + "scene.$scene.tabs"
     private var serial = 0L
     private var lastActive: Long? = null
@@ -201,7 +205,9 @@ internal class DocumentTabs(
                 owner[tab.path] = id
             }
         }
-        files = next.filter { (id, tab) -> owner[tab.path] == id }
+        val kept = next.filter { (id, tab) -> owner[tab.path] == id }
+        if (kept != files) onMove?.invoke()
+        files = kept
         strip = strip.retain { it in files }
         closed = closed.mapNotNull(::moved).filterNot { it.path in owner }.distinctBy { it.path }
         persist()

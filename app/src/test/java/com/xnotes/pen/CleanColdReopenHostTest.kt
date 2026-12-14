@@ -72,7 +72,6 @@ class CleanColdReopenHostTest {
                                 Handler(Looper.getMainLooper()).post { waiter.resumeWith(Result.success(Unit)) }
                             }
                         }
-                        SplitRecentWriter.forFilesDir(f.context.filesDir).awaitAccepted()
                     }
                     singleton.set(null, previous)
                     withContext(Dispatchers.IO) { f.storage.registry.close() }

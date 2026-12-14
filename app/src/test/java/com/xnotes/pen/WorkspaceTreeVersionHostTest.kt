@@ -4,7 +4,6 @@ import com.xnotes.ui.Editor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,12 +38,11 @@ class WorkspaceTreeVersionHostTest {
         }
     }
 
-    @Test fun recentArrangementFlagReadsTheSharedWriterWithoutACollector()=runParkingScenario {f->
+    @Test fun freshEditorHasNoLongLivedCollector()=runParkingScenario {f->
         withContext(Dispatchers.Main) {
             val primary=f.editor
             val auto=Editor::class.java.getDeclaredField("autosaveScope").apply {isAccessible=true}.get(primary) as kotlinx.coroutines.CoroutineScope
             val active=auto.coroutineContext[kotlinx.coroutines.Job]!!.children.filter {it.isActive}.toList()
-            assertFalse(primary.hasSavedSplit)
             assertEquals("a fresh editor must not hold long-lived collectors on its autosave scope",emptyList<kotlinx.coroutines.Job>(),active)
         }
     }

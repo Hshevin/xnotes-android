@@ -1,6 +1,9 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <os/proc.h>
+
+static inline uint64_t xn_available_memory(void) { return os_proc_available_memory(); }
 
 #ifdef __cplusplus
 extern "C" {
