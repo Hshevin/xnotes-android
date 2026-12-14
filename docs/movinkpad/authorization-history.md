@@ -409,3 +409,7 @@
 ## 2026-12-12 iPad 测试版覆盖安装
 
 - 用户要求修复 AI 封面配图问题后，将测试版装到连接的 iPad。已将本地 `ipados` 分支的 XNotes 0.9.9beta4（`com.xnotes.ipad`，构建号 106）覆盖安装到 iPad Air 11 英寸（M3，iPadOS 27.2.1），核对构建号由 105 升至 106，并确认应用启动后仍在运行。本次未推送或发布。
+
+## 2026-12-14 iPadOS 功能差异补齐合入 ipados
+
+- 用户要求「完成之后合并进ipados主分支」：将 `ap/compare-ipados-android-features` 合入本地 `ipados`。不包含推送、真机安装与发布。

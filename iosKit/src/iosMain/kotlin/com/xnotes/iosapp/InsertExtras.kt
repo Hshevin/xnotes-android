@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.dp
+import com.xnotes.iosapp.home.HomeMenu
+import com.xnotes.iosapp.home.MenuRow
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
 import com.xnotes.kio.KFiles
@@ -92,16 +94,20 @@ internal fun StickerPanel(editor: InkEditor, palette: ToolbarPalette, style: Tex
             val picture by produceState<ImageBitmap?>(null, file) {
                 value = withContext(Dispatchers.Default) { stickers.read(file)?.let(::thumbnail) }
             }
+            var menu by remember { mutableStateOf(false) }
             Box(
                 Modifier.weight(1f).aspectRatio(1f).clip(shape).background(palette.fill).border(MenuSize.hairline, palette.border, shape)
-                    .combinedClickable(role = Role.Button, onLongClickLabel = text("remove"), onLongClick = { stickers.remove(file) }) {
+                    .combinedClickable(role = Role.Button, onLongClickLabel = text("remove"), onLongClick = { menu = true }) {
                         editor.popup = null
                         scope.launch {
                             val bytes = withContext(Dispatchers.Default) { stickers.read(file) }
                             if (bytes == null || !IosImageInserter.insert(editor, bytes)) editor.showNotice(text("insert_image_failed"))
                         }
                     }.semantics { contentDescription = text("sticker") }.padding(Space.s4),
-            ) { picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } }
+            ) {
+                picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                if (menu) HomeMenu({ menu = false }) { MenuRow(text("remove"), XnotesIcons.trash) { menu = false; stickers.remove(file) } }
+            }
         }
         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
     }

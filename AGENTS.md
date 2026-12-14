@@ -25,6 +25,11 @@
 - 两端笔记文件完全互通：改动编解码须通过 `shared/src/commonTest/fixtures/interop/` 金样在 JVM 与 iOS 上的测试；金样由迁移前的 Android 编解码器生成，不得用新代码重新生成。
 - 安装身份：应用名 XNotes，Bundle ID `com.xnotes.ipad`，仅 iPad，最低 iPadOS 18；笔记在「文稿」目录（「文件」App 可见），私有资料在 `Library/`。免费 Apple ID 签名，不提交签名团队；真机安装与 Android 一样需用户每次明确要求。
 - iPad 标签和分屏遵循 `WindowWorkspaceTest`。笔记和画布可在应用内分屏，同一份文档限一个写入者，切换前核验身份并等待输入和保存结束。左右分屏共用当前窗格的工具栏，上下分屏各自显示。
+- 公式排版与绘制只在主线程进行：后台经 `MainWork.run` 交给主线程；主线程可能等待的锁用 `MainWork.take`（`CoreLock` 已包含）。不得在后台线程使用 Compose 的文字测量。由 `MathEngineTest` 检查。
+- iOS 的 Markdown 由共享 `MarkdownReader` 解析，Android 用 commonmark-java；改动任一端须通过 `MarkdownCorpusTest`。
+- 笔记文件夹经 `Workspaces` 切换：取当前根目录用 `Workspaces.current.root`，`store`、`library`、`documentIndex` 随之变化；跨挂起点的任务先取一份 `Workspaces.files`。按文件夹区分的偏好键加 `workspacePrefix`。
+- iPad 界面圆角用 `uiShape`（随边角设置缩放），纸张、细线和圆形除外，由 `IosChromeTest` 检查。应用图标只在「关于」里长按图标更换。
+- 新的 `NSUserDefaults` 键须进入设置备份，或在 `IosSettingsKeysTest` 中登记为本机专用。
 - 模拟器结果不代表 iPad GPU、Apple Pencil 手感与延迟；这些在 iPad Air（M2 及以后）+ Apple Pencil Pro 上单独验收。
 
 ## Git、打包与发布

@@ -8,6 +8,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import com.xnotes.iosapp.AppIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -15,13 +17,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
@@ -44,6 +49,36 @@ private const val RELEASES_URL = "$REPO_URL/releases"
 private const val ISSUES_URL = "$REPO_URL/issues/new"
 private const val LICENSE_URL = "$REPO_URL/blob/master/LICENSE"
 private const val UPSTREAM_URL = "https://github.com/shardulvs/xnotes-android"
+
+@Composable
+private fun AppIconPicture(icon: AppIcon, modifier: Modifier = Modifier) {
+    val picture = remember(icon) { icon.picture() } ?: return
+    val shape = RoundedCornerShape(16.dp)
+    Image(picture, text(icon.label), Modifier.size(72.dp).clip(shape).border(HomeSize.hairline, LocalHome.current.border, shape).then(modifier))
+}
+
+/** Every icon the app can wear on the home screen, opened by holding the one About shows. */
+
+@Composable
+private fun AppIconDialog(current: AppIcon, onPick: (AppIcon) -> Unit, onDismiss: () -> Unit) {
+    val p = LocalHome.current
+    val shape = uiShape(HomeSize.sheetCorner)
+    Dialog(onDismissRequest = onDismiss) {
+        Column(Modifier.clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
+            Label(text("pref_app_icon"), p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)
+            Spacer(Modifier.height(Space.s16))
+            FlowRow(maxItemsInEachRow = 3, horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
+                AppIcon.entries.forEach { icon ->
+                    val on = icon == current
+                    Box(
+                        Modifier.border(2.dp, if (on) p.text else Color.Transparent, RoundedCornerShape(20.dp)).padding(Space.s4)
+                            .clickable(role = Role.RadioButton) { onPick(icon) }.semantics { selected = on },
+                    ) { AppIconPicture(icon) }
+                }
+            }
+        }
+    }
+}
 
 /**
  * About pane matching Android's `AboutPane`: app mark, tagline, tappable version string,
@@ -72,8 +107,13 @@ internal fun AboutPane(state: HomeState) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val mark = RoundedCornerShape(18.dp)
-            remember { AppIcon.current.picture() }?.let { Image(it, null, Modifier.size(72.dp).clip(mark).border(HomeSize.hairline, p.border, mark)) }
+            var icon by remember { mutableStateOf(AppIcon.current) }
+            var picking by remember { mutableStateOf(false) }
+            AppIconPicture(icon, Modifier.combinedClickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button,
+                onLongClickLabel = text("pref_app_icon"), onLongClick = { picking = true }) {})
+            if (picking) AppIconDialog(icon, { next ->
+                next.use { done -> if (done) { icon = next; picking = false } else state.say(text("app_icon_failed")) }
+            }) { picking = false }
             Spacer(Modifier.height(Space.s16))
             Label("xnotes", p.text, TextSize.display, weight = FontWeight.Bold)
             Spacer(Modifier.height(Space.s4))

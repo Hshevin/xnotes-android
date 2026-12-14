@@ -31,6 +31,9 @@ private var toldRestoreFailed = false
 
 private val IosWorkspace.shown get() = if (builtIn) text("on_this_ipad") else name
 
+/** What the top of the work folder is called wherever a place is named. */
+internal val topFolderName get() = Workspaces.current.let { if (it.builtIn) text("app_name") else it.name }
+
 /** The folder all of Home is about, and the menu that changes it. */
 @Composable
 internal fun WorkFolder(state: HomeState, modifier: Modifier) {
@@ -50,7 +53,7 @@ internal fun WorkFolder(state: HomeState, modifier: Modifier) {
                 .clickable(role = Role.DropdownList, onClickLabel = text("work_folder")) { open = true }.semantics { heading() },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Label(if (current.builtIn) text("app_name") else current.name, p.text, TextSize.heading, Modifier.weight(1f, fill = false), FontWeight.SemiBold)
+            Label(topFolderName, p.text, TextSize.heading, Modifier.weight(1f, fill = false), FontWeight.SemiBold)
             Spacer(Modifier.width(Space.s6))
             Icon(XnotesIcons.chevronDown, p.textDim, HomeSize.navIcon / 2)
         }
@@ -87,7 +90,7 @@ internal fun WorkFolder(state: HomeState, modifier: Modifier) {
     forgetting?.let { folder ->
         ConfirmDialog(fmt("work_folder_forget_title", folder.name), text("work_folder_forget_body"), text("remove"), onConfirm = {
             forgetting = null
-            changes.launch { if (!Workspaces.forget(folder.id)) state.say(fmt("work_folder_unavailable", text("on_this_ipad"))) }
+            changes.launch { if (!Workspaces.forget(folder.id)) state.say(text("work_folder_forget_failed")) }
         }) { forgetting = null }
     }
 }

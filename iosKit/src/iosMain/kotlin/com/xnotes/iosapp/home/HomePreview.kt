@@ -112,7 +112,7 @@ internal fun FilePreview(e: IosDocumentEntry, dark: Boolean, modifier: Modifier 
                         Detail(text("modified"), formatFull(HomeWords, e.modified, clock, zone))
                         Detail(text("created"), formatFull(HomeWords, e.created, clock, zone))
                         Detail(text("sort_size"), formatSize(e.size))
-                        Detail(text("where_label"), (listOf(text("app_name")) + e.path.parent!!.relativeTo(state.root).segments.filter { it != "." && it.isNotEmpty() }).joinToString(" / "))
+                        Detail(text("where_label"), (listOf(topFolderName) + e.path.parent!!.relativeTo(state.root).segments.filter { it != "." && it.isNotEmpty() }).joinToString(" / "))
                     }
                     Column(Modifier.widthIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                         WideButton(XnotesIcons.edit, text("open_doc"), filled = true) { leave(); opener.open(e.path) }

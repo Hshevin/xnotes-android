@@ -403,9 +403,9 @@ private fun ColumnScope.ViewPage(editor: InkEditor, back: () -> Unit, filters: (
         }
     }
     Spacer(Modifier.height(Space.s12))
+    PanelSegmented(listOf(text("scroll_up_down"), text("turn_sideways")), if (view.verticalScroll) 0 else 1) { editor.changeView(view.copy(verticalScroll = it == 0)) }
+    Spacer(Modifier.height(Space.s12))
     PanelCard(PaddingValues(0.dp)) {
-        PanelSwitch(text("caption_vertical_scrolling"), view.verticalScroll) { editor.changeView(view.copy(verticalScroll = it)) }
-        CardDivider()
         PanelSwitch(text("caption_free_movement"), view.freeMovement) { editor.changeView(view.copy(freeMovement = it)) }
         CardDivider()
         PanelSwitch(text("caption_scrollbar"), view.scrollbar) { editor.changeView(view.copy(scrollbar = it)) }

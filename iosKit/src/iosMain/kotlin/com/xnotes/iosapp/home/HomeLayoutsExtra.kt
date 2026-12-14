@@ -394,7 +394,7 @@ internal fun ColumnsBody(
                             }
                             val nextFolder = levels.getOrNull(levelIdx + 1)
                             Column(Modifier.width(columnW).fillMaxHeight().padding(horizontal = Space.s6)) {
-                                val title = if (levelIdx == 0) text("app_name") else dir.name
+                                val title = if (levelIdx == 0) topFolderName else dir.name
                                 Label(
                                     if (entries == null) title else "$title · ${entries!!.size}",
                                     p.textDim, TextSize.label,
@@ -659,7 +659,7 @@ private fun TimelineFileCard(
     val timeText = remember(stamp, clock24, zone) {
         if (stamp <= 0) "" else clockText(HomeWords, Instant.fromEpochMilliseconds(stamp).toLocalDateTime(zone).time, clock24)
     }
-    val folderName = e.path.parent?.takeIf { it != state.current }?.let { if (it == state.root) text("app_name") else it.name }
+    val folderName = e.path.parent?.takeIf { it != state.current }?.let { if (it == state.root) topFolderName else it.name }
 
     Column(
         Modifier.width(side).draggableEntry(e.path).pick(e, open).semantics(mergeDescendants = true) { selected = picked },

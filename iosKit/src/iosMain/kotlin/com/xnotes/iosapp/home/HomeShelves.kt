@@ -86,7 +86,7 @@ internal fun HomeShelves(shelves: Shelves, look: EntryLook, folders: Int, files:
             Spacer(Modifier.height(Space.s20))
         }
         Row(Modifier.fillMaxWidth().padding(bottom = Space.s6), verticalAlignment = Alignment.CenterVertically) {
-            Label(fmt("in_folder", text("app_name")), p.text, TextSize.title, Modifier.weight(1f).semantics { heading() }, FontWeight.Medium)
+            Label(fmt("in_folder", topFolderName), p.text, TextSize.title, Modifier.weight(1f).semantics { heading() }, FontWeight.Medium)
             Label(countsLabel(HomeWords, folders, files), p.textDim, TextSize.body)
         }
     }

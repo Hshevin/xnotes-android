@@ -76,7 +76,7 @@ private fun TrashRow(state: HomeState, item: TrashItem, wide: Boolean, now: Long
         DocumentKind.PDF -> EntryKind.PDF
         else -> EntryKind.NOTE
     }
-    val wasIn = item.originalFolder.lastOrNull() ?: text("app_name")
+    val wasIn = item.originalFolder.lastOrNull() ?: topFolderName
     val deleted = formatWhen(HomeWords, item.deleted, now, state.prefs.dateStyle, true, clock, TimeZone.currentSystemDefault())
     val left = if (days > 0) (days - ((now - item.deleted) / 86_400_000L).toInt()).coerceAtLeast(0) else -1
     val shown = if (isDoc && !state.prefs.showExtensions) DocumentKind.stripSuffix(name) else name

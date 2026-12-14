@@ -400,7 +400,7 @@ private fun MoveDialog(state: HomeState, items: List<Path>, onMove: (Path) -> Un
             Label(plural("move_items_to", items.size), p.text, TextSize.heading, Modifier.padding(horizontal = Space.s24).semantics { heading() }, FontWeight.Medium)
             Spacer(Modifier.height(Space.s12))
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                MoveRow(text("app_name"), 0, state.root == target, null) { target = state.root }
+                MoveRow(topFolderName, 0, state.root == target, null) { target = state.root }
                 MoveTree(state.root, 1, items, open, target, { d -> open = if (d in open) open - d else open + d }) { target = it }
             }
             Spacer(Modifier.height(Space.s16))

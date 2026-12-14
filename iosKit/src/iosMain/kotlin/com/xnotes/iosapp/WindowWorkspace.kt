@@ -747,6 +747,7 @@ internal class WindowWorkspace(
                     if (storage.makeIndependent(ref.path)) runCatching { record(ref.path); identify(ref.path) }.getOrNull() else null
                 }
                 if (id == null || views.any { view -> !reload(view, (view.file ?: ref).copy(id = id)) }) {
+                    warned.remove(ref.path)
                     pane.say(text("make_independent_failed"))
                     return@runChange
                 }
@@ -796,7 +797,7 @@ internal class WindowWorkspace(
         val pane = note.pane.takeIf { it in panes } ?: focused
         runChange {
             if (replace(pane, copy.path, note.page))
-                focused.say(if (copy.omitted == 0) text("ink_only_opened") else fmt("ink_only_omitted", copy.omitted))
+                focused.editor?.showNotice(if (copy.omitted == 0) text("ink_only_opened") else fmt("ink_only_omitted", copy.omitted), durationMs = 8000)
         }
         return true
     }

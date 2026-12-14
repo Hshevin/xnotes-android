@@ -149,7 +149,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nexport PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\nif [ -n \"${XNOTES_JDK_21:-}\" ]; then\n  export JAVA_HOME=\"$XNOTES_JDK_21\"\nelif [ -x /opt/homebrew/opt/openjdk@21/bin/java ]; then\n  export JAVA_HOME=/opt/homebrew/opt/openjdk@21\nelse\n  JAVA_HOME=\"$(/usr/libexec/java_home -F -v 21)\"\n  export JAVA_HOME\nfi\ncd \"$SRCROOT/..\"\n./gradlew :iosKit:embedAndSignAppleFrameworkForXcode\n";
+			shellScript = "set -eu\nexport PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\nif [ -n \"${XNOTES_JDK_21:-}\" ]; then\n  export JAVA_HOME=\"$XNOTES_JDK_21\"\nelif [ -x /opt/homebrew/opt/openjdk@21/bin/java ]; then\n  export JAVA_HOME=/opt/homebrew/opt/openjdk@21\nelse\n  JAVA_HOME=\"$(/usr/libexec/java_home -F -v 21)\"\n  export JAVA_HOME\nfi\ncd \"$SRCROOT/..\"\n# Linking the Release framework needs far more than the Android build.\n./gradlew -Dorg.gradle.jvmargs='-Xmx8g -Dfile.encoding=UTF-8' :iosKit:embedAndSignAppleFrameworkForXcode\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

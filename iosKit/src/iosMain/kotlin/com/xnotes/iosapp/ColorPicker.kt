@@ -89,7 +89,7 @@ internal fun ColorPicker(
             contentAlignment = Alignment.Center,
         ) { Image(XnotesIcons.eyedropper, null, Modifier.size(ToolbarSize.icon), colorFilter = ColorFilter.tint(palette.text)) }
     }
-    for (row in ToolSettings.swatches(dark).chunked(6)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
+    for (row in ToolSettings.swatches(dark).chunked(6)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         for (ink in row) {
             val chosen = current.r == ink.r && current.g == ink.g && current.b == ink.b
             Box(Modifier.size(MinTouchTarget).clickable(role = Role.Button) { change(ink, true) }, contentAlignment = Alignment.Center) {

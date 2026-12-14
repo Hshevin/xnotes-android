@@ -51,5 +51,6 @@ targets:
             export JAVA_HOME
           fi
           cd "$SRCROOT/.."
-          ./gradlew :iosKit:embedAndSignAppleFrameworkForXcode
+          # Linking the Release framework needs far more than the Android build.
+          ./gradlew -Dorg.gradle.jvmargs='-Xmx8g -Dfile.encoding=UTF-8' :iosKit:embedAndSignAppleFrameworkForXcode
     scheme: {}

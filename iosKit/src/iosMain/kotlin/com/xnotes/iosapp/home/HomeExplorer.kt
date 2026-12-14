@@ -125,7 +125,7 @@ internal class EntryLook(
             )
 
     /** The folder an item is in, where items come from many folders (Recent, search, a colour); null elsewhere. */
-    fun where(e: IosDocumentEntry): String? = if (!flat) null else e.path.parent?.let { if (it == root) text("app_name") else it.name }
+    fun where(e: IosDocumentEntry): String? = if (!flat) null else e.path.parent?.let { if (it == root) topFolderName else it.name }
 
     fun folderMeta(e: IosDocumentEntry): String = e.childCount?.takeIf { AppPreferences.showFolderCounts }?.let { itemsLabel(HomeWords, it) } ?: whenText(e)
 }
@@ -609,7 +609,7 @@ private fun RowScope.Crumbs(state: HomeState) {
             contentAlignment = Alignment.Center,
         ) {
             Label(
-                if (i == 0) text("app_name") else path.name,
+                if (i == 0) topFolderName else path.name,
                 if (hovered) p.selectionForeground else if (last) p.text else p.textDim,
                 TextSize.title,
                 Modifier.widthIn(max = 240.dp).then(if (last) Modifier.semantics { heading() } else Modifier),

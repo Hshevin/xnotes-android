@@ -2,14 +2,12 @@
 
 package com.xnotes.iosapp.home
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +20,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +32,6 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.NameTemplate
 import com.xnotes.explorer.ExplorerLayout
 import com.xnotes.explorer.clockText
-import com.xnotes.iosapp.AppIcon
 import com.xnotes.iosapp.CodeColors
 import com.xnotes.iosapp.FingerAction
 import com.xnotes.iosapp.IosPreferencesState
@@ -96,8 +92,6 @@ internal fun PreferencesPane(state: HomeState) {
         Choices(IosPreferencesState.APPEARANCES, prefs.appearance, { text("theme_$it") }) { prefs.appearance = it }
         FieldTitle(text("pref_corners"))
         Choices(CornerStyle.entries, prefs.corners, { text("corners_${it.id}") }) { prefs.corners = it }
-        FieldTitle(text("pref_app_icon"))
-        AppIconPreference(state)
         FieldTitle(text("pref_new_split_position"))
         Choices(IosPreferencesState.SPLIT_POSITIONS, prefs.splitPosition, { text("split_position_$it") }) { prefs.splitPosition = it }
 
@@ -386,24 +380,6 @@ private fun PageSizePreference(prefs: IosPreferencesState) {
         },
         onCustomW = { custom(it, h) }, onCustomH = { custom(w, it) },
     )
-}
-
-@Composable
-private fun AppIconPreference(state: HomeState) {
-    val p = LocalHome.current
-    var now by remember { mutableStateOf(AppIcon.current) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
-        AppIcon.entries.forEach { icon ->
-            val on = icon == now
-            val picture = remember(icon) { icon.picture() } ?: return@forEach
-            Box(
-                Modifier.size(72.dp).border(if (on) 2.dp else 0.dp, if (on) p.text else Color.Transparent, RoundedCornerShape(18.dp)).padding(Space.s4)
-                    .clip(RoundedCornerShape(14.dp)).border(HomeSize.hairline, p.border, RoundedCornerShape(14.dp))
-                    .clickable(role = Role.RadioButton) { icon.use { done -> if (done) now = icon else state.say(text("app_icon_failed")) } }
-                    .semantics { contentDescription = text(icon.label); selected = on },
-            ) { Image(picture, null, Modifier.fillMaxSize()) }
-        }
-    }
 }
 
 @Composable
