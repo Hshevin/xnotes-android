@@ -55,7 +55,7 @@ internal class PageImages(
 ) : AutoCloseable {
     private val lock = NSRecursiveLock()
     private inline fun <R> NSRecursiveLock.locked(block: () -> R): R {
-        lock()
+        MainWork.take(this)
         return try { block() } finally { unlock() }
     }
     private var closed = false

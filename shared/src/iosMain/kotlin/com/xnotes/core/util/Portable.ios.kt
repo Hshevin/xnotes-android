@@ -1,12 +1,13 @@
 package com.xnotes.core.util
 
+import com.xnotes.platform.ios.MainWork
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.identityHashCode
 import platform.Foundation.NSRecursiveLock
 
 internal actual class CoreLock {
     private val lock = NSRecursiveLock()
-    actual fun lock() = lock.lock()
+    actual fun lock() = MainWork.take(lock)
     actual fun unlock() = lock.unlock()
 }
 @OptIn(ExperimentalNativeApi::class)

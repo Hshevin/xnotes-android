@@ -95,13 +95,29 @@ class MathEngineTest {
 
     @Test fun multipleWorkersShareTheTypesetter() = runBlocking {
         val expected = cases.map { pixels(it, true) }
-        List(4) { job -> async(Dispatchers.Default) {
+        val jobs = List(4) { job -> async(Dispatchers.Default) {
             for (index in cases.indices) {
                 val n = (index + job) % cases.size
                 assertNotNull(CgMath.engine!!.measure(cases[n], size, true))
                 assertContentEquals(expected[n], pixels(cases[n], true))
             }
-        } }.awaitAll()
+        } }
+        while (jobs.any { !it.isCompleted }) MainWork.serve()
+        jobs.awaitAll()
+        Unit
+    }
+
+    @Test fun mainThreadDoesAWorkersSettingWhileItWaitsForItsLock() = runBlocking {
+        val lock = platform.Foundation.NSRecursiveLock()
+        val held = CompletableDeferred<Unit>()
+        val worker = async(Dispatchers.Default) {
+            lock.lock()
+            try { held.complete(Unit); CgMath.engine!!.measure("""\frac{q}{9}""", 21.5, true) } finally { lock.unlock() }
+        }
+        held.await()
+        MainWork.take(lock)
+        lock.unlock()
+        assertNotNull(worker.await())
         Unit
     }
 

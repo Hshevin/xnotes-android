@@ -29,6 +29,7 @@ import com.xnotes.core.text.TableStyle
 import com.xnotes.iosapp.toByteArray
 import com.xnotes.platform.ios.CgMath
 import com.xnotes.platform.ios.CgMathEngine
+import com.xnotes.platform.ios.MainWork
 import kotlinx.cinterop.*
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -56,14 +57,19 @@ internal class MathPicture(val image: ImageBitmap, val width: Double, val height
 internal fun mathPicture(latex: String, sizeSp: Double, display: Boolean, color: Rgba, scale: Double): MathPicture? =
     MathEngine.picture(latex, sizeSp, display, color, scale)
 
-/** Fonts, text measurer and the library's non-thread-safe layout caches share one lock. */
+/**
+ * Formulas are set and painted on the main thread alone: the library sets its words with Compose's text
+ * engine, whose style cache the interface shares and nothing guards. Boxes and pictures are kept for any thread.
+ */
 private object MathEngine : CgMathEngine {
     private val lock = NSLock()
     private val density = Density(1f)
     private val text = TextMeasurer(createFontFamilyResolver(), density, LayoutDirection.Ltr)
     private val fonts = mathFonts()
     private val metrics = MathFontProviderFactory.create(fonts)
+    /** Main thread only. */
     private val layouts = LinkedHashMap<Formula, Setting?>()
+    private val boxes = LinkedHashMap<Formula, MathBox?>()
     private val rasters = LinkedHashMap<Pair<Formula, Double>, CGImageRef>()
     private var cachedBytes = 0L
     private val black = Rgba(0, 0, 0)
@@ -74,16 +80,26 @@ private object MathEngine : CgMathEngine {
     }
 
     override fun measure(latex: String, sizePt: Double, display: Boolean): MathBox? =
-        locked { setting(Formula(latex, sizePt, display, black))?.box }
+        box(Formula(latex, sizePt, display, black))
 
-    fun picture(latex: String, sizeSp: Double, display: Boolean, color: Rgba, scale: Double): MathPicture? = locked {
+    private fun box(key: Formula): MathBox? {
+        locked { if (key in boxes) return boxes[key] }
+        val box = MainWork.run { setting(key)?.box }
+        locked {
+            if (boxes.size >= 4096) boxes.remove(boxes.keys.first())
+            boxes[key] = box
+        }
+        return box
+    }
+
+    fun picture(latex: String, sizeSp: Double, display: Boolean, color: Rgba, scale: Double): MathPicture? {
         val plain = runCatching {
             IncrementalLatexParser().apply { append(latex) }.getCurrentDocument().children.none { root -> root.fold(false) { found, n -> found || n.ownsColor() } }
         }.getOrDefault(false)
         if (!plain) return null
         val setting = setting(Formula(latex, sizeSp / TableStyle.PX_PER_PT, display, color)) ?: return null
         val image = runCatching { raster(setting, scale) }.getOrNull() ?: return null
-        try {
+        return try {
             val png = UIImagePNGRepresentation(UIImage.imageWithCGImage(image)) ?: return null
             MathPicture(Image.makeFromEncoded(png.toByteArray()).toComposeImageBitmap(), setting.box.width, setting.box.height)
         } finally { CGImageRelease(image) }
@@ -123,13 +139,8 @@ private object MathEngine : CgMathEngine {
             scale <= 4.0 -> 4.0
             else -> 8.0
         }
-        val (box, image) = locked {
-            val key = Formula(latex, sizePt, display, color)
-            val layout = setting(key) ?: return false
-            val measured = if (color == black) layout else setting(key.copy(color = black)) ?: return false
-            val image = runCatching { imageFor(key, layout, factor) }.getOrNull() ?: return false
-            measured.box to image
-        }
+        val box = box(Formula(latex, sizePt, display, black)) ?: return false
+        val image = imageFor(Formula(latex, sizePt, display, color), factor) ?: return false
         CGContextSaveGState(cg)
         try {
             CGContextTranslateCTM(cg, x, baseline + box.descent)
@@ -147,13 +158,21 @@ private object MathEngine : CgMathEngine {
 
     // As on Android, bound the raster cache by bytes. A drawing thread keeps its own reference
     // until CGContextDrawImage has returned, even if another worker evicts the cache entry.
-    private fun imageFor(key: Formula, layout: Setting, factor: Double): CGImageRef? {
+    private fun imageFor(key: Formula, factor: Double): CGImageRef? {
         val id = key to factor
-        rasters.remove(id)?.let {
+        fun kept(): CGImageRef? = rasters.remove(id)?.let {
             rasters[id] = it
-            return CGImageRetain(it)
+            CGImageRetain(it)
         }
-        val image = raster(layout, factor) ?: return null
+        locked { kept() }?.let { return it }
+        val image = MainWork.run { runCatching { setting(key)?.let { raster(it, factor) } }.getOrNull() } ?: return null
+        return locked {
+            // Two workers can have asked for the same one.
+            kept()?.also { CGImageRelease(image) } ?: keep(id, image)
+        }
+    }
+
+    private fun keep(id: Pair<Formula, Double>, image: CGImageRef): CGImageRef {
         fun bytes(value: CGImageRef) = (CGImageGetBytesPerRow(value) * CGImageGetHeight(value)).toLong()
         val cost = bytes(image)
         val budget = 32L shl 20

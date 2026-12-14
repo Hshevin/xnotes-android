@@ -760,7 +760,7 @@ internal fun EditorAiOverlay(
     val collapsed = editor.aiCollapsed
     Column(
         modifier
-            .widthIn(max = 420.dp).fillMaxWidth()
+            .widthIn(max = 480.dp).fillMaxWidth()
             .then(if (collapsed) Modifier.wrapContentHeight() else Modifier.fillMaxHeight())
             .padding(Space.s12)
             .clip(shape)
@@ -808,10 +808,9 @@ internal fun EditorAiOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s2),
             ) {
-                if (!compact) Image(XnotesIcons.ai, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(palette.text))
                 BasicText(
                     if (showSettings) text("ai_settings") else if (showHistory) text("ai_document_history") else controller.activeSession.title.ifBlank { text("ai_label") },
-                    Modifier.weight(1f).semantics { heading() },
+                    Modifier.weight(1f).padding(start = Space.s8).semantics { heading() },
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = palette.text, fontSize = TextSize.title, fontWeight = FontWeight.SemiBold),
                 )

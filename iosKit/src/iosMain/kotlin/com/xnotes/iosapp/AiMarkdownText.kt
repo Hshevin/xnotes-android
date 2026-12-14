@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -75,7 +77,9 @@ private fun Block(block: AiMarkdown.Block, palette: ToolbarPalette, onCopied: ()
     when (block) {
         is AiMarkdown.Block.Prose -> {
             val p = block.paragraph
-            if (p.rule) Spacer(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
+            // The column already spaces the blocks; a blank line adds only a little more.
+            if (!p.rule && block.marker.isEmpty() && p.length == 0) Spacer(Modifier.height(Space.s2))
+            else if (p.rule) Spacer(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
             else Quoted(p, palette) {
                 if (block.marker.isNotEmpty()) BasicText(block.marker + " ", style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge))
                 MarkdownParagraph(p, palette, Modifier.weight(1f))
@@ -91,7 +95,7 @@ private fun Block(block: AiMarkdown.Block, palette: ToolbarPalette, onCopied: ()
                         repeat(columns) { at ->
                             Column(Modifier.width(160.dp).fillMaxHeight().background(if (index == 0) palette.fill else Color.Transparent)
                                 .border(MenuSize.hairline, palette.border).padding(Space.s8)) {
-                                row.getOrNull(at)?.forEach { MarkdownParagraph(it, palette, header = index == 0) }
+                                row.getOrNull(at)?.forEach { MarkdownParagraph(it, palette, Modifier.fillMaxWidth(), header = index == 0) }
                             }
                         }
                     }
@@ -103,8 +107,10 @@ private fun Block(block: AiMarkdown.Block, palette: ToolbarPalette, onCopied: ()
 
 @Composable
 private fun Quoted(p: Paragraph, palette: ToolbarPalette, content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = Space.s12 * p.indent).height(IntrinsicSize.Min)) {
-        if (p.quote != null) Spacer(Modifier.padding(end = Space.s8).width(Space.s2).fillMaxHeight().background(palette.border))
+    val bar = if (p.quote == null) Modifier else Modifier.drawBehind {
+        drawRect(palette.border, size = Size(Space.s2.toPx(), size.height))
+    }.padding(start = Space.s12)
+    Row(Modifier.fillMaxWidth().padding(start = Space.s12 * p.indent).then(bar)) {
         content()
     }
 }
