@@ -1,6 +1,7 @@
 package com.xnotes.gl
 
 import android.opengl.GLES30
+import com.xnotes.core.geometry.Pt
 import com.xnotes.core.infinite.CanvasProjection
 import com.xnotes.core.model.Rgba
 
@@ -16,6 +17,21 @@ class InkShader(contextGen: Int) {
 
     fun release() = program.release()
 
+    var shift = Pt.ZERO
+        private set
+
+    // Rebase before converting to Float, even when a node crosses many chunks in a single move.
+    fun place(frame: FrameState, offset: Pt) {
+        if (shift == offset) return
+        shift = offset
+        val x = frame.scrollX - offset.x
+        val y = frame.scrollY - offset.y
+        val cx = kotlin.math.floor(x / GeometryStore.CHUNK_SIZE)
+        val cy = kotlin.math.floor(y / GeometryStore.CHUNK_SIZE)
+        program.set("uCamChunk", cx.toFloat(), cy.toFloat())
+        program.set("uLocalScroll", CanvasProjection.localScroll(x, cx).toFloat(), CanvasProjection.localScroll(y, cy).toFloat())
+    }
+
     fun begin(
         camChunkX: Double,
         camChunkY: Double,
@@ -29,6 +45,7 @@ class InkShader(contextGen: Int) {
         lightBlackInk: Boolean = false,
     ) {
         program.use()
+        shift = Pt.ZERO
         program.set("uLightBlackInk", if (lightBlackInk) 1f else 0f)
         program.set("uOrigin", originX.toFloat(), originY.toFloat())
         program.set("uCamChunk", camChunkX.toFloat(), camChunkY.toFloat())

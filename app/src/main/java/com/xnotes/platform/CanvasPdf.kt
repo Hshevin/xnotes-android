@@ -7,6 +7,7 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.BackgroundPattern
 import com.xnotes.core.infinite.CanvasPdfLayout
 import com.xnotes.core.infinite.InfiniteDocument
@@ -84,9 +85,9 @@ object CanvasPdfExporter {
         r.beginMark(Mark.Decoration)
         paintRuling(doc, r, layout)
         r.endMark()
-        fun paintItem(item: CanvasItem) {
+        fun paintItem(item: CanvasItem, clip: Rect) {
             if (PdfItemRaster.needsRaster(item)) {
-                PdfItemRaster.item(item, cover)?.let { raster ->
+                PdfItemRaster.item(item, clip)?.let { raster ->
                     r.drawItemBitmap(raster.bmp, raster.rect)
                     raster.bmp.recycle()
                 }
@@ -100,7 +101,10 @@ object CanvasPdfExporter {
         items.forEachIndexed { index, item ->
             if (isCancelled()) return false
             r.beginMark(PdfTags.markOf(item))
-            if (item is MapPart) item.paint(r, ::paintItem) else paintItem(item)
+            if (item is MapPart) {
+                val local = cover.translate(-item.origin.x, -item.origin.y)
+                item.paint(r) { paintItem(it, local) }
+            } else paintItem(item, cover)
             r.endMark()
             onProgress(index + 1, items.size)
         }

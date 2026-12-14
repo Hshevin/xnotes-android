@@ -4,6 +4,7 @@ package com.xnotes.platform.ios
 
 import com.xnotes.core.infinite.CanvasProjection
 import com.xnotes.core.infinite.MeshData
+import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Rgba
 import kotlinx.cinterop.*
@@ -24,7 +25,7 @@ class MetalBakedMesh internal constructor(
     internal val isEmpty: Boolean get() = indexCount == 0uL || vertexBuffer == null || indexBuffer == null
 }
 class MetalPicture internal constructor(internal val texture: MTLTextureProtocol, val bounds: Rect) : MetalPart
-data class MetalFaded(val part: MetalPart, val alpha: Float) : MetalPart
+class MetalPlaced(val part: MetalPart, val origin: Pt, val alpha: Float = 1f) : MetalPart
 
 class MetalInk private constructor(
     private val device: MTLDeviceProtocol,
@@ -215,29 +216,33 @@ class MetalInk private constructor(
             uniforms.usePinned { encoder.setVertexBytes(it.addressOf(0), 16u, 1u) }
             val alphaBuf = floatArrayOf(1f)
             for (raw in parts) {
-                val part = if (raw is MetalFaded) raw.part else raw
-                alphaBuf[0] = if (raw is MetalFaded) raw.alpha else 1f
+                val placed = raw as? MetalPlaced
+                val part = placed?.part ?: raw
+                val view = if (placed == null) viewport else MetalViewport(
+                    viewport.originX - placed.origin.x, viewport.originY - placed.origin.y, viewport.scale,
+                )
+                alphaBuf[0] = placed?.alpha ?: 1f
                 when (part) {
                     is MetalMesh -> if (!part.mesh.isEmpty) {
                         encoder.setRenderPipelineState(pipeline)
                         alphaBuf.usePinned { encoder.setFragmentBytes(it.addressOf(0), 4u, 0u) }
-                        encode(encoder, part, viewport)
+                        encode(encoder, part, view)
                     }
                     is MetalBakedMesh -> if (!part.isEmpty) {
                         encoder.setRenderPipelineState(pipeline)
                         alphaBuf.usePinned { encoder.setFragmentBytes(it.addressOf(0), 4u, 0u) }
-                        encode(encoder, part, viewport)
+                        encode(encoder, part, view)
                     }
                     is MetalPicture -> {
                         encoder.setRenderPipelineState(pictures)
                         val box = part.bounds
-                        val rect = floatArrayOf((box.x - viewport.originX).toFloat(), (box.y - viewport.originY).toFloat(), box.w.toFloat(), box.h.toFloat())
+                        val rect = floatArrayOf((box.x - view.originX).toFloat(), (box.y - view.originY).toFloat(), box.w.toFloat(), box.h.toFloat())
                         rect.usePinned { encoder.setVertexBytes(it.addressOf(0), 16u, 0u) }
                         encoder.setFragmentTexture(part.texture, 0u)
                         alphaBuf.usePinned { encoder.setFragmentBytes(it.addressOf(0), 4u, 0u) }
                         encoder.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0u, 4u)
                     }
-                    is MetalFaded -> Unit
+                    is MetalPlaced -> error("Nested placement")
                 }
             }
         } finally { encoder.endEncoding() }

@@ -1,6 +1,8 @@
 package com.xnotes.platform.ios
 
 import com.xnotes.core.infinite.MeshData
+import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Rgba
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -20,6 +22,30 @@ class MetalInkTest {
     @Test
     fun aDeviceIsAvailable() {
         assertNotNull(MetalInk.createOrNull(), "Metal device missing on this simulator")
+    }
+
+    @Test
+    fun movingLocalMeshAndPictureAcrossTheCanvasReusesTheBuffersAndMatchesThePixels() {
+        val ink = assertNotNull(MetalInk.createOrNull())
+        val black = Rgba(0, 0, 0)
+        val white = Rgba(255, 255, 255)
+        val mesh = ink.bake(quad(0.0, 0.0, 8.0, 8.0), black)
+        val surface = CgSurfaceFactory.create(8, 8)
+        val picture = try {
+            surface.fill(black)
+            ink.picture(surface, Rect(12.0, 0.0, 8.0, 8.0))
+        } finally { surface.recycle() }
+        val buffers = ink.meshBufferAllocationCount
+        val camera = MetalViewport(81000000.25, -76000000.5, 2.0)
+        for (x in listOf(0, 10, 32)) {
+            val at = Pt(camera.originX + x / 2.0, camera.originY)
+            val pixels = ink.renderOffscreen(80, 16, white, camera, listOf(MetalPlaced(mesh, at), MetalPlaced(picture, at)))
+            assertEquals(0xFF000000.toInt(), pixels[8 * 80 + x + 8])
+            assertEquals(0xFFFFFFFF.toInt(), pixels[8 * 80 + x + 20])
+            assertEquals(0xFF000000.toInt(), pixels[8 * 80 + x + 32])
+            if (x > 0) assertEquals(0xFFFFFFFF.toInt(), pixels[8 * 80 + 3])
+            assertEquals(buffers, ink.meshBufferAllocationCount)
+        }
     }
 
     @Test

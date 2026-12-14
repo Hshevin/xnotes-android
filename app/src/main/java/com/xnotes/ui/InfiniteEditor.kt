@@ -13,6 +13,7 @@ import com.xnotes.core.fill.ColorDrop
 import com.xnotes.core.fill.DropAction
 import com.xnotes.core.fill.FillGrid
 import com.xnotes.core.geometry.Pt
+import com.xnotes.map.ui.MapPart
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.history.Command
 import com.xnotes.core.history.CompositeCommand
@@ -617,8 +618,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     private val mapMetrics = com.xnotes.map.NodeMetrics(mapTitles)
     private val mapProjection = com.xnotes.map.ui.MapProjection(mapTitles, textMeasurer, mapMetrics)
     private val mapSink = object : com.xnotes.map.ui.MapSceneSink {
-        override fun upsert(item: CanvasItem, parts: List<MeshPart>, bounds: Rect) = scene.upsert(item, parts, bounds)
-        override fun remove(item: CanvasItem) = scene.remove(item)
+        override fun batch(block: () -> Unit) = scene.batch(block = block)
+        override fun upsert(item: MapPart, parts: List<MeshPart>) =
+            scene.upsert(item, parts, item.bounds(), origin = item.origin)
+        override fun move(item: MapPart) = scene.move(item, item.bounds(), item.origin)
+        override fun remove(item: MapPart) = scene.remove(item)
     }
 
     var mapVersion by mutableStateOf(0)

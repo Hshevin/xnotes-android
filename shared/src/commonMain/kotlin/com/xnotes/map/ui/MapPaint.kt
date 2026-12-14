@@ -1,6 +1,5 @@
 package com.xnotes.map.ui
 
-import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.infinite.MeshPart
 import com.xnotes.core.model.CanvasItem
@@ -29,8 +28,8 @@ class MapPaint(doc: InfiniteDocument, measurer: TextMeasurer, night: Boolean = f
 
     private object PaintOnly : MapSceneSink {
         override val wantsMeshes = false
-        override fun upsert(item: CanvasItem, parts: List<MeshPart>, bounds: Rect) {}
-        override fun remove(item: CanvasItem) {}
+        override fun upsert(item: MapPart, parts: List<MeshPart>) {}
+        override fun remove(item: MapPart) {}
     }
 
     companion object {

@@ -341,9 +341,10 @@ internal class CanvasView(
             val fade = editor.audio.fade
             for (item in stack) if (doc.layers.visible(item)) {
                 val baked = if (item in wet) prepare(item, bake = false) else cache.getOrPut(item) { prepare(item, bake = true) }
-                if (fade?.fades(item) == true) {
-                    val a = com.xnotes.core.audio.InkFade.ALPHA.toFloat()
-                    for (p in baked) parts.add(MetalFaded(p, a))
+                val origin = (item as? MapPart)?.origin ?: Pt.ZERO
+                val alpha = if (fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA.toFloat() else 1f
+                if (origin != Pt.ZERO || alpha != 1f) {
+                    for (p in baked) parts.add(MetalPlaced(p, origin, alpha))
                 } else {
                     parts.addAll(baked)
                 }
@@ -371,7 +372,8 @@ internal class CanvasView(
             val renderer = surface.renderer(nightInk = night)
             renderer.scale(surface.width / box.w, surface.height / box.h); renderer.translate(-box.x, -box.y)
             item.paint(renderer)
-            listOf(ink.picture(surface, box))
+            val local = (item as? MapPart)?.localBounds?.outset(1.0) ?: box
+            listOf(ink.picture(surface, local))
         } finally { surface.recycle() }
     }
 

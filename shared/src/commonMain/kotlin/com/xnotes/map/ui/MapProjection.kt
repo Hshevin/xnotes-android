@@ -46,14 +46,27 @@ sealed class MapPart : CanvasItem {
     override var locked: Boolean
         get() = true
         set(_) {}
-    internal var box: Rect = Rect(0.0, 0.0, 0.0, 0.0)
-
+    // Pieces and meshes stay local. Hit testing, culling and the canvas index use world bounds.
+    var origin = Pt.ZERO
+        private set
+    var localBounds = Rect(0.0, 0.0, 0.0, 0.0)
+        private set
+    private var box = localBounds
     internal var pieces: List<MapPiece> = emptyList()
 
-    override fun paint(r: Renderer) = paint(r) { it.paint(r) }
+    internal fun place(at: Pt, bounds: Rect = localBounds) {
+        origin = at
+        localBounds = bounds
+        box = bounds.translate(at.x, at.y)
+    }
 
-    fun paint(r: Renderer, drawItem: (CanvasItem) -> Unit) {
-        for (p in pieces) if (p is MapPiece.Item) drawItem(p.item) else p.paint(r)
+    override fun paint(r: Renderer) = paint(r, null)
+
+    fun paint(r: Renderer, drawItem: ((CanvasItem) -> Unit)?) {
+        r.save()
+        r.translate(origin.x, origin.y)
+        for (p in pieces) if (drawItem != null && p is MapPiece.Item) drawItem(p.item) else p.paint(r)
+        r.restore()
     }
     override fun bounds(): Rect = box
     override fun translate(dx: Double, dy: Double) {}
@@ -99,8 +112,10 @@ sealed interface MapPiece {
 
 interface MapSceneSink {
     val wantsMeshes: Boolean get() = true
-    fun upsert(item: CanvasItem, parts: List<MeshPart>, bounds: Rect)
-    fun remove(item: CanvasItem)
+    fun batch(block: () -> Unit) = block()
+    fun upsert(item: MapPart, parts: List<MeshPart>)
+    fun move(item: MapPart) {}
+    fun remove(item: MapPart)
 }
 
 class MapProjection(private val titles: MapTitles, private val labels: TextMeasurer, private val metrics: NodeMetrics) {
@@ -133,31 +148,44 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
         layerFor: (String?) -> String? = { it },
     ): Boolean {
         var changed = false
-        val layerOf = HashMap<NodeId, String?>()
-        fun layer(id: NodeId): String? = layerOf.getOrPut(id) { layerFor(state.layers[state.rootOf(id)]) }
+        var restack = false
 
-        // Nodes.
-        val seenNodes = HashSet<NodeId>()
+        fun reuse(part: MapPart, at: Pt, nextLayer: String?, sameGeometry: Boolean): Boolean {
+            if (part.layerId != nextLayer) {
+                part.layerId = nextLayer
+                restack = true
+                return false
+            }
+            if (!sameGeometry) return false
+            if (part.origin != at) {
+                part.place(at)
+                sink.move(part)
+                changed = true
+            }
+            return true
+        }
+
+        // Layout visits parents first. Inherit their resolved layer instead of walking to the root per node.
         for ((id, placement) in layout.placements) {
             val node = state.nodes[id] ?: continue
-            seenNodes += id
+            val at = placement.rect.topLeft
             val look = NodeLook(
-                node, placement.rect, id !in state.parent, layout.hiddenCount[id] ?: 0, placement.side,
+                node, placement.rect.copy(x = 0.0, y = 0.0), id !in state.parent, layout.hiddenCount[id] ?: 0, placement.side,
                 id != untitled, night,
             )
             val old = nodes[id]
             val part = old?.first ?: MapNodePart(id)
-            val nextLayer = layer(id)
-            if (old?.second == look && part.layerId == nextLayer) continue
-            part.layerId = nextLayer
+            val parent = state.parent[id]
+            val layer = if (parent == null) layerFor(state.layers[id]) else nodes.getValue(parent).first.layerId
+            if (reuse(part, at, layer, old?.second == look)) continue
             val (pieces, bounds) = nodePieces(look)
-            part.box = bounds
+            part.place(at, bounds)
             part.pieces = pieces
             nodes[id] = part to look
-            sink.upsert(part, if (sink.wantsMeshes) pieces.flatMap { it.mesh() } else emptyList(), bounds)
+            sink.upsert(part, if (sink.wantsMeshes) pieces.flatMap { it.mesh() } else emptyList())
             changed = true
         }
-        for (id in nodes.keys.filter { it !in seenNodes }) {
+        for (id in nodes.keys.filter { it !in layout.placements || it !in state.nodes }) {
             chips.remove(id)
             sink.remove(nodes.remove(id)!!.first)
             changed = true
@@ -169,13 +197,12 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             val child = state.nodes[edge.child] ?: continue
             seenEdges += edge.child
             val routing = if (edge.side == GrowSide.RIGHT || edge.side == GrowSide.LEFT) Routing.CURVED else Routing.ROUNDED
-            val look = EdgeLook(edge, child.style.border, EDGE_WIDTH, routing)
             val old = edges[edge.child]
+            val local = edge.copy(from = Pt.ZERO, to = relative(edge.to, edge.from, old?.second?.edge?.to))
+            val look = EdgeLook(local, child.style.border, EDGE_WIDTH, routing)
             val part = old?.first ?: MapEdgePart(edge.child)
-            val nextLayer = layer(edge.child)
-            if (old?.second == look && part.layerId == nextLayer) continue
-            part.layerId = nextLayer
-            updateLine(part, edgeItem(look), sink)
+            if (reuse(part, edge.from, nodes.getValue(edge.child).first.layerId, old?.second == look)) continue
+            updateLine(part, edge.from, edgeItem(look), sink)
             edges[edge.child] = part to look
             changed = true
         }
@@ -190,18 +217,17 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             val from = layout.rectOf(relation.from) ?: continue
             val to = layout.rectOf(relation.to) ?: continue
             seenRelations += relation.id
-            val look = RelationLook(relation, from, to)
             val old = relations[relation.id]
+            val end = relative(to.topLeft, from.topLeft, old?.second?.to?.topLeft)
+            val look = RelationLook(relation, from.copy(x = 0.0, y = 0.0), to.copy(x = end.x, y = end.y))
             val part = old?.first ?: MapRelationPart(relation.id)
-            val nextLayer = layer(relation.from)
-            if (old?.second == look && part.layerId == nextLayer) continue
-            part.layerId = nextLayer
+            if (reuse(part, from.topLeft, nodes.getValue(relation.from).first.layerId, old?.second == look)) continue
             val line = relationItem(look)
             if (line == null) {
-                part.box = from.union(to)
+                part.place(from.topLeft, look.from.union(look.to))
                 part.pieces = emptyList()
                 sink.remove(part)
-            } else updateLine(part, line, sink)
+            } else updateLine(part, from.topLeft, line, sink)
             relations[relation.id] = part to look
             changed = true
         }
@@ -210,20 +236,31 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             changed = true
         }
 
-        if (changed) items = buildList {
+        val ordered = buildList {
             for (edge in layout.edges) edges[edge.child]?.let { add(it.first) }
-            for (id in state.relations.keys) relations[id]?.let { add(it.first) }
+            for (id in state.relations.keys) relations[id]?.first?.takeIf { it.pieces.isNotEmpty() }?.let { add(it) }
             for (id in layout.placements.keys) nodes[id]?.let { add(it.first) }
+        }
+        if (restack || ordered != items) {
+            items = ordered
+            changed = true
         }
         return changed
     }
 
-    private fun updateLine(part: MapPart, line: ConnectorItem, sink: MapSceneSink) {
+    // Subtracting distant world coordinates can change the last few bits of an unchanged segment.
+    // Compare with the baked end, never the previous drag sample, so small edits still accumulate.
+    private fun relative(to: Pt, from: Pt, baked: Pt?): Pt {
+        val end = to - from
+        return if (baked != null && abs(end.x - baked.x) < 1e-7 && abs(end.y - baked.y) < 1e-7) baked else end
+    }
+
+    private fun updateLine(part: MapPart, at: Pt, line: ConnectorItem, sink: MapSceneSink) {
         part.pieces = listOf(MapPiece.Item(line))
         val mesh = if (sink.wantsMeshes) ItemMesher.mesh(line) else null
-        part.box = mesh?.bounds ?: line.paintBounds()
+        part.place(at, mesh?.bounds ?: line.paintBounds())
         if (sink.wantsMeshes && mesh == null) sink.remove(part)
-        else sink.upsert(part, mesh?.parts.orEmpty(), part.box)
+        else sink.upsert(part, mesh?.parts.orEmpty())
     }
 
     fun forget() {
@@ -240,7 +277,12 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
     }
 
     fun chipAt(p: Pt): Pair<NodeId, String?>? {
-        for ((id, row) in chips) for ((r, source) in row) if (r.contains(p)) return id to source
+        for (part in items.asReversed()) {
+            if (part !is MapNodePart) continue
+            val row = chips[part.id] ?: continue
+            val local = p - part.origin
+            for ((r, source) in row) if (r.contains(local)) return part.id to source
+        }
         return null
     }
 
@@ -249,7 +291,7 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             if (part !is MapRelationPart) continue
             val look = relations.getValue(part.id).second
             val (a, b) = relationEnds(look.from, look.to) ?: continue
-            if (distanceToSegment(p, a, b) <= reach) return part.id
+            if (distanceToSegment(p - part.origin, a, b) <= reach) return part.id
         }
         return null
     }

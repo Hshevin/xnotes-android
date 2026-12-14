@@ -2,7 +2,6 @@ package com.xnotes.iosapp
 
 import androidx.compose.runtime.*
 import com.xnotes.core.geometry.Pt
-import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.infinite.MeshPart
 import com.xnotes.core.infinite.OverlayTessellator
@@ -45,15 +44,13 @@ internal class CanvasMapSession(
     var viewportZoomPx: Double = 1.0
     var viewportDensity: Double = 1.0
 
-    private var lastSyncedState: MapState = doc.map.state
-
     private val sink = object : MapSceneSink {
         override val wantsMeshes: Boolean = true
-        override fun upsert(item: CanvasItem, parts: List<MeshPart>, bounds: Rect) {
+        override fun upsert(item: MapPart, parts: List<MeshPart>) {
             meshes[item] = parts
             invalidateMesh(item)
         }
-        override fun remove(item: CanvasItem) {
+        override fun remove(item: MapPart) {
             meshes.remove(item)
             invalidateMesh(item)
         }
@@ -101,14 +98,9 @@ internal class CanvasMapSession(
 
     val parts: List<MapPart> get() = controller.parts
 
-    fun syncAfterUndoRedo() {
-        lastSyncedState = doc.map.state
+    fun refresh() {
         controller.refresh(announce = false)
         mapVersion++
-    }
-
-    fun reprojectForLayersOrTheme() {
-        controller.reproject()
     }
 
     fun pressFromInput(content: Pt, finger: Boolean): Boolean {

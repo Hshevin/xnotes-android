@@ -144,6 +144,7 @@ class MapController(
             state.nodes[e.node]?.let { n -> state = state.copy(nodes = state.nodes + (e.node to n.copy(title = e.text))) }
         }
         val p = press
+        val moving = dragging && p is Press.OnNode && state === base
         if (dragging && p is Press.OnNode) state = state.nudged(p.node, dragDelta)
         val target = resizeTarget
         if (p is Press.Resizing && target != null) {
@@ -152,8 +153,21 @@ class MapController(
             }
         }
         shownState = state
-        shown = if (state === base) editor.layout() else MapLayout.compute(state, model.collapsed, metrics)
-        projection.update(state, shown, sink, untitled = editing?.node, night = host.night(), layerFor = host::drawingLayer)
+        shown = when {
+            state === base -> editor.layout()
+            moving -> {
+                // A drag only changes offsets, so reuse the measured boxes, including handwritten nodes.
+                val original = editor.layout()
+                MapLayout.compute(state, model.collapsed) { node, _ ->
+                    val box = original.placements.getValue(node.id).rect
+                    Size(box.w, box.h)
+                }
+            }
+            else -> MapLayout.compute(state, model.collapsed, metrics)
+        }
+        sink.batch {
+            projection.update(state, shown, sink, untitled = editing?.node, night = host.night(), layerFor = host::drawingLayer)
+        }
         if (announce) host.mapChanged()
     }
 

@@ -2,6 +2,7 @@ package com.xnotes.gl
 
 import android.opengl.GLES30
 import android.util.Log
+import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InkPass
 import com.xnotes.core.infinite.ItemMesher
@@ -49,7 +50,11 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val image: ImageDrawSnapshot? = null,
         var sync: SyncMark? = null,
         var layer: String? = null,
-    )
+        val bakedOrigin: Pt = Pt.ZERO,
+        var shift: Pt = Pt.ZERO,
+    ) {
+        val glowing = parts.any { it.pass == InkPass.GLOW }
+    }
 
     private sealed class Edit {
         class Upsert(
@@ -60,7 +65,10 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             val image: ImageDrawSnapshot? = null,
             val clearsWet: Boolean = false,
             val layer: String? = item.layerId,
+            val origin: Pt = Pt.ZERO,
         ) : Edit()
+
+        class Move(val item: CanvasItem, val bounds: Rect, val origin: Pt) : Edit()
 
         class Wet(val parts: List<MeshPart>, val bounds: Rect, val kind: WetKind) : Edit()
 
@@ -159,9 +167,11 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         lastTessellateMs = lastTessellateMs,
     )
 
-    fun upsert(item: CanvasItem, parts: List<MeshPart>, bounds: Rect, clearsWet: Boolean = false) {
-        post(Edit.Upsert(item, parts.toList(), bounds, item.sync, clearsWet = clearsWet))
+    fun upsert(item: CanvasItem, parts: List<MeshPart>, bounds: Rect, clearsWet: Boolean = false, origin: Pt = Pt.ZERO) {
+        post(Edit.Upsert(item, parts.toList(), bounds, item.sync, clearsWet = clearsWet, origin = origin))
     }
+
+    fun move(item: CanvasItem, bounds: Rect, origin: Pt) = post(Edit.Move(item, bounds, origin))
 
     fun upsertImage(item: ImageItem, bounds: Rect) {
         post(Edit.Upsert(item, emptyList(), bounds, item.sync, ImageDrawSnapshot.capture(item)))
@@ -336,6 +346,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 flushRun(runStart, runCount)
                 runStart = -1
                 runCount = 0
+                program.place(frame, Pt.ZERO)
                 drawLifted(program, frame, camChunkX, camChunkY)
                 drawWet(program, frame, camChunkX, camChunkY)
                 rebind(program, frame, camChunkX, camChunkY)
@@ -359,16 +370,23 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 runStart = -1
                 runCount = 0
                 for (part in record.parts) {
+                    program.place(frame, record.shift)
                     val pass = when (part.pass) {
                         InkPass.MULTIPLY, InkPass.SCREEN, InkPass.EVEN_ODD -> part.pass
                         else -> InkPass.TRANSLUCENT
                     }
                     drawMasked(store, part.slice, record.bounds, part.coverColor, part.coverAlpha * com.xnotes.core.audio.InkFade.ALPHA, frame, pass)
+                    rebind(program, frame, camChunkX, camChunkY)
                 }
-                rebind(program, frame, camChunkX, camChunkY)
                 continue
             }
             for (part in record.parts) {
+                if (program.shift != record.shift) {
+                    flushRun(runStart, runCount)
+                    runStart = -1
+                    runCount = 0
+                    program.place(frame, record.shift)
+                }
                 // Tape laid over a held-back highlight hides it, so the highlight will be drawn round it.
                 if (part.covers && deferred.isNotEmpty()) {
                     for (d in deferred) {
@@ -419,8 +437,10 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             }
         }
         flushRun(runStart, runCount)
+        program.place(frame, Pt.ZERO)
 
         for (d in deferred) {
+            program.place(frame, d.record.shift)
             drawMasked(store, d.part.slice, d.record.bounds, d.part.coverColor, d.part.coverAlpha, frame, d.part.pass, d.under)
             rebind(program, frame, camChunkX, camChunkY)
         }
@@ -510,7 +530,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val shader = glowShader ?: return
         if (!glowTarget.ready) return
         val glowing = lifted.mapNotNull { records[it]?.takeUnless(::hidden) }
-            .filter { record -> record.parts.any { it.pass == InkPass.GLOW } }
+            .filter { it.glowing }
         if (glowing.isEmpty()) {
             liftHaloKey = null
             return
@@ -679,7 +699,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     ) {
         val shader = glowShader ?: return
         if (!glowTarget.ready) return
-        val glowing = visible.filter { record -> record.parts.any { it.pass == InkPass.GLOW } }
+        val glowing = visible.filter { it.glowing }
         if (glowing.isEmpty()) {
             haloKey = null
             return
@@ -779,6 +799,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             // is what a halo sitting away from its stroke looks like. It also means the whole
             // buffer is exactly the whole screen, so nothing has to be cropped on the way back.
             applyView(program, frame, camChunkX, camChunkY, lift)
+            program.place(frame, record.shift)
             from.bindForDraw(contextGen)
             from.bindAttributes(program)
             GLES30.glDisable(GLES30.GL_BLEND)
@@ -808,6 +829,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         // the colour and scales the stored spine offset, so neon costs one tessellation and one
         // copy in the buffer rather than three of each.
         applyView(program, frame, camChunkX, camChunkY, lift)
+        program.place(frame, record.shift)
         from.bindForDraw(contextGen)
         from.bindAttributes(program)
         drawGlowBody(program, from, part)
@@ -905,6 +927,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         lastDrawCalls++
         // Covered tape over the highlight takes its body back out of the mask, so the cover skips it.
         if (under != null) {
+            ink?.place(frame, Pt.ZERO) // Tape is always in document coordinates.
             GLES30.glStencilFunc(GLES30.GL_ALWAYS, 0, 0xFF)
             GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
             for (p in under) {
@@ -961,6 +984,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             for (edit in update.edits) {
                 when (edit) {
                     is Edit.Upsert -> applyUpsert(edit)
+                    is Edit.Move -> applyMove(edit)
                     is Edit.Wet -> applyWet(edit)
                     is Edit.Lift -> applyLift(edit)
                     is Edit.Remove -> applyRemove(edit.item)
@@ -1001,8 +1025,20 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         onOutOfMemory?.invoke(short)
     }
 
+    private fun applyMove(edit: Edit.Move) {
+        val record = records[edit.item] ?: return
+        val before = record.bounds
+        val after = edit.bounds
+        val reindex = chunkOf(before.left) != chunkOf(after.left) || chunkOf(before.top) != chunkOf(after.top) ||
+            chunkOf(before.right) != chunkOf(after.right) || chunkOf(before.bottom) != chunkOf(after.bottom)
+        if (reindex) unfileRecord(record)
+        record.bounds = after
+        record.shift = edit.origin - record.bakedOrigin
+        if (reindex) fileRecord(record)
+        if (record.glowing) revision++
+    }
+
     private fun applyUpsert(edit: Edit.Upsert) {
-        revision++
         // Committing the wet stroke is one step, not two: the buffer is released and the finished
         // stroke takes its place within a single frame's drain, so nothing can be drawn between.
         if (edit.clearsWet) clearWetBuffer()
@@ -1016,7 +1052,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             // A translucent run accumulates at full alpha and gets its alpha back at cover time,
             // which is what stops its own overlaps from compounding.
             val baked = if (part.pass == InkPass.OPAQUE) part.color else part.color.withAlpha(255)
-            val slice = store.put(part.mesh, baked) ?: continue
+            // Bake the first placement so a new document can still draw contiguous records in one run.
+            val slice = store.put(part.mesh, baked, edit.origin) ?: continue
             parts.add(Part(slice, part.pass, part.color.withAlpha(255), part.color.a / 255.0, part.glow, part.covers))
         }
         if (parts.isEmpty() && edit.image == null) {
@@ -1024,7 +1061,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             return
         }
         val z = previousZ ?: orderedAhead.remove(edit.item) ?: nextZ++
-        val record = Record(edit.item, parts, edit.bounds, z, edit.image, edit.sync, edit.layer)
+        val record = Record(edit.item, parts, edit.bounds, z, edit.image, edit.sync, edit.layer, edit.origin)
+        if (record.glowing) revision++
         records[edit.item] = record
         val source = edit.image?.source
         if (previousSource !== source) {
@@ -1099,8 +1137,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     }
 
     private fun applyRemove(item: CanvasItem, updateImages: Boolean = true) {
-        revision++
         val record = records.remove(item) ?: return
+        if (record.glowing) revision++
         if (updateImages) record.image?.source?.let(::removeImageSource)
         unfileRecord(record)
         for (part in record.parts) store.free(part.slice)
