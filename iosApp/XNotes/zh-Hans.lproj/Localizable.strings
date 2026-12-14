@@ -793,6 +793,7 @@
 "tab_other_pane" = "%1$s，在另一侧分屏";
 "tab_paired" = "%1$s，与 %2$s 分屏";
 "open_in_tab" = "已在标签页中打开";
+"restore_open_tabs" = "恢复标签页";
 "tray_add" = "添加到顶栏";
 "tray_timer" = "计时器";
 "tray_pomodoro" = "番茄钟";

@@ -3573,6 +3573,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
         if(noteOpen && !canvasOpen && !noteTransactionsPending(state.document)) saveViewState(includePendingRestore=true)
         settingsRepo.save(settings)
+        if(pane==Pane.PRIMARY) {
+            tabsOrNull?.persist()
+        }
         secondary?.persistPresentationSettings()
     }
 

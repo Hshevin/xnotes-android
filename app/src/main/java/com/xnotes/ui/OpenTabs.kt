@@ -30,6 +30,8 @@ class OpenTabs internal constructor(private val app: Editor) {
         fun closePane(pane: Editor)
 
         fun showHome()
+
+        fun resumeShown() {}
     }
 
     var host: Host? = null
@@ -63,6 +65,8 @@ class OpenTabs internal constructor(private val app: Editor) {
     }
 
     private var nextId = 1L
+
+    private var lastActive: Long? = null
 
     private val closed = ArrayDeque<Pair<String, String>>()
 
@@ -108,6 +112,7 @@ class OpenTabs internal constructor(private val app: Editor) {
             }
         }
         if (!enabled) s = s.retain { it in s.shown }
+        s.current?.let { lastActive = it }
         strip = s
         forgetClosed()
         if (enabled) for (id in previous.distinct()) {
@@ -118,6 +123,7 @@ class OpenTabs internal constructor(private val app: Editor) {
 
     private fun forgetClosed() {
         tabs.keys.filter { it !in strip }.forEach { tabs.remove(it) }
+        if (lastActive?.let { it !in strip } == true) lastActive = null
         retainHidden()
     }
 
@@ -171,12 +177,30 @@ class OpenTabs internal constructor(private val app: Editor) {
             same -> {
                 val focus = if (next.focusB) shownPanes().getOrNull(1)?.first else shownPanes().firstOrNull()?.first
                 focus?.let { app.focusPane(it.pane) }
+                next.current?.let { lastActive = it }
                 strip = next
+                host?.resumeShown()
                 afterSync()
             }
             want.size == 1 -> host?.openOnly(want[0])
             want.size == 2 -> host?.openPair(want[0], want[1])
         }
+    }
+
+    val openCount: Int get() = if (enabled) strip.order.size else 0
+
+    fun restoreTarget(): Long? {
+        if (!enabled || strip.order.isEmpty()) return null
+        return strip.current?.takeIf { it in strip }
+            ?: lastActive?.takeIf { it in strip }
+            ?: strip.used.entries.filter { it.key in strip }.maxByOrNull { it.value }?.key
+            ?: strip.order.firstOrNull()
+    }
+
+    fun restoreOpen(): Boolean {
+        val id = restoreTarget() ?: return false
+        select(id)
+        return true
     }
 
     fun select(id: Long) = realize(strip.select(id))
@@ -273,12 +297,14 @@ class OpenTabs internal constructor(private val app: Editor) {
         }
         val pairs = org.json.JSONObject()
         strip.pairs.forEach { (l, r) -> pairs.put(l.toString(), r) }
+        val active = strip.current ?: lastActive?.takeIf { it in strip }
         store.write(
             org.json.JSONObject()
                 .put("next", nextId)
                 .put("tabs", list)
                 .put("pairs", pairs)
-                .put("hidden", hidden),
+                .put("hidden", hidden)
+                .apply { if (active != null) put("active", active) },
         )
     }
 
@@ -303,6 +329,7 @@ class OpenTabs internal constructor(private val app: Editor) {
             if (i >= 0 && order.getOrNull(i + 1) == r) pairs[l] = r
         }
         strip = TabStrip(order, pairs)
+        lastActive = o.optLong("active", -1L).takeIf { it > 0 && it in order }
         nextId = (order.maxOrNull() ?: 0L).coerceAtLeast(o.optLong("next", 1L) - 1) + 1
     }
 
