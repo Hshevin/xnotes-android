@@ -56,6 +56,7 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import kotlinx.coroutines.delay
 import kotlin.math.sqrt
 
@@ -144,7 +145,7 @@ internal fun RecordingChip(session: Recording.Session, palette: ToolbarPalette) 
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
             ) {
-                val menuShape = RoundedCornerShape(MenuSize.corner)
+                val menuShape = uiShape(MenuSize.corner)
                 val rowStyle = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
                 Column(
                     Modifier.width(240.dp).clip(menuShape).background(palette.menu)
@@ -246,7 +247,7 @@ private fun PlayerPanel(session: Playback.Session, palette: ToolbarPalette, onDi
     val long = session.duration >= 3_600_000
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
     val dimStyle = TextStyle(color = palette.secondary, fontSize = TextSize.label)
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Popup(
         popupPositionProvider = rememberBesideBar(),
         onDismissRequest = onDismiss,
@@ -291,7 +292,7 @@ private fun PlayerPanel(session: Playback.Session, palette: ToolbarPalette, onDi
             Box(Modifier.fillMaxWidth().padding(top = Space.s12, bottom = Space.s4).height(MenuSize.hairline).background(palette.border))
             Row(Modifier.fillMaxWidth().heightIn(min = MinTouchTarget), verticalAlignment = Alignment.CenterVertically) {
                 Row(
-                    Modifier.clip(RoundedCornerShape(Space.s8))
+                    Modifier.clip(uiShape(Space.s8))
                         .clickable(role = Role.Switch) { Playback.follow = !Playback.follow }
                         .padding(vertical = Space.s6, horizontal = Space.s4),
                     verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +314,7 @@ private fun PlayerPanel(session: Playback.Session, palette: ToolbarPalette, onDi
                 }
                 Spacer(Modifier.weight(1f))
                 val speedLabel = text("audio_speed")
-                val speedShape = RoundedCornerShape(Space.s8)
+                val speedShape = uiShape(Space.s8)
                 Box(
                     Modifier.heightIn(min = 34.dp).widthIn(min = 56.dp).clip(speedShape)
                         .border(MenuSize.hairline, palette.border, speedShape)
@@ -423,8 +424,8 @@ internal fun RenameAudioDialog(
     onDismiss: () -> Unit,
 ) {
     var value by remember(item) { mutableStateOf(item.name) }
-    val shape = RoundedCornerShape(MenuSize.corner)
-    val fieldShape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(MenuSize.corner)
+    val fieldShape = uiShape(Space.s8)
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -467,7 +468,7 @@ internal fun RecordingRecoveryDialog(
 ) {
     var revision by remember { mutableIntStateOf(0) }
     val leftovers = remember(editor, revision) { Recording.leftovers(editor.audio.documentId) }
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -481,7 +482,7 @@ internal fun RecordingRecoveryDialog(
                 BasicText(text("recording_recovery_empty"), style = style.copy(color = palette.secondary))
             } else {
                 for (item in leftovers) {
-                    val cardShape = RoundedCornerShape(Space.s8)
+                    val cardShape = uiShape(Space.s8)
                     Column(
                         Modifier.fillMaxWidth().clip(cardShape).background(palette.fill)
                             .border(MenuSize.hairline, palette.border, cardShape).padding(Space.s12),
@@ -521,7 +522,7 @@ private fun DialogPill(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         Modifier.heightIn(min = MinTouchTarget).clip(shape)
             .background(if (primary && enabled) palette.selectionBackground else palette.fill)

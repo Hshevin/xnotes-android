@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +55,7 @@ internal fun TableDialog(surface: TextSurface, table: FlowTable?, palette: Toolb
     fun change(next: TableStyle) { style = next.clamped() }
     fun close() { dismiss(); surface.refocus() }
     val rule = if (surface.editor.dark) Rgba(140, 140, 140) else Rgba(100, 100, 100)
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Dialog(onDismissRequest = ::close) {
         CompositionLocalProvider(LocalPanelPalette provides palette) {
             Column(
@@ -110,7 +109,7 @@ private const val LINE_STEP = 0.25
 @Composable
 private fun SheetButton(label: String, primary: Boolean, palette: ToolbarPalette, onClick: () -> Unit) {
     Box(
-        Modifier.height(MinTouchTarget).clip(RoundedCornerShape(Space.s8)).background(if (primary) palette.selectionBackground else palette.fill)
+        Modifier.height(MinTouchTarget).clip(uiShape(Space.s8)).background(if (primary) palette.selectionBackground else palette.fill)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = Space.s16),
         contentAlignment = Alignment.Center,
     ) { PanelText(label, color = if (primary) palette.selectionForeground else palette.text, weight = FontWeight.Medium) }
@@ -135,7 +134,7 @@ private fun Count(label: String, value: String, less: Boolean, more: Boolean, pa
 private fun TablePreview(rows: Int, cols: Int, style: TableStyle, rule: Rgba, palette: ToolbarPalette) {
     val tint = style.tint?.let { Color(it.r, it.g, it.b) } ?: palette.text
     val line = (style.lineColor ?: rule).let { Color(it.r, it.g, it.b) }
-    Canvas(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(Space.s8)).background(palette.strip)) {
+    Canvas(Modifier.fillMaxWidth().height(120.dp).clip(uiShape(Space.s8)).background(palette.strip)) {
         val r = rows.coerceAtMost(PREVIEW_MAX); val c = cols.coerceAtMost(PREVIEW_MAX)
         val margin = 12.dp.toPx()
         val w = size.width - 2 * margin; val h = size.height - 2 * margin
@@ -298,7 +297,7 @@ private fun Plus(x: Float, y: Float, palette: ToolbarPalette, onClick: () -> Uni
 private fun Grip(center: Offset, vertical: Boolean, palette: ToolbarPalette, delete: () -> Unit, start: () -> Unit, move: (Offset) -> Unit, end: () -> Unit, cancel: () -> Unit) {
     val begin by rememberUpdatedState(start); val drag by rememberUpdatedState(move)
     val finish by rememberUpdatedState(end); val drop by rememberUpdatedState(cancel)
-    val shape = RoundedCornerShape(Space.s12)
+    val shape = uiShape(Space.s12)
     Centered(center.x, center.y, 60.dp, 28.dp, Modifier.clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)) {
         Row {
             Box(Modifier.size(30.dp, 28.dp).semantics { contentDescription = text("move") }.pointerInput(Unit) {

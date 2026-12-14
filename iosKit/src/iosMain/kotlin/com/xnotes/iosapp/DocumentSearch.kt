@@ -8,7 +8,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
@@ -45,6 +44,7 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import platform.CoreGraphics.*
 import kotlinx.cinterop.useContents
 import platform.Foundation.NSOperationQueue
@@ -301,7 +301,7 @@ internal fun DocumentSearchBar(
     val doc = editor.session.note ?: return
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
     val res = search.results
     val total = res?.count ?: 0
@@ -400,7 +400,7 @@ private fun SearchToggle(mark: String, label: String, on: Boolean, palette: Tool
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(Space.s32).clip(RoundedCornerShape(Space.s8)).background(if (on) palette.selectionBackground else Color.Transparent),
+            Modifier.size(Space.s32).clip(uiShape(Space.s8)).background(if (on) palette.selectionBackground else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
             BasicText(mark, style = TextStyle(color = if (on) palette.selectionForeground else palette.secondary, fontSize = TextSize.body, fontWeight = FontWeight.Medium))

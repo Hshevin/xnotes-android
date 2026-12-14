@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -87,7 +86,7 @@ internal fun StickerPanel(editor: InkEditor, palette: ToolbarPalette, style: Tex
         BasicText(text("no_stickers"), Modifier.padding(Space.s16), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
         return
     }
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     for (row in files.chunked(3)) Row(Modifier.padding(horizontal = Space.s8, vertical = Space.s4), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
         for (file in row) key(file) {
             val picture by produceState<ImageBitmap?>(null, file) {

@@ -2,7 +2,6 @@ package com.xnotes.iosapp
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,7 +125,7 @@ internal fun TrayControls(window: WindowWorkspace, palette: ToolbarPalette, maxW
             }
             Box {
                 Row(Modifier.defaultMinSize(minWidth = MinTouchTarget).fillMaxHeight()
-                    .clip(RoundedCornerShape(Space.s8))
+                    .clip(uiShape(Space.s8))
                     .background(if (lit) palette.selectionBackground else palette.fill)
                     .semantics { contentDescription = description; selected = lit }
                     .clickable(role = Role.Button) {
@@ -266,7 +265,7 @@ internal fun TrayPreferences(window: WindowWorkspace) {
     CompositionLocalProvider(LocalHomeState provides state, LocalActions provides actions, LocalSheet provides sheet,
         LocalOpener provides HomeOpener(open = {})) {
         Dialog({ tray.preferencesOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            val shape = RoundedCornerShape(HomeSize.sheetCorner)
+            val shape = uiShape(HomeSize.sheetCorner)
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(Space.s24)
                 .widthIn(max = HomeSize.dialogWidth * 2).fillMaxWidth().fillMaxHeight(0.9f)
                 .clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape)) {

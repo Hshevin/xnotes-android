@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
@@ -757,7 +756,7 @@ internal fun EditorAiOverlay(
     val palette = ToolbarPalette.forTheme(dark)
     var showSettings by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(Space.s12)
+    val shape = uiShape(Space.s12)
     val collapsed = editor.aiCollapsed
     Column(
         modifier
@@ -904,7 +903,7 @@ private fun AiSessionList(
         verticalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
         if (!showTrash && (documentId == null || query.isNotEmpty() || sessions.isNotEmpty())) item {
-            val field = RoundedCornerShape(Space.s8)
+            val field = uiShape(Space.s8)
             Row(
                 Modifier.fillMaxWidth().height(MinTouchTarget).clip(field).background(palette.fill).padding(start = Space.s12),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8),
@@ -934,7 +933,7 @@ private fun AiSessionList(
         }
         items(sessions, key = { it.id }) { session ->
             val chosen = session.id == controller.activeSessionId
-            val shape = RoundedCornerShape(Space.s8)
+            val shape = uiShape(Space.s8)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -968,7 +967,7 @@ private fun AiSessionList(
                 }
                 var menu by remember { mutableStateOf(false) }
                 Box(
-                    Modifier.size(MinTouchTarget).clip(RoundedCornerShape(Space.s6))
+                    Modifier.size(MinTouchTarget).clip(uiShape(Space.s6))
                         .clickable(role = Role.Button) { if (showTrash) deleting = session else menu = true }
                         .semantics { contentDescription = if (showTrash) text("delete_permanently") else fmt("more_for", session.title) },
                     contentAlignment = Alignment.Center,
@@ -1152,8 +1151,8 @@ private fun AiChatArea(
                     Row(
                         Modifier
                             .height(MinTouchTarget)
-                            .clip(RoundedCornerShape(Space.s8))
-                            .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8))
+                            .clip(uiShape(Space.s8))
+                            .border(MenuSize.hairline, palette.border, uiShape(Space.s8))
                             .padding(start = Space.s6, end = Space.s4),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Space.s6),
@@ -1163,8 +1162,8 @@ private fun AiChatArea(
                                 bitmap = thumb,
                                 contentDescription = att.label.ifBlank { text("ai_screenshot_tag") },
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(Space.s4))
-                                    .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s4)),
+                                modifier = Modifier.size(32.dp).clip(uiShape(Space.s4))
+                                    .border(MenuSize.hairline, palette.border, uiShape(Space.s4)),
                             )
                         }
                         BasicText(
@@ -1191,7 +1190,7 @@ private fun AiChatArea(
         Box(Modifier.fillMaxWidth().height(MenuSize.hairline).background(palette.border))
 
         // Android-style two-part composer card: text input on top, action row (attach / model pill / send) below
-        val composerShape = RoundedCornerShape(Space.s12)
+        val composerShape = uiShape(Space.s12)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1293,7 +1292,7 @@ private fun AiModelQuickPickerDialog(
     AiChoiceDialog(title = text("ai_model_chip"), palette = palette, onDismiss = onDismiss) {
         if (total > SEARCH_MODELS_AFTER) {
             Box(Modifier.padding(bottom = Space.s8)) {
-                val shape = RoundedCornerShape(Space.s8)
+                val shape = uiShape(Space.s8)
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1422,7 +1421,7 @@ private fun AiTurnBubble(
 ) {
     val isUser = turn.role == "user"
     var showReasoning by remember(turn.id) { mutableStateOf(isLive) }
-    val shape = RoundedCornerShape(Space.s12)
+    val shape = uiShape(Space.s12)
 
     Column(
         Modifier.fillMaxWidth(),
@@ -1458,7 +1457,7 @@ private fun AiTurnBubble(
                         turn.reasoning,
                         Modifier
                             .fillMaxWidth()
-                            .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8))
+                            .border(MenuSize.hairline, palette.border, uiShape(Space.s8))
                             .padding(Space.s8),
                         style = TextStyle(color = palette.secondary, fontSize = TextSize.body),
                     )
@@ -1547,7 +1546,7 @@ internal fun AiIconAction(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         Modifier
             .size(MinTouchTarget)

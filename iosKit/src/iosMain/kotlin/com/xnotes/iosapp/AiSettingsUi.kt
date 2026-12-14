@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -201,7 +200,7 @@ internal fun AiActionButton(
     icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     val bg = when {
         primary && enabled -> palette.selectionBackground
         primary -> palette.fill
@@ -301,7 +300,7 @@ private fun AiSettingsGroup(
     palette: ToolbarPalette,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(Space.s12)
+    val shape = uiShape(Space.s12)
     Column(verticalArrangement = Arrangement.spacedBy(Space.s8)) {
         BasicText(
             title,
@@ -335,7 +334,7 @@ private fun AiDivider(palette: ToolbarPalette) {
 
 @Composable
 private fun AiBannerBox(message: String, palette: ToolbarPalette) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         Modifier
             .fillMaxWidth()
@@ -360,7 +359,7 @@ internal fun AiSwitchRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = MinTouchTarget)
-            .clip(RoundedCornerShape(Space.s8))
+            .clip(uiShape(Space.s8))
             .toggleable(checked, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = Space.s4, vertical = Space.s4),
         verticalAlignment = Alignment.CenterVertically,
@@ -415,7 +414,7 @@ internal fun AiTextFieldBox(
         if (label.isNotEmpty()) {
             BasicText(label, style = TextStyle(color = palette.secondary, fontSize = TextSize.label))
         }
-        val shape = RoundedCornerShape(Space.s8)
+        val shape = uiShape(Space.s8)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -489,7 +488,7 @@ internal fun AiSettingsPreferencesRow(
             ).joinToString(" · ")
         }
     }
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Row(
         Modifier
             .fillMaxWidth()
@@ -525,7 +524,7 @@ internal fun AiSettingsDialog(controller: AiController, palette: ToolbarPalette,
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        val dialogShape = RoundedCornerShape(HomeSize.sheetCorner)
+        val dialogShape = uiShape(HomeSize.sheetCorner)
         Column(
             Modifier
                 .widthIn(max = 660.dp)
@@ -810,7 +809,7 @@ internal fun AiSettingsPane(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = MinTouchTarget)
-                            .clip(RoundedCornerShape(Space.s8))
+                            .clip(uiShape(Space.s8))
                             .clickable(enabled = hasAnyModel, role = Role.Button) { defaultModelPickerOpen = true }
                             .padding(horizontal = Space.s4),
                         verticalAlignment = Alignment.CenterVertically,
@@ -947,7 +946,7 @@ internal fun AiSettingsPane(
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = MinTouchTarget)
-                                .clip(RoundedCornerShape(Space.s8))
+                                .clip(uiShape(Space.s8))
                                 .clickable(role = Role.Button) { imageModelPickerOpen = true }
                                 .padding(horizontal = Space.s4),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1017,7 +1016,7 @@ private fun AiProviderListRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(Space.s8))
+            .clip(uiShape(Space.s8))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Space.s8, vertical = Space.s6),
         verticalAlignment = Alignment.CenterVertically,
@@ -1403,7 +1402,7 @@ private fun AiProviderEditorDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Column(
             Modifier
                 .widthIn(max = 620.dp)
@@ -1448,7 +1447,7 @@ private fun AiProviderEditorDialog(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = MinTouchTarget)
-                            .clip(RoundedCornerShape(Space.s8))
+                            .clip(uiShape(Space.s8))
                             .clickable(role = Role.Button) { presetPickerOpen = true }
                             .padding(horizontal = Space.s4),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1636,7 +1635,7 @@ private fun AiProviderEditorDialog(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = MinTouchTarget)
-                            .clip(RoundedCornerShape(Space.s8))
+                            .clip(uiShape(Space.s8))
                             .clickable(role = Role.Button) { formatPickerOpen = true }
                             .padding(horizontal = Space.s4),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1774,7 +1773,7 @@ private fun AiThinkingLevelsSection(
         if (effective.isEmpty()) {
             BasicText(text("ai_thinking_levels_empty"), style = TextStyle(color = palette.secondary, fontSize = TextSize.body))
         } else {
-            val shape = RoundedCornerShape(Space.s8)
+            val shape = uiShape(Space.s8)
             Column(Modifier.fillMaxWidth().clip(shape).border(MenuSize.hairline, palette.border, shape)) {
                 effective.entries.forEachIndexed { idx, (level, payload) ->
                     if (idx > 0) AiDivider(palette)
@@ -1849,7 +1848,7 @@ private fun AiThinkingLevelEditDialog(
     var error by remember { mutableStateOf("") }
 
     Dialog(onDismissRequest = onDismiss) {
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Column(
             Modifier
                 .widthIn(min = 320.dp, max = 460.dp)
@@ -1922,7 +1921,7 @@ private fun AiModelOverrideDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Column(
             Modifier
                 .widthIn(max = 560.dp)
@@ -2030,7 +2029,7 @@ private fun AiModelPickerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Column(
             Modifier
                 .widthIn(max = 520.dp)
@@ -2099,7 +2098,7 @@ private fun AiModelPickerDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = MinTouchTarget)
-                                .clip(RoundedCornerShape(Space.s8))
+                                .clip(uiShape(Space.s8))
                                 .toggleable(checked, role = Role.Checkbox) { onToggle(id, isImage) }
                                 .padding(horizontal = Space.s8),
                             verticalAlignment = Alignment.CenterVertically,
@@ -2108,9 +2107,9 @@ private fun AiModelPickerDialog(
                             Box(
                                 Modifier
                                     .size(20.dp)
-                                    .clip(RoundedCornerShape(Space.s4))
+                                    .clip(uiShape(Space.s4))
                                     .background(if (checked) palette.selectionBackground else Color.Transparent)
-                                    .border(MenuSize.hairline, if (checked) palette.selectionBackground else palette.border, RoundedCornerShape(Space.s4)),
+                                    .border(MenuSize.hairline, if (checked) palette.selectionBackground else palette.border, uiShape(Space.s4)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (checked) {
@@ -2145,7 +2144,7 @@ internal fun AiChoiceDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Column(
             Modifier
                 .widthIn(min = 300.dp, max = 440.dp)
@@ -2180,7 +2179,7 @@ internal fun AiSelectListRow(
     palette: ToolbarPalette,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Row(
         Modifier
             .fillMaxWidth()
@@ -2219,7 +2218,7 @@ private fun AiConfirmDialog(
     actions: @Composable FlowRowScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Column(
             Modifier
                 .widthIn(min = 300.dp, max = 460.dp)

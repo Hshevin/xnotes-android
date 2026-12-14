@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +43,7 @@ import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.storage.ios.IosDocumentEntry
 import kotlin.math.roundToInt
 import kotlinx.datetime.TimeZone
@@ -281,7 +281,7 @@ internal fun Thumb(preview: DocPreview?, modifier: Modifier, whole: Boolean = fa
 @Composable
 private fun TileBadge(icon: ImageVector, label: String, modifier: Modifier) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Row(
         modifier.height(22.dp).clip(shape).background(p.sheet.copy(alpha = if (p.sheet == Color.Black) 0.78f else 0.92f))
             .border(HomeSize.hairline, p.border, shape).padding(start = Space.s6, end = Space.s8),
@@ -312,7 +312,7 @@ private fun FileTile(e: IosDocumentEntry, look: EntryLook, open: () -> Unit) {
     val picked = e.path in state.selected
     val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
     val whole = look.view.thumb == ThumbShape.PAGE
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Column(Modifier.draggableEntry(e.path).pick(e, open).semantics(mergeDescendants = true) { selected = picked }) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(if (whole) A4_RATIO else 1f)
@@ -350,7 +350,7 @@ private fun FolderChip(e: IosDocumentEntry, look: EntryLook, open: () -> Unit) {
     val active = e.path in state.selected || LocalDrag.current.hoveredFolder == e.path
     val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
     val fg = if (active) p.selectionForeground else p.text
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Row(
         Modifier.fillMaxWidth().height(HomeSize.folderChip).folderDropTarget(e.path).draggableEntry(e.path)
             .clip(shape).background(if (active) p.selectionBackground else Color.Transparent)
@@ -377,7 +377,7 @@ internal fun FolderCardTile(e: IosDocumentEntry, look: EntryLook, open: () -> Un
     val active = e.path in state.selected || LocalDrag.current.hoveredFolder == e.path
     val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
     val whole = look.view.thumb == ThumbShape.PAGE
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Column(Modifier.folderDropTarget(e.path).draggableEntry(e.path).pick(e, open).semantics(mergeDescendants = true) { selected = e.path in state.selected }) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(if (whole) A4_RATIO else 1f)
@@ -461,7 +461,7 @@ private fun ListRow(e: IosDocumentEntry, look: EntryLook, wide: Boolean, open: (
     val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
     val fg = if (picked) p.selectionForeground else p.text
     val dim = if (picked) fg.copy(alpha = 0.72f) else p.textDim
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     val boxSize = if (compact) 28.dp else HomeSize.listThumb
     Row(
         Modifier.fillMaxWidth().height(if (compact) 42.dp else HomeSize.listRow)
@@ -603,7 +603,7 @@ private fun RowScope.Crumbs(state: HomeState) {
         val hovered = LocalDrag.current.hoveredFolder == path
         if (i > 0) Icon(XnotesIcons.next, p.textDim, 14.dp, Modifier.padding(horizontal = Space.s2))
         Box(
-            Modifier.heightIn(min = HomeSize.headerButton).folderDropTarget(path).clip(RoundedCornerShape(HomeSize.rowCorner))
+            Modifier.heightIn(min = HomeSize.headerButton).folderDropTarget(path).clip(uiShape(HomeSize.rowCorner))
                 .background(if (hovered) p.selectionBackground else Color.Transparent)
                 .clickable(enabled = !last, role = Role.Button) { state.go(path) }.padding(horizontal = Space.s8),
             contentAlignment = Alignment.Center,
@@ -625,7 +625,7 @@ private fun RowScope.SearchField(state: HomeState) {
     val p = LocalHome.current
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Row(
         Modifier.weight(1f).widthIn(max = 480.dp).height(HomeSize.headerButton).clip(shape).background(p.surface)
             .border(HomeSize.hairline, p.border, shape).padding(start = Space.s12),
@@ -659,7 +659,7 @@ private fun LayoutSwitcher(state: HomeState) = BoxWithConstraints {
     // View options already includes every layout. Keep room for it and the folder title.
     val reserved = HomeSize.headerButton + MinTouchTarget + Space.s6
     if (maxWidth < reserved + HomeSize.switcherCell * shown.size) return@BoxWithConstraints
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Row(Modifier.padding(end = Space.s6).clip(shape).border(HomeSize.hairline, p.border, shape).background(p.sheet)) {
         shown.forEach { layout ->
             val on = current == layout

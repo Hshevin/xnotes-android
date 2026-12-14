@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +29,7 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import kotlinx.cinterop.*
 import platform.CoreGraphics.*
 import platform.Foundation.NSData
@@ -280,7 +280,7 @@ internal fun ScreenshotActionBar(
     val palette = ToolbarPalette.forTheme(dark)
     val controller = LocalUIViewController.current
     val density = LocalDensity.current
-    val pill = RoundedCornerShape(Space.s12)
+    val pill = uiShape(Space.s12)
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge, fontWeight = FontWeight.Medium)
 
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -318,7 +318,7 @@ internal fun ScreenshotActionBar(
             Row(
                 Modifier
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(Space.s8))
+                    .clip(uiShape(Space.s8))
                     .clickable(role = Role.Button) { ctrl.copyToClipboard() }
                     .padding(horizontal = Space.s12),
                 verticalAlignment = Alignment.CenterVertically,
@@ -337,7 +337,7 @@ internal fun ScreenshotActionBar(
             Box(
                 Modifier
                     .size(MinTouchTarget)
-                    .clip(RoundedCornerShape(Space.s8))
+                    .clip(uiShape(Space.s8))
                     .clickable(role = Role.Button) { ctrl.shareImage(controller) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -352,7 +352,7 @@ internal fun ScreenshotActionBar(
             Row(
                 Modifier
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(Space.s8))
+                    .clip(uiShape(Space.s8))
                     .clickable(role = Role.Button) { ctrl.sendToAi() }
                     .padding(horizontal = Space.s12),
                 verticalAlignment = Alignment.CenterVertically,

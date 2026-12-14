@@ -181,7 +181,7 @@ private fun ToolbarTool(item: ToolbarItem, editor: InkEditor, palette: ToolbarPa
         ToolbarItem.AI -> GlideIcon(ToolbarButton.AI, item.id, palette, chosen = editor.aiOpen, enabled = !editor.active) { editor.showAi(!editor.aiOpen) }
         ToolbarItem.RULER -> {
             val focused = LocalWorkspace.current?.let { it.focused.editor === editor } ?: true
-            GlideIcon(ToolbarButton.RULER, item.id, palette, chosen = focused && editor.ruler.visible, enabled = !editor.active) {
+            GlideIcon(ToolbarButton.RULER, item.id, palette, chosen = focused && editor.ruler.visible, enabled = !editor.active && editor.view.rotation == 0) {
                 editor.popup = null
                 editor.ruler.toggle()
             }

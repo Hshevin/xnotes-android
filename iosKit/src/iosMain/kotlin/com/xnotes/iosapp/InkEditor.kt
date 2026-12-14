@@ -252,6 +252,8 @@ internal class InkEditor(
     fun defaultsChanged() = resetView()
     private fun showView(next: NoteView) {
         if (next.pdfFilter != view.pdfFilter) com.xnotes.iosapp.home.HomeThumbs.refilter()
+        // The ruler lies along the screen, so it is put away while the pages are turned.
+        if (next.rotation != 0 && ruler.visible) ruler.toggle()
         view = next
         invalidate?.invoke()
     }

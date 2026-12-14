@@ -3,7 +3,6 @@ package com.xnotes.iosapp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +20,7 @@ import com.xnotes.iosapp.home.LocalHome
 import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
 import com.xnotes.storage.lite.LiteRelink
 import kotlinx.coroutines.launch
@@ -38,7 +38,7 @@ internal fun MissingPdfDialog(window: WindowWorkspace, note: MissingPdf) {
     var working by remember { mutableStateOf(true) }
     var problem by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(note) { if (!window.findPdf(note)) working = false }
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(onDismissRequest = { window.dismissMissing(note) }) {
         Column(Modifier.width(HomeSize.dialogWidth + 80.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(text("missing_pdf_title"), p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium, lines = 2)

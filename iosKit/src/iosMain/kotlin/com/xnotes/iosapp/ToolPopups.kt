@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -64,6 +63,7 @@ import com.xnotes.iosapp.audio.Recording
 import com.xnotes.iosapp.home.FilePicker
 import com.xnotes.iosapp.ui.icons.StrokeIcons
 import com.xnotes.iosapp.ui.icons.XnotesIcons
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
 import com.xnotes.platform.ios.CgSurfaceFactory
 import kotlinx.coroutines.Dispatchers
@@ -187,8 +187,8 @@ private fun ToolPopupCard(editor: InkEditor, popup: ToolPopup, palette: ToolbarP
     ) {
         Column(
             Modifier.width(width).heightIn(max = 680.dp)
-                .clip(RoundedCornerShape(MenuSize.corner)).background(palette.menu)
-                .border(MenuSize.hairline, palette.border, RoundedCornerShape(MenuSize.corner))
+                .clip(uiShape(MenuSize.corner)).background(palette.menu)
+                .border(MenuSize.hairline, palette.border, uiShape(MenuSize.corner))
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Space.s16, vertical = Space.s8),
         ) {
@@ -516,7 +516,7 @@ private fun StrokePreviewCard(tool: Tool, config: ToolConfig, editor: InkEditor,
     }
     val zoom = remember(editor.zoomPercent) { editor.dropSpace?.zoom ?: 1.0 }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         Modifier
             .fillMaxWidth()
@@ -664,7 +664,7 @@ private fun TapeBulkButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         modifier
             .height(MinTouchTarget)
@@ -793,7 +793,7 @@ private fun PopupRule(palette: ToolbarPalette) {
 
 @Composable
 private fun PopupActionRow(label: String, palette: ToolbarPalette, style: TextStyle, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         Modifier.fillMaxWidth().height(MinTouchTarget).clip(shape)
             .background(palette.fill).border(MenuSize.hairline, palette.border, shape)
@@ -841,7 +841,7 @@ private fun MarkupModeButton(
 ) {
     val chosen = mode == current
     val label = text(labelKey)
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         Modifier.size(MinTouchTarget).clip(shape)
             .background(if (chosen) palette.selectionBackground else palette.fill)
@@ -957,7 +957,7 @@ private fun WidthSlider(label: String, value: Double, range: ClosedFloatingPoint
 
 @Composable
 private fun ModeChip(label: String, chosen: Boolean, palette: ToolbarPalette, style: TextStyle, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         Modifier.height(MinTouchTarget)
             .clickable(role = Role.Button, onClick = onClick)

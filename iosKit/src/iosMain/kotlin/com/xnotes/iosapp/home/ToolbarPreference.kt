@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +61,7 @@ import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.settings.ToolbarPosition
 import com.xnotes.settings.ToolbarSize
 import kotlinx.coroutines.delay
@@ -171,7 +171,7 @@ private fun ToolbarArranger(layout: ToolbarLayout, scroll: ScrollState, change: 
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
         layout.sections.forEachIndexed { g, section ->
             if (groupSlot == g) caret(true)
-            val shape = RoundedCornerShape(HomeSize.tileCorner)
+            val shape = uiShape(HomeSize.tileCorner)
             Column(
                 Modifier.width(IntrinsicSize.Max).alpha(if (carried == Carried.Group(g)) 0.35f else 1f)
                     .onGloballyPositioned { spots.groups[g] = it.boundsInWindow() }
@@ -194,7 +194,7 @@ private fun ToolbarArranger(layout: ToolbarLayout, scroll: ScrollState, change: 
                         if (slot == g to i) caret(false)
                         key(entry.item) {
                             val name = entry.item.button?.let { text(it.labelKey) } ?: text("toolbar_colours")
-                            val chip = RoundedCornerShape(HomeSize.chipCorner)
+                            val chip = uiShape(HomeSize.chipCorner)
                             Box(
                                 Modifier.size(MinTouchTarget).alpha(if (carried == Carried.Tool(entry.item)) 0.35f else 1f)
                                     .onGloballyPositioned { spots.tools[entry.item] = it.boundsInWindow() }

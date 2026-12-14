@@ -249,7 +249,7 @@ internal fun BoxScope.TabDragOverlay(window: WindowWorkspace, palette: ToolbarPa
             TabDrop.REPLACE -> "tab_show_here"
             TabDrop.SWAP -> "swap_panes"
         }
-        val shape = RoundedCornerShape(Space.s8)
+        val shape = uiShape(Space.s8)
         Box(size.align(alignment).padding(Space.s8).background(palette.text.copy(alpha = 0.12f), shape)
             .border(Space.s2, palette.text, shape), contentAlignment = Alignment.Center) {
             BasicText(text(label), Modifier.background(palette.menu, shape).padding(Space.s12),
@@ -264,7 +264,7 @@ internal fun BoxScope.TabDragOverlay(window: WindowWorkspace, palette: ToolbarPa
     BasicText(title, Modifier.offset {
         val x = (point.x - width.toPx() / 2f).coerceIn(0f, (state.panes.width - width.toPx()).coerceAtLeast(0f))
         IntOffset(x.roundToInt(), (point.y - MinTouchTarget.toPx()).roundToInt())
-    }.width(width).background(palette.selectionBackground, RoundedCornerShape(Space.s8)).padding(Space.s8),
+    }.width(width).background(palette.selectionBackground, uiShape(Space.s8)).padding(Space.s8),
         style = TextStyle(color = palette.selectionForeground, fontSize = TextSize.bodyLarge),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

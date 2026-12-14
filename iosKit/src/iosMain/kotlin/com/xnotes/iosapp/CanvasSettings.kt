@@ -3,7 +3,6 @@ package com.xnotes.iosapp
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,7 +112,7 @@ private fun ColumnScope.CanvasStyles(editor: InkEditor, back: () -> Unit) {
         for (pattern in PagePattern.entries) {
             val on = pattern == background.pattern
             Column(
-                Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(12.dp)).background(if (on) p.selectionBackground else if (editor.dark) p.fill else p.strip)
+                Modifier.weight(1f).height(84.dp).clip(uiShape(12.dp)).background(if (on) p.selectionBackground else if (editor.dark) p.fill else p.strip)
                     .selectable(on, role = Role.RadioButton) { change(background.copy(pattern = pattern)) },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s8, Alignment.CenterVertically),
             ) {

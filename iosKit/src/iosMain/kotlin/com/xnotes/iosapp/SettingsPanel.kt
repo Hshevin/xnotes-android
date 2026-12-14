@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,8 +39,8 @@ internal val LocalPanelPalette = staticCompositionLocalOf { ToolbarPalette.forTh
 
 private val panelPalette @Composable get() = LocalPanelPalette.current
 private val ToolbarPalette.dark get() = menu == Color.Black
-private val card = RoundedCornerShape(12.dp)
-private val control = RoundedCornerShape(Space.s8)
+private val card get() = uiShape(12.dp)
+private val control get() = uiShape(Space.s8)
 
 @Composable
 internal fun SettingsButton(editor: InkEditor, palette: ToolbarPalette) {
@@ -56,7 +55,7 @@ internal fun SettingsButton(editor: InkEditor, palette: ToolbarPalette) {
                 if (open) close() else editor.popup = ToolPopup.SETTINGS
             }
             if (open) {
-                val shape = RoundedCornerShape(16.dp)
+                val shape = uiShape(16.dp)
                 Popup(
                     popupPositionProvider = rememberBesideBar(),
                     onDismissRequest = { if (!pinned) close() },
@@ -172,7 +171,7 @@ internal fun PanelSegmented(options: List<String>, chosen: Int, onPick: (Int) ->
         options.forEachIndexed { index, label ->
             val on = index == chosen
             Box(
-                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Space.s6)).background(if (on) p.selectionBackground else Color.Transparent)
+                Modifier.weight(1f).fillMaxHeight().clip(uiShape(Space.s6)).background(if (on) p.selectionBackground else Color.Transparent)
                     .selectable(on, role = Role.Tab) { onPick(index) }.padding(horizontal = Space.s6),
                 contentAlignment = Alignment.Center,
             ) { PanelText(label, color = if (on) p.selectionForeground else p.secondary, size = TextSize.body, weight = if (on) FontWeight.Medium else null) }

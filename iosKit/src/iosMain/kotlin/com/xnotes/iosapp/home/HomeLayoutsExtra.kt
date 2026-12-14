@@ -60,6 +60,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
 import com.xnotes.storage.ios.IosDocumentEntry
 import com.xnotes.storage.ios.listIosDocuments
@@ -213,7 +214,7 @@ internal fun DragGhostOverlay(rootOriginInWindow: Offset) {
     val local = drag.pointerInWindow - rootOriginInWindow
     val label = if (drag.dragging.size == 1) shownName(drag.dragging.first(), state.prefs.showExtensions)
     else fmt("n_selected", drag.dragging.size)
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Row(
         Modifier.offset { IntOffset((local.x + 12f).roundToInt(), (local.y - 24f).roundToInt()) }
             .clip(shape).background(p.selectionBackground).border(HomeSize.hairline, p.border, shape)
@@ -291,7 +292,7 @@ private fun GalleryFolderChip(e: IosDocumentEntry, look: EntryLook, open: () -> 
     val active = e.path in state.selected || drag.hoveredFolder == e.path
     val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
     val fg = if (active) p.selectionForeground else p.text
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Row(
         Modifier.height(44.dp).folderDropTarget(e.path).draggableEntry(e.path)
             .clip(shape).background(if (active) p.selectionBackground else Color.Transparent)
@@ -407,7 +408,7 @@ internal fun ColumnsBody(
                                         val sel = isPicked || e.path in state.selected || LocalDrag.current.hoveredFolder == e.path
                                         val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
                                         val fg = if (sel) p.selectionForeground else p.text
-                                        val rowShape = RoundedCornerShape(HomeSize.rowCorner)
+                                        val rowShape = uiShape(HomeSize.rowCorner)
                                         Row(
                                             Modifier.fillMaxWidth().height(44.dp)
                                                 .then(if (e.isFolder) Modifier.folderDropTarget(e.path) else Modifier)
@@ -653,7 +654,7 @@ private fun TimelineFileCard(
     val kind = kindOf(e, preview)
     val picked = e.path in state.selected
     val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     val stamp = state.view.timelineMillis(e)
     val timeText = remember(stamp, clock24, zone) {
         if (stamp <= 0) "" else clockText(HomeWords, Instant.fromEpochMilliseconds(stamp).toLocalDateTime(zone).time, clock24)
@@ -693,7 +694,7 @@ private fun TimelineFileCard(
 @Composable
 private fun TimelineKindBadge(icon: ImageVector, label: String, modifier: Modifier) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Row(
         modifier.height(22.dp).clip(shape).background(p.sheet.copy(alpha = if (p.sheet == Color.Black) 0.78f else 0.92f))
             .border(HomeSize.hairline, p.border, shape).padding(start = Space.s6, end = Space.s8),

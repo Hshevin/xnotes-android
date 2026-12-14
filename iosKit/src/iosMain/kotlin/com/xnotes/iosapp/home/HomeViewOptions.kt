@@ -33,6 +33,7 @@ import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import kotlin.math.roundToInt
 
 internal fun layoutIcon(l: ExplorerLayout): ImageVector = when (l) {
@@ -90,7 +91,7 @@ private fun ViewOptionsPopup(state: HomeState, onDismiss: () -> Unit) {
     val view = state.view
     val layout = view.layout
     val edge = with(LocalDensity.current) { HomeSize.sheetMargin.roundToPx() }
-    val outer = RoundedCornerShape(HomeSize.sheetCorner)
+    val outer = uiShape(HomeSize.sheetCorner)
     Popup(popupPositionProvider = remember(edge) { RightAlignedBelow(edge) }, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Column(
             Modifier.width(360.dp).heightIn(max = 580.dp).clip(outer).background(p.sheet).border(HomeSize.hairline, p.border, outer)
@@ -177,8 +178,8 @@ private fun ViewOptionsPopup(state: HomeState, onDismiss: () -> Unit) {
                         }
                         Spacer(Modifier.width(Space.s6))
                         Box(
-                            Modifier.size(40.dp).clip(RoundedCornerShape(HomeSize.chipCorner)).background(p.sheet)
-                                .border(HomeSize.hairline, p.border, RoundedCornerShape(HomeSize.chipCorner))
+                            Modifier.size(40.dp).clip(uiShape(HomeSize.chipCorner)).background(p.sheet)
+                                .border(HomeSize.hairline, p.border, uiShape(HomeSize.chipCorner))
                                 .clickable(role = Role.Button) { state.setView(view.copy(descending = !view.descending)) }
                                 .semantics { contentDescription = directionLabel(view.sortKey, view.descending) },
                             contentAlignment = Alignment.Center,
@@ -223,7 +224,7 @@ private fun ViewOptionsPopup(state: HomeState, onDismiss: () -> Unit) {
 @Composable
 private fun OptionCard(content: @Composable ColumnScope.() -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Column(Modifier.fillMaxWidth().clip(shape).background(p.surface).border(HomeSize.hairline, p.border, shape), content = content)
 }
 
@@ -233,7 +234,7 @@ private fun CardDivider() = Box(Modifier.fillMaxWidth().height(HomeSize.hairline
 @Composable
 private fun PickerPill(value: String, icon: ImageVector?, open: Boolean, onClick: () -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Row(
         Modifier.height(38.dp).widthIn(min = 120.dp, max = 168.dp).clip(shape).background(p.sheet)
             .border(HomeSize.hairline, if (open) p.text else p.border, shape)
@@ -265,7 +266,7 @@ private fun CheckMenuRow(label: String, checked: Boolean, onClick: () -> Unit) {
     val p = LocalHome.current
     val boxShape = RoundedCornerShape(4.dp)
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = HomeSize.rowInset).height(MinTouchTarget).clip(RoundedCornerShape(HomeSize.rowCorner))
+        Modifier.fillMaxWidth().padding(horizontal = HomeSize.rowInset).height(MinTouchTarget).clip(uiShape(HomeSize.rowCorner))
             .clickable(role = Role.Checkbox, onClick = onClick).semantics { selected = checked }
             .padding(horizontal = Space.s12),
         verticalAlignment = Alignment.CenterVertically,

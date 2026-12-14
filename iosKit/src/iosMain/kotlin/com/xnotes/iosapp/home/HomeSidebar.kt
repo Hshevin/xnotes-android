@@ -25,6 +25,7 @@ import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.storage.ios.listIosDocuments
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -130,7 +131,7 @@ internal fun HomeRail(state: HomeState, recoveries: Int, modifier: Modifier = Mo
 @Composable
 private fun SidebarSheet(width: Dp, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Column(
         modifier.width(width).fillMaxHeight().padding(HomeSize.sheetMargin).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape),
         content = content,
@@ -146,7 +147,7 @@ private fun SidebarRow(d: Destination, state: HomeState, dropFolder: Path? = nul
     Row(
         Modifier.fillMaxWidth()
             .then(if (dropFolder != null) Modifier.folderDropTarget(dropFolder) else Modifier)
-            .padding(horizontal = HomeSize.rowInset).height(HomeSize.row + Space.s4).clip(RoundedCornerShape(HomeSize.rowCorner))
+            .padding(horizontal = HomeSize.rowInset).height(HomeSize.row + Space.s4).clip(uiShape(HomeSize.rowCorner))
             .background(if (active) p.selectionBackground else Color.Transparent)
             .clickable(role = Role.Button) { d.press(state) }
             .semantics { if (d.chosen) selected = true }
@@ -201,7 +202,7 @@ private fun PlaceRow(name: String, chosen: Boolean, dropFolder: Path?, lead: @Co
     Row(
         Modifier.fillMaxWidth()
             .then(if (dropFolder != null) Modifier.folderDropTarget(dropFolder) else Modifier)
-            .padding(horizontal = HomeSize.rowInset).height(HomeSize.row).clip(RoundedCornerShape(HomeSize.rowCorner))
+            .padding(horizontal = HomeSize.rowInset).height(HomeSize.row).clip(uiShape(HomeSize.rowCorner))
             .background(if (active) p.selectionBackground else Color.Transparent).clickable(role = Role.Button, onClick = onClick)
             .semantics { if (chosen) selected = true }.padding(horizontal = Space.s12),
         verticalAlignment = Alignment.CenterVertically,
@@ -236,7 +237,7 @@ private fun FolderRow(folder: Path, name: String, depth: Int, open: Boolean, has
     val active = chosen || hovered
     val fg = if (active) p.selectionForeground else p.text
     Row(
-        Modifier.fillMaxWidth().folderDropTarget(folder).padding(horizontal = HomeSize.rowInset).height(HomeSize.row).clip(RoundedCornerShape(HomeSize.rowCorner))
+        Modifier.fillMaxWidth().folderDropTarget(folder).padding(horizontal = HomeSize.rowInset).height(HomeSize.row).clip(uiShape(HomeSize.rowCorner))
             .background(if (active) p.selectionBackground else Color.Transparent)
             .clickable(role = Role.Button, onClick = onOpen).semantics { if (chosen) selected = true }
             .padding(start = Space.s20 * depth),

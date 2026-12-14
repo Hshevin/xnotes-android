@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +34,7 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.platform.ios.IosPdfDocument
 import com.xnotes.platform.ios.PdfBookmark
 import com.xnotes.storage.lite.*
@@ -78,7 +78,7 @@ internal fun PanelHost(editor: InkEditor, dark: Boolean, style: TextStyle, surfa
         }
         val panel = editor.panels.shown ?: return@BoxWithConstraints
         val floating = editor.readingMode
-        val shape = RoundedCornerShape(if (floating) MenuSize.corner else 0.dp)
+        val shape = uiShape(if (floating) MenuSize.corner else 0.dp)
         Column(Modifier.align(Alignment.CenterStart).width(cover).fillMaxHeight()
             .padding(vertical = if (floating) ToolbarSize.bar + Space.s12 else 0.dp)
             .clip(shape).background(palette.menu)
@@ -156,7 +156,7 @@ internal fun ContentsPanel(editor: InkEditor, style: TextStyle, palette: Toolbar
             val bookmark = row.node.value
             val chosen = row.node === activeNode
             val canJump = bookmark.pageIndex in doc.pages.indices && editor.canChangePanel
-            val shape = RoundedCornerShape(Space.s8)
+            val shape = uiShape(Space.s8)
             Row(
                 Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clip(shape)
                     .background(if (chosen) palette.selectionBackground else Color.Transparent)

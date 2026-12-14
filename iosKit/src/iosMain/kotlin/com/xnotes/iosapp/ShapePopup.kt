@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,7 +115,7 @@ private fun Chip(icon: ImageVector, label: String, chosen: Boolean, palette: Too
         Modifier.size(CHIP).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label; selected = chosen },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(Space.s8)).background(if (chosen) palette.selectionBackground else Color.Transparent), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).clip(uiShape(Space.s8)).background(if (chosen) palette.selectionBackground else Color.Transparent), contentAlignment = Alignment.Center) {
             Image(icon, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(if (chosen) palette.selectionForeground else palette.text))
         }
     }
@@ -178,13 +177,13 @@ private fun ColorDot(color: Rgba, chosen: Boolean, label: String, palette: Toolb
 @Composable
 private fun HeadRow(caption: String, chosen: Head, atStart: Boolean, palette: ToolbarPalette, onPick: (Head) -> Unit) {
     PanelCaption(caption)
-    Row(Modifier.fillMaxWidth().height(MinTouchTarget).clip(RoundedCornerShape(Space.s8)).background(palette.strip)
-        .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8)).padding(Space.s4)) {
+    Row(Modifier.fillMaxWidth().height(MinTouchTarget).clip(uiShape(Space.s8)).background(palette.strip)
+        .border(MenuSize.hairline, palette.border, uiShape(Space.s8)).padding(Space.s4)) {
         for (head in Head.entries) {
             val on = head == chosen
             val label = text("head_" + head.name.lowercase())
             Box(
-                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Space.s6)).background(if (on) palette.selectionBackground else Color.Transparent)
+                Modifier.weight(1f).fillMaxHeight().clip(uiShape(Space.s6)).background(if (on) palette.selectionBackground else Color.Transparent)
                     .clickable(role = Role.Button) { onPick(head) }.semantics { contentDescription = label; selected = on },
                 contentAlignment = Alignment.Center,
             ) { Image(ShapeIcons.head(head, atStart), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(if (on) palette.selectionForeground else palette.text)) }

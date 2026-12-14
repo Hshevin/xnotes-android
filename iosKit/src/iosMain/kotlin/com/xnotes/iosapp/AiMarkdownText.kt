@@ -2,7 +2,6 @@ package com.xnotes.iosapp
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -117,7 +116,7 @@ private fun CodeBlock(block: AiMarkdown.Block.Code, palette: ToolbarPalette, onC
     val colored by produceState(AnnotatedString(block.text), block.text, block.language, theme) {
         value = withContext(Dispatchers.Default) { coloredCode(block.text, block.language, dark) }
     }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Space.s8)).background(palette.fill).padding(start = Space.s12, bottom = Space.s12)) {
+    Column(Modifier.fillMaxWidth().clip(uiShape(Space.s8)).background(palette.fill).padding(start = Space.s12, bottom = Space.s12)) {
         DisableSelection {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(block.language.ifBlank { text("ai_code") }, Modifier.weight(1f), style = TextStyle(color = palette.secondary, fontSize = TextSize.caption))

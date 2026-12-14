@@ -55,6 +55,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.storage.ios.IosDocumentEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -170,7 +171,7 @@ private fun Detail(label: String, value: String) {
 @Composable
 private fun WideButton(icon: ImageVector, label: String, filled: Boolean, onClick: () -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     val fg = if (filled) p.selectionForeground else p.text
     Row(
         Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clip(shape).background(if (filled) p.selectionBackground else Color.Transparent)
@@ -186,7 +187,7 @@ private fun WideButton(icon: ImageVector, label: String, filled: Boolean, onClic
 @Composable
 internal fun FilePreviewDialog(e: IosDocumentEntry, dark: Boolean, dismiss: () -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.padding(Space.s24).widthIn(max = 680.dp).fillMaxWidth().clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape)) {
             FilePreview(e, dark, leave = dismiss)

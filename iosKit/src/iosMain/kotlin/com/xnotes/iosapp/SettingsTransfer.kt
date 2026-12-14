@@ -1,5 +1,6 @@
 package com.xnotes.iosapp
 
+import com.xnotes.settings.CornerStyle
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.shapes.ConnectorPresets
@@ -213,6 +214,7 @@ private fun Fields.tap(key: String, count: Int) =
     field(key, { sharedTaps.getValue(prefs.tap(count)) }, { token -> sharedTaps.entries.find { it.value == token }?.key }) { prefs.updateTap(count, it) }
 
 private fun Fields.preferences() {
+    field("corner_style", { prefs.corners.id }, { id -> CornerStyle.entries.find { it.id == id } }) { prefs.corners = it }
     choice("ui_appearance", IosPreferencesState.APPEARANCES, { prefs.appearance }) { prefs.appearance = it }
     choice("new_split_position", IosPreferencesState.SPLIT_POSITIONS, { prefs.splitPosition }) { prefs.splitPosition = it }
     choice("zoom_lock_pan", IosPreferencesState.LOCK_PANS, { prefs.zoomLockPan }) { prefs.zoomLockPan = it }

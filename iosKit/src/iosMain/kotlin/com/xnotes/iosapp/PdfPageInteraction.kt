@@ -10,7 +10,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
@@ -49,6 +48,7 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.addressOf
 import platform.CoreGraphics.*
@@ -940,7 +940,7 @@ internal fun PdfMarkupChrome(editor: InkEditor, palette: ToolbarPalette) {
     val mark = pdf.selectedMarkup
     if (peek == null && sel == null && mark == null) return
 
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Layout({
         when {
             peek != null -> {
@@ -1058,7 +1058,7 @@ private fun ChromeIconButton(
 
 @Composable
 private fun SmallTextAction(label: String, palette: ToolbarPalette, style: TextStyle, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Space.s6)
+    val shape = uiShape(Space.s6)
     Box(
         Modifier.heightIn(min = MinTouchTarget).clip(shape)
             .background(palette.fill).border(MenuSize.hairline, palette.border, shape)
@@ -1079,7 +1079,7 @@ private fun MarkupNoteDialog(
     onSave: (String?) -> Unit,
 ) {
     var draft by remember(initial) { mutableStateOf(initial) }
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.width(340.dp).clip(shape)
@@ -1090,7 +1090,7 @@ private fun MarkupNoteDialog(
             BasicText(text("markup_note"), style = style.copy(fontSize = TextSize.title, fontWeight = FontWeight.SemiBold))
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 200.dp)
-                    .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8))
+                    .border(MenuSize.hairline, palette.border, uiShape(Space.s8))
                     .padding(Space.s12),
             ) {
                 if (draft.isEmpty()) {
@@ -1116,7 +1116,7 @@ private fun MarkupNoteDialog(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                     SmallTextAction(text("cancel"), palette, style, onClick = onDismiss)
-                    val saveShape = RoundedCornerShape(Space.s6)
+                    val saveShape = uiShape(Space.s6)
                     Box(
                         Modifier.heightIn(min = MinTouchTarget).clip(saveShape)
                             .background(palette.selectionBackground)

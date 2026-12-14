@@ -83,7 +83,7 @@ private fun FormatButtons(surface: TextSurface, palette: ToolbarPalette, insertT
     BarButton(text(if (mark != null) "remove_highlight" else "markup_highlight"), on, palette, {
         if (mark != null) surface.edit { setHighlight(null) } else sheet = BarSheet.HIGHLIGHT
     }) {
-        val shape = RoundedCornerShape(Space.s6)
+        val shape = uiShape(Space.s6)
         Box(Modifier.size(26.dp).clip(shape).background(mark?.let { Color(it.r, it.g, it.b) } ?: palette.menu).border(MenuSize.hairline, palette.border, shape),
             contentAlignment = Alignment.Center) {
             BarText("A", if (mark != null) (if (mark.luminance() > 0.55) Color.Black else Color.White) else if (on) palette.secondary else palette.disabled, TextSize.body)
@@ -184,7 +184,7 @@ private fun BarStep(icon: ImageVector, label: String, enabled: Boolean, palette:
 @Composable
 private fun TextColorPopup(editor: InkEditor, chosen: Rgba?, shown: Rgba, none: String?, palette: ToolbarPalette, dismiss: () -> Unit, onPick: (Rgba?) -> Unit) {
     val edge = with(LocalDensity.current) { MenuSize.edge.roundToPx() }
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Popup(remember(edge) { BelowAnchor(edge, above = true) }, onDismissRequest = dismiss, properties = PopupProperties(focusable = false)) {
         Column(Modifier.width(320.dp).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).padding(horizontal = Space.s16, vertical = Space.s8)) {
             if (none != null) CompositionLocalProvider(LocalPanelPalette provides palette) { PanelChip(text(none), chosen == null) { dismiss(); onPick(null) } }

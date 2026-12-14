@@ -2,7 +2,6 @@ package com.xnotes.iosapp
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +34,7 @@ internal fun TypingMenu(surface: TextSurface, palette: ToolbarPalette) {
     val rows = slash?.entries?.size ?: emoji?.matches?.size ?: 0
     val caret = surface.caretBox
     if (rows == 0 || caret == null) return
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     val scroll = rememberScrollState()
     val armed = if (slash != null) slash.entries.indexOfFirst { it === slash.armed } else emoji?.armed ?: -1
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -77,7 +76,7 @@ internal fun TypingMenu(surface: TextSurface, palette: ToolbarPalette) {
 private fun TypingRow(armed: Boolean, ready: Boolean, palette: ToolbarPalette, onPick: () -> Unit, content: @Composable RowScope.(Color, Color) -> Unit) {
     val ink = if (!ready) palette.secondary else if (armed) palette.selectionForeground else palette.text
     Row(
-        Modifier.fillMaxWidth().height(MinTouchTarget).padding(horizontal = Space.s6, vertical = 1.dp).clip(RoundedCornerShape(Space.s8))
+        Modifier.fillMaxWidth().height(MinTouchTarget).padding(horizontal = Space.s6, vertical = 1.dp).clip(uiShape(Space.s8))
             .background(if (armed) palette.selectionBackground else Color.Transparent)
             .clickable(ready, role = Role.Button, onClick = onPick).semantics { selected = armed }.padding(horizontal = Space.s8),
         verticalAlignment = Alignment.CenterVertically,

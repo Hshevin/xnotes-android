@@ -69,6 +69,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
 import com.xnotes.ai.IosTemplateLibrary
 import com.xnotes.ai.templateGuide
@@ -595,7 +596,7 @@ internal fun SizeControls(
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s8)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
             var open by remember { mutableStateOf(false) }
-            val pillShape = RoundedCornerShape(HomeSize.chipCorner)
+            val pillShape = uiShape(HomeSize.chipCorner)
             Box {
                 Row(
                     Modifier.height(MinTouchTarget).clip(pillShape).background(p.surface).border(HomeSize.hairline, p.border, pillShape)
@@ -656,7 +657,7 @@ internal fun SizeControls(
 private fun MmInput(value: String, desc: String, range: ClosedFloatingPointRange<Double>, onChange: (String) -> Unit) {
     val p = LocalHome.current
     val ok = value.toDoubleOrNull()?.let { it in range } == true
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Box(
         Modifier.width(76.dp).height(40.dp).clip(shape).background(p.surface)
             .border(if (ok) HomeSize.hairline else 1.5.dp, if (ok) p.border else p.text, shape),
@@ -683,7 +684,7 @@ private fun CustomizeCard(
     onReset: () -> Unit,
 ) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(p.surface).border(HomeSize.hairline, p.border, shape).padding(Space.s12),
         verticalArrangement = Arrangement.spacedBy(Space.s12),
@@ -800,7 +801,7 @@ private fun GalleryBar(
 ) {
     val p = LocalHome.current
     val controller = LocalUIViewController.current
-    val segShape = RoundedCornerShape(HomeSize.chipCorner)
+    val segShape = uiShape(HomeSize.chipCorner)
     BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp)) {
         val segment = ((maxWidth - MinTouchTarget * 2 - Space.s8 * 3) / 2).coerceIn(MinTouchTarget, 96.dp)
         val filters = maxWidth - segment * 2 - MinTouchTarget - Space.s8 * 3
@@ -964,13 +965,14 @@ internal fun TemplateGalleryTile(
     onClick: () -> Unit,
     onRemove: (() -> Unit)?,
     framed: Boolean = true,
+    onKeep: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val p = LocalHome.current
     var menu by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).semantics { selected = chosen }
-            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onRemove?.let { { menu = true } }),
+            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = if (onRemove != null || onKeep != null) ({ menu = true }) else null),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.fillMaxWidth().border(if (chosen) 2.dp else 0.dp, if (chosen) p.text else Color.Transparent, RoundedCornerShape(7.dp)).padding(Space.s6)) {
@@ -983,9 +985,10 @@ internal fun TemplateGalleryTile(
         }
         Spacer(Modifier.height(Space.s4))
         Label(label, if (chosen) p.text else p.textDim, TextSize.label, Modifier.fillMaxWidth(), if (chosen) FontWeight.Medium else null, align = TextAlign.Center)
-        if (menu && onRemove != null) {
+        if (menu) {
             HomeMenu({ menu = false }) {
-                MenuRow(text("remove_template"), XnotesIcons.trash) { menu = false; onRemove() }
+                if (onKeep != null) MenuRow(text("keep_template"), XnotesIcons.save) { menu = false; onKeep() }
+                if (onRemove != null) MenuRow(text("remove_template"), XnotesIcons.trash) { menu = false; onRemove() }
             }
         }
     }

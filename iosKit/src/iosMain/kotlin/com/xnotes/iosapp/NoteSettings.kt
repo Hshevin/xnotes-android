@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.model.*
+import com.xnotes.ai.IosTemplateLibrary
 import com.xnotes.core.template.TemplateCatalog
 import com.xnotes.core.template.TemplateKind
 import com.xnotes.iosapp.home.*
@@ -31,6 +32,7 @@ import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
 import com.xnotes.storage.lite.LiteNoteSetup
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -45,14 +47,17 @@ internal fun NoteSettings(editor: InkEditor, pin: (Boolean) -> Unit, close: () -
     var allPages by remember { mutableStateOf(true) }
     // Each template keeps the settings it was given for as long as the panel is open.
     val memory = remember(editor) { TemplateMemory() }
-    val catalog = rememberTemplateCatalog()
+    var libraryVersion by remember { mutableIntStateOf(0) }
+    val library = rememberTemplateCatalog(libraryVersion)
     editor.revision
+    val note = checkNotNull(editor.session.note)
+    val catalog = remember(library, note.templates, note.templatePackages) { library.withCarried(note) }
     PanelPages(page, { it.depth }) { shown ->
         val home = { page = NotePage.HOME }
         when (shown) {
             NotePage.HOME -> NoteHome(editor, { page = it }, close)
             NotePage.JUMP -> JumpPage(editor, home, close)
-            NotePage.STYLES -> StylesPage(editor, catalog, memory, allPages, { allPages = it }, home) { page = NotePage.CUSTOMIZE }
+            NotePage.STYLES -> StylesPage(editor, catalog, memory, allPages, { allPages = it }, { libraryVersion++ }, home) { page = NotePage.CUSTOMIZE }
             NotePage.CUSTOMIZE -> CustomizePage(editor, catalog, allPages) { page = NotePage.STYLES }
             NotePage.MARGINS -> MarginsPage(editor, home)
             NotePage.VIEW -> ViewPage(editor, home) { page = NotePage.FILTERS }
@@ -86,8 +91,8 @@ private fun ColumnScope.NoteHome(editor: InkEditor, go: (NotePage) -> Unit, clos
             fun turn(to: Int) { rows.getOrNull(to)?.let { editor.panels.focus(doc.pages[it.first]) } }
             RoundButton(XnotesIcons.prev, text("previous_page"), row > 0) { turn(row - 1) }
             Row(
-                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(Space.s8)).background(p.strip)
-                    .border(MenuSize.hairline, p.border, RoundedCornerShape(Space.s8))
+                Modifier.weight(1f).height(44.dp).clip(uiShape(Space.s8)).background(p.strip)
+                    .border(MenuSize.hairline, p.border, uiShape(Space.s8))
                     .clickable(role = Role.Button, onClickLabel = text("page_jump_title")) { go(NotePage.JUMP) },
                 horizontalArrangement = Arrangement.spacedBy(Space.s8, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -206,7 +211,7 @@ private fun ColumnScope.JumpPage(editor: InkEditor, back: () -> Unit, close: () 
 @Composable
 internal fun PanelField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier, done: () -> Unit) {
     val p = LocalPanelPalette.current
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(modifier.height(40.dp).clip(shape).background(p.strip).border(MenuSize.hairline, p.border, shape).padding(horizontal = Space.s12), contentAlignment = Alignment.CenterStart) {
         if (value.isEmpty()) PanelText(hint, color = p.secondary)
         BasicTextField(value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = true,
@@ -217,7 +222,7 @@ internal fun PanelField(value: String, onChange: (String) -> Unit, hint: String,
 
 @Composable
 private fun ColumnScope.StylesPage(
-    editor: InkEditor, catalog: TemplateCatalog, memory: TemplateMemory, allPages: Boolean, level: (Boolean) -> Unit, back: () -> Unit, customize: () -> Unit,
+    editor: InkEditor, catalog: TemplateCatalog, memory: TemplateMemory, allPages: Boolean, level: (Boolean) -> Unit, onKept: () -> Unit, back: () -> Unit, customize: () -> Unit,
 ) {
     val doc = checkNotNull(editor.session.note)
     val page = editor.currentPage()
@@ -235,6 +240,16 @@ private fun ColumnScope.StylesPage(
     val aspect = (size.first / size.second).coerceIn(0.4, 2.5).toFloat()
     val paper = style.pageColor ?: doc.style.pageColor
     val pick = { key: String? -> editor.panels.pickTemplate(allPages, key, memory, catalog) }
+    val scope = rememberCoroutineScope()
+    fun keep(entry: TemplateCatalog.Entry) {
+        scope.launch {
+            val kept = withContext(Dispatchers.Default) {
+                runCatching { IosTemplateLibrary(Workspaces.current.root).keep(entry.text, entry.file) }.isSuccess
+            }
+            if (kept) onKept()
+            editor.notice = text(if (kept) "template_kept" else "import_template_failed")
+        }
+    }
     LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxWidth().height(264.dp), horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
         // A page can follow the note; the note itself is either blank or has a template.
         if (!allPages) item(key = "follow") {
@@ -251,7 +266,8 @@ private fun ColumnScope.StylesPage(
                 val look = PageStyle(pageColor = paper, template = entry.key)
                 LiteNoteSetup(size.first, size.second, if (kind == TemplateKind.COVER) PageStyle() else look, look.takeIf { kind == TemplateKind.COVER })
             }
-            TemplateGalleryTile(templateName(entry.key, entry), style.template == entry.key, aspect, { pick(entry.key) }, null) {
+            TemplateGalleryTile(templateName(entry.key, entry), style.template == entry.key, aspect, { pick(entry.key) }, null,
+                onKeep = if (entry.source == TemplateCatalog.Source.NOTE) ({ keep(entry) }) else null) {
                 RenderedSheet(setup, catalog, cover = kind == TemplateKind.COVER, edge = 240, dark = editor.dark, keep = true, Modifier.fillMaxSize())
             }
         }
@@ -267,7 +283,7 @@ private fun ColumnScope.StylesPage(
     if (allPages && (!doc.style.isEmpty || !AppPreferences.newNoteStyle.isEmpty)) {
         Spacer(Modifier.height(Space.s4))
         // Only a template the library keeps can start another note.
-        val lasting = doc.style.template.let { it == null || it == PageTemplates.NONE || catalog.entry(it) != null }
+        val lasting = doc.style.template.let { it == null || it == PageTemplates.NONE || catalog.entry(it)?.source.let { from -> from != null && from != TemplateCatalog.Source.NOTE } }
         PanelSwitch(text("default_for_new_notes"), !doc.style.isEmpty && doc.style == AppPreferences.newNoteStyle, enabled = lasting) { on ->
             AppPreferences.newNoteStyle = if (on) doc.style else PageStyle()
         }
@@ -301,8 +317,8 @@ private fun ColumnScope.MarginsPage(editor: InkEditor, back: () -> Unit) {
     Spacer(Modifier.height(Space.s12))
     // The page with its margins; tapping near an edge, or its label, picks that edge.
     Box(
-        Modifier.fillMaxWidth().height(206.dp).clip(RoundedCornerShape(12.dp)).background(p.strip)
-            .border(MenuSize.hairline, p.border, RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().height(206.dp).clip(uiShape(12.dp)).background(p.strip)
+            .border(MenuSize.hairline, p.border, uiShape(12.dp))
             .pointerInput(Unit) {
                 detectTapGestures { at ->
                     val dx = at.x / size.width - 0.5f; val dy = at.y / size.height - 0.5f
@@ -319,7 +335,7 @@ private fun ColumnScope.MarginsPage(editor: InkEditor, back: () -> Unit) {
                 PageEdge.LEFT -> Alignment.CenterStart; PageEdge.RIGHT -> Alignment.CenterEnd
                 PageEdge.TOP -> Alignment.TopCenter; PageEdge.BOTTOM -> Alignment.BottomCenter
             }
-            Box(Modifier.align(at).padding(Space.s4).height(26.dp).clip(RoundedCornerShape(Space.s6))
+            Box(Modifier.align(at).padding(Space.s4).height(26.dp).clip(uiShape(Space.s6))
                 .background(if (chosen) p.selectionBackground else Color.Transparent)
                 .selectable(chosen, role = Role.RadioButton) { edge = which }.padding(horizontal = Space.s8), contentAlignment = Alignment.Center) {
                 PanelText(text(name) + " ${preview.percent(which)}%", color = if (chosen) p.selectionForeground else p.secondary, size = TextSize.label)
@@ -377,7 +393,7 @@ private fun ColumnScope.ViewPage(editor: InkEditor, back: () -> Unit, filters: (
             val on = mode == view.mode
             val ink = if (on) p.selectionForeground else p.text
             Column(
-                Modifier.weight(1f).height(92.dp).clip(RoundedCornerShape(12.dp)).background(if (on) p.selectionBackground else if (editor.dark) p.fill else p.strip)
+                Modifier.weight(1f).height(92.dp).clip(uiShape(12.dp)).background(if (on) p.selectionBackground else if (editor.dark) p.fill else p.strip)
                     .selectable(on, role = Role.RadioButton) { editor.changeView(view.copy(mode = mode)) },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s8, Alignment.CenterVertically),
             ) {
@@ -495,8 +511,8 @@ private fun ColumnScope.LimitsPage(back: () -> Unit) {
 
 /** The bundled and imported templates, read off the main thread; empty until they are in. */
 @Composable
-internal fun rememberTemplateCatalog(): TemplateCatalog {
-    val catalog by produceState(TemplateCatalog(emptyList())) {
+internal fun rememberTemplateCatalog(version: Int = 0): TemplateCatalog {
+    val catalog by produceState(TemplateCatalog(emptyList()), version) {
         value = withContext(Dispatchers.Default) { runCatching { store.templates() }.getOrElse { TemplateCatalog(emptyList()) } }
     }
     return catalog

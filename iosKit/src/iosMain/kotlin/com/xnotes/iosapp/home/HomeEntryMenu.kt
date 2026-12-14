@@ -31,6 +31,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.storage.ios.IosDocumentEntry
 import com.xnotes.storage.ios.listIosDocuments
 import com.xnotes.storage.library.TrashItem
@@ -97,7 +98,7 @@ internal fun EntryMenuButton(e: IosDocumentEntry, tint: Color, width: androidx.c
     val state = LocalHomeState.current
     Box {
         Box(
-            Modifier.size(width, 40.dp).clip(RoundedCornerShape(HomeSize.rowCorner)).clickable(role = Role.Button) { open = true }
+            Modifier.size(width, 40.dp).clip(uiShape(HomeSize.rowCorner)).clickable(role = Role.Button) { open = true }
                 .semantics { contentDescription = fmt("more_for", shownName(e, state.prefs.showExtensions)) },
             contentAlignment = Alignment.Center,
         ) {
@@ -365,7 +366,7 @@ private fun ExportPdfDialog(source: Path, dark: Boolean, onFinished: (Path?) -> 
 @Composable
 private fun ExportProgress(name: String?, done: Int, total: Int, cancel: () -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(onDismissRequest = cancel) {
         Column(Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(text("exporting_pdf"), p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)
@@ -393,7 +394,7 @@ private fun MoveDialog(state: HomeState, items: List<Path>, onMove: (Path) -> Un
     val p = LocalHome.current
     var target by remember { mutableStateOf(state.current) }
     var open by remember { mutableStateOf(setOf(state.root)) }
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.width(HomeSize.dialogWidth + 80.dp).heightIn(max = 560.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(vertical = Space.s20)) {
             Label(plural("move_items_to", items.size), p.text, TextSize.heading, Modifier.padding(horizontal = Space.s24).semantics { heading() }, FontWeight.Medium)
@@ -428,7 +429,7 @@ private fun MoveRow(name: String, depth: Int, chosen: Boolean, expanded: Boolean
     val p = LocalHome.current
     val fg = if (chosen) p.selectionForeground else p.text
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = HomeSize.rowInset).height(HomeSize.row).clip(RoundedCornerShape(HomeSize.rowCorner))
+        Modifier.fillMaxWidth().padding(horizontal = HomeSize.rowInset).height(HomeSize.row).clip(uiShape(HomeSize.rowCorner))
             .background(if (chosen) p.selectionBackground else Color.Transparent).clickable(role = Role.Button, onClick = pick)
             .semantics { if (chosen) selected = true }.padding(start = Space.s20 * depth),
         verticalAlignment = Alignment.CenterVertically,
@@ -453,7 +454,7 @@ private fun MoveRow(name: String, depth: Int, chosen: Boolean, expanded: Boolean
 @Composable
 internal fun ConfirmDialog(title: String, body: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(title, p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)

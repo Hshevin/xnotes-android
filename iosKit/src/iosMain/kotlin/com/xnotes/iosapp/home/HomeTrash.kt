@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +21,7 @@ import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.storage.library.TrashItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,7 +81,7 @@ private fun TrashRow(state: HomeState, item: TrashItem, wide: Boolean, now: Long
     val left = if (days > 0) (days - ((now - item.deleted) / 86_400_000L).toInt()).coerceAtLeast(0) else -1
     val shown = if (isDoc && !state.prefs.showExtensions) DocumentKind.stripSuffix(name) else name
     Row(Modifier.fillMaxWidth().height(60.dp).padding(start = Space.s8, end = Space.s4), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(HomeSize.listThumb).clip(RoundedCornerShape(HomeSize.chipCorner)).background(p.surface), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(HomeSize.listThumb).clip(uiShape(HomeSize.chipCorner)).background(p.surface), contentAlignment = Alignment.Center) {
             Icon(kindIcon(kind), item.color?.let { codeTint(it, p.sheet == Color.Black) } ?: p.textDim, 22.dp)
         }
         Column(Modifier.weight(1f).padding(start = Space.s16)) {
@@ -106,7 +106,7 @@ private fun TrashRow(state: HomeState, item: TrashItem, wide: Boolean, now: Long
             }
         }
         Row(
-            Modifier.clip(RoundedCornerShape(HomeSize.rowCorner)).clickable(role = Role.Button) { actions.restore(item) }
+            Modifier.clip(uiShape(HomeSize.rowCorner)).clickable(role = Role.Button) { actions.restore(item) }
                 .padding(horizontal = Space.s8, vertical = Space.s12),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.s6),

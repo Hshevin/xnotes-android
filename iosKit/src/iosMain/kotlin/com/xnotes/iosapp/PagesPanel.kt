@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -323,7 +322,7 @@ private fun PageJobDialog(job: PageJob, cancel: () -> Unit) = PageSheet(job.titl
 @Composable
 private fun PageSheet(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(title, p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)
@@ -384,7 +383,7 @@ private fun CoverDialog(editor: InkEditor, palette: ToolbarPalette, dismiss: () 
     val size = first.width * 25.4 / doc.dpi to first.height * 25.4 / doc.dpi
     val covers = remember(catalog) { catalog.all().filter { it.template.kind == TemplateKind.COVER } }
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.width(560.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(text(if (edits.cover != null) "change_cover" else "add_cover_ellipsis").trimEnd('…', '.'), p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)

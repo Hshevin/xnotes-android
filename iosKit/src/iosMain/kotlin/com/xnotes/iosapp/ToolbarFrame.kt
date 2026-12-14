@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -39,6 +38,7 @@ import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.settings.ToolbarLook
 import com.xnotes.settings.ToolbarPosition
 import com.xnotes.settings.ToolbarSize
@@ -91,7 +91,7 @@ internal fun ToolbarAround(look: ToolbarLook, modifier: Modifier = Modifier, bar
 @Composable
 internal fun Modifier.barSurface(look: ToolbarLook, palette: ToolbarPalette): Modifier {
     if (look.floating) {
-        val shape = RoundedCornerShape(MenuSize.corner)
+        val shape = uiShape(MenuSize.corner)
         return padding(Space.s8).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).glidePillExtent(look.position.vertical)
     }
     return (if (look.position.vertical) fillMaxHeight() else fillMaxWidth()).background(palette.menu).drawBehind {

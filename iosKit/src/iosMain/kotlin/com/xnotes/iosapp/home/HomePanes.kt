@@ -2,12 +2,14 @@
 
 package com.xnotes.iosapp.home
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.xnotes.iosapp.AppIcon
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,6 +28,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import platform.Foundation.NSBundle
 import platform.Foundation.NSCharacterSet
 import platform.Foundation.NSString
@@ -69,20 +72,15 @@ internal fun AboutPane(state: HomeState) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val markShape = RoundedCornerShape(18.dp)
-            Box(
-                Modifier.size(72.dp).clip(markShape).background(p.selectionBackground),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(XnotesIcons.edit, p.selectionForeground, 34.dp)
-            }
+            val mark = RoundedCornerShape(18.dp)
+            remember { AppIcon.current.picture() }?.let { Image(it, null, Modifier.size(72.dp).clip(mark).border(HomeSize.hairline, p.border, mark)) }
             Spacer(Modifier.height(Space.s16))
             Label("xnotes", p.text, TextSize.display, weight = FontWeight.Bold)
             Spacer(Modifier.height(Space.s4))
             Label(text("ipad_tagline"), p.textDim, TextSize.body, lines = 2, align = TextAlign.Center)
             Spacer(Modifier.height(Space.s8))
             Row(
-                Modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(HomeSize.chipCorner))
+                Modifier.heightIn(min = MinTouchTarget).clip(uiShape(HomeSize.chipCorner))
                     .clickable(role = Role.Button) {
                         UIPasteboard.generalPasteboard.string = "xnotes $version"
                         state.say(text("version_copied"))
@@ -106,7 +104,7 @@ internal fun AboutPane(state: HomeState) {
 
             Spacer(Modifier.height(Space.s24))
             Row(
-                Modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(HomeSize.chipCorner))
+                Modifier.heightIn(min = MinTouchTarget).clip(uiShape(HomeSize.chipCorner))
                     .clickable(role = Role.Button) { openUrl(REPO_URL) }.padding(horizontal = Space.s12),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -132,7 +130,7 @@ internal fun AboutPane(state: HomeState) {
 @Composable
 private fun RowScope.AboutCard(icon: ImageVector, label: String, onClick: () -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Column(
         Modifier.weight(1f).fillMaxHeight().heightIn(min = 84.dp).clip(shape).background(p.surface)
             .border(HomeSize.hairline, p.border, shape).clickable(role = Role.Button, onClick = onClick)

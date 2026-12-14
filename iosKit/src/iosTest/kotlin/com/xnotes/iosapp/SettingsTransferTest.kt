@@ -53,6 +53,7 @@ class SettingsTransferTest {
             updateDoubleTap("lasso"); updateSqueeze("undo")
             updateKeepAwake(true); updateMomentum(false); updateMinimap(false); updateTabs(false)
             noteNameTemplate = "📖 YYYY"; newPage = PageSizeChoice(PageSize.CUSTOM, Orientation.LANDSCAPE, 150.25, 92.0)
+            corners = com.xnotes.settings.CornerStyle.SOFT
             newNoteStyle = PageStyle(Rgba(250, 249, 240), "dots", Rgba(1, 2, 3, 90), 31.5)
             newCanvas = CanvasBackground(PagePattern.LINES, Rgba(7, 8, 9, 80), 44.0, Rgba(251, 250, 240))
             hidePageBorders = true; updatePreferBodyPageNumbers(false)
@@ -167,6 +168,7 @@ class SettingsTransferTest {
             assertEquals(view, state.defaultView)
             assertEquals(reading, NoteViews(dest).defaults)
             assertEquals(prefs.newPage, open.newPage)
+            assertEquals(prefs.corners, open.corners)
             assertEquals(prefs.newNoteStyle, open.newNoteStyle)
             assertEquals(prefs.newCanvas, open.newCanvas)
             assertEquals(prefs.noteToolbar, open.noteToolbar)

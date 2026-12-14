@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -40,6 +39,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.storage.ios.IosDocumentIndex
@@ -250,7 +250,7 @@ private fun ZoteroSetupView(
     }
 
     if (confirmDisconnect) {
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Dialog(onDismissRequest = { confirmDisconnect = false }) {
             Column(
                 Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet)
@@ -307,13 +307,13 @@ private fun ZoteroSetupView(
 
             Row(
                 Modifier.fillMaxWidth().heightIn(min = MinTouchTarget)
-                    .clip(RoundedCornerShape(HomeSize.rowCorner))
+                    .clip(uiShape(HomeSize.rowCorner))
                     .clickable(enabled = !busy, role = Role.Checkbox) { useDav = !useDav; error = null }
                     .padding(horizontal = Space.s4),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s12),
             ) {
-                val boxShape = RoundedCornerShape(Space.s4)
+                val boxShape = uiShape(Space.s4)
                 Box(
                     Modifier.size(22.dp).clip(boxShape)
                         .background(if (useDav) p.selectionBackground else Color.Transparent)
@@ -394,7 +394,7 @@ private fun ZoteroField(
     onChange: (String) -> Unit,
 ) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Column(verticalArrangement = Arrangement.spacedBy(Space.s4)) {
         Label(label, p.textDim, TextSize.label, weight = FontWeight.Medium)
         Box(
@@ -655,7 +655,7 @@ private fun ZoteroLibraryBrowser(
     }
 
     opening?.let { item ->
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Dialog(onDismissRequest = {}) {
             Column(
                 Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet)
@@ -676,7 +676,7 @@ private fun ZoteroLibraryBrowser(
     }
 
     choosing?.let { (lib, item, pdfs) ->
-        val shape = RoundedCornerShape(HomeSize.sheetCorner)
+        val shape = uiShape(HomeSize.sheetCorner)
         Dialog(onDismissRequest = { choosing = null }) {
             Column(
                 Modifier.width(HomeSize.dialogWidth).heightIn(max = 440.dp).clip(shape).background(p.sheet)
@@ -688,7 +688,7 @@ private fun ZoteroLibraryBrowser(
                     pdfs.forEach { pdf ->
                         Column(
                             Modifier.fillMaxWidth().heightIn(min = MinTouchTarget)
-                                .clip(RoundedCornerShape(HomeSize.rowCorner))
+                                .clip(uiShape(HomeSize.rowCorner))
                                 .clickable(role = Role.Button) {
                                     val from = choosingFrom
                                     choosing = null
@@ -783,7 +783,7 @@ private fun ZoteroLibraryBrowser(
         val treeShown = beside && !treeHidden
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
             if (treeShown) {
-                val treeShape = RoundedCornerShape(HomeSize.sheetCorner)
+                val treeShape = uiShape(HomeSize.sheetCorner)
                 treePane(
                     Modifier.width(TREE_WIDTH).fillMaxHeight().clip(treeShape)
                         .background(p.sheet).border(HomeSize.hairline, p.border, treeShape),
@@ -792,7 +792,7 @@ private fun ZoteroLibraryBrowser(
                     defaults.setBool(true, PREF_TREE_HIDDEN)
                 }
             }
-            val listShape = RoundedCornerShape(HomeSize.sheetCorner)
+            val listShape = uiShape(HomeSize.sheetCorner)
             Column(
                 Modifier.weight(1f).fillMaxHeight().clip(listShape)
                     .background(p.sheet).border(HomeSize.hairline, p.border, listShape),
@@ -826,7 +826,7 @@ private fun ZoteroLibraryBrowser(
                     Spacer(Modifier.weight(1f))
 
                     // Inline search box
-                    val searchShape = RoundedCornerShape(HomeSize.chipCorner)
+                    val searchShape = uiShape(HomeSize.chipCorner)
                     Row(
                         Modifier.widthIn(min = 160.dp, max = 260.dp).height(40.dp).clip(searchShape)
                             .background(p.surface).border(HomeSize.hairline, p.border, searchShape)
@@ -894,7 +894,7 @@ private fun ZoteroLibraryBrowser(
                                 subcollections.forEach { c ->
                                     Row(
                                         Modifier.fillMaxWidth().heightIn(min = MinTouchTarget)
-                                            .clip(RoundedCornerShape(HomeSize.rowCorner))
+                                            .clip(uiShape(HomeSize.rowCorner))
                                             .clickable(role = Role.Button) {
                                                 expanded["${spot.library}/${spot.collection}"] = true
                                                 saveExpanded()
@@ -944,7 +944,7 @@ private fun ZoteroLibraryBrowser(
                 Modifier.fillMaxSize().background(p.selectionBackground.copy(alpha = 0.32f))
                     .clickable { drawerOpen = false },
             )
-            val drawerShape = RoundedCornerShape(HomeSize.sheetCorner)
+            val drawerShape = uiShape(HomeSize.sheetCorner)
             treePane(
                 Modifier.width(TREE_DRAWER_WIDTH).fillMaxHeight().clip(drawerShape)
                     .background(p.sheet).border(HomeSize.hairline, p.border, drawerShape),
@@ -964,7 +964,7 @@ private fun ZoteroTreeRowItem(
     val p = LocalHome.current
     val fg = if (isSelected) p.selectionForeground else p.text
     val name = row.collection?.name ?: if (row.library.group) row.library.name else text("zotero_my_library")
-    val shape = RoundedCornerShape(HomeSize.rowCorner)
+    val shape = uiShape(HomeSize.rowCorner)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Space.s6, vertical = Space.s2).height(MinTouchTarget)
             .clip(shape)

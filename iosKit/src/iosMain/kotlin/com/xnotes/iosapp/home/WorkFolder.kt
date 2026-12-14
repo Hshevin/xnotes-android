@@ -3,7 +3,6 @@ package com.xnotes.iosapp.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +19,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.storage.ios.AddResult
 import com.xnotes.storage.ios.IosWorkspace
 import kotlinx.coroutines.MainScope
@@ -46,7 +46,7 @@ internal fun WorkFolder(state: HomeState, modifier: Modifier) {
     val current = Workspaces.current
     Box(modifier) {
         Row(
-            Modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(HomeSize.rowCorner))
+            Modifier.heightIn(min = MinTouchTarget).clip(uiShape(HomeSize.rowCorner))
                 .clickable(role = Role.DropdownList, onClickLabel = text("work_folder")) { open = true }.semantics { heading() },
             verticalAlignment = Alignment.CenterVertically,
         ) {

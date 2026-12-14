@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +37,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.storage.ios.IosDocumentEntry
 
 /** What heads the top folder when Home opens on Recent and Pinned. */
@@ -72,7 +72,7 @@ internal fun HomeShelves(shelves: Shelves, look: EntryLook, folders: Int, files:
         if (pins.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
                 pins.forEach { folder ->
-                    val shape = RoundedCornerShape(HomeSize.chipCorner)
+                    val shape = uiShape(HomeSize.chipCorner)
                     Row(
                         Modifier.height(MinTouchTarget).clip(shape).border(HomeSize.hairline, p.border, shape)
                             .clickable(role = Role.Button) { state.go(folder) }.padding(start = Space.s12, end = Space.s16),
@@ -98,7 +98,7 @@ private fun ShelfTitle(title: String, action: String? = null, onAction: () -> Un
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(title, p.text, TextSize.title, Modifier.weight(1f).semantics { heading() }, FontWeight.Medium)
         if (action != null) Box(
-            Modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(HomeSize.rowCorner)).clickable(role = Role.Button, onClick = onAction).padding(horizontal = Space.s8),
+            Modifier.heightIn(min = MinTouchTarget).clip(uiShape(HomeSize.rowCorner)).clickable(role = Role.Button, onClick = onAction).padding(horizontal = Space.s8),
             contentAlignment = Alignment.Center,
         ) { Label(action, p.text, TextSize.bodyLarge, weight = FontWeight.Medium) }
     }
@@ -110,7 +110,7 @@ private fun ShelfCard(e: IosDocumentEntry, look: EntryLook, meta: String, open: 
     val p = LocalHome.current
     val state = LocalHomeState.current
     val picked = e.path in state.selected
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     val code = e.color?.takeIf { look.view.showColour }?.let { codeTint(it, look.dark) }
     Column(Modifier.width(card).pick(e, open).semantics(mergeDescendants = true) { selected = picked }, verticalArrangement = Arrangement.spacedBy(Space.s2)) {
         Box(Modifier.size(card).clip(shape).border(if (picked) 2.dp else HomeSize.hairline, if (picked) p.text else (code ?: p.border), shape)) {

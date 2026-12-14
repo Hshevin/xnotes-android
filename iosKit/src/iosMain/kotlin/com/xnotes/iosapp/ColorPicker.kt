@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -108,7 +107,7 @@ internal fun ColorPicker(
     }
     Spacer(Modifier.height(Space.s8))
     when (tab) {
-        0 -> Column(Modifier.clip(RoundedCornerShape(Space.s8)).border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8))) {
+        0 -> Column(Modifier.clip(uiShape(Space.s8)).border(MenuSize.hairline, palette.border, uiShape(Space.s8))) {
             SwatchGrid.rows.forEach { row ->
                 Row {
                     row.forEach { ink ->
@@ -134,7 +133,7 @@ internal fun ColorPicker(
 private fun HexField(color: Rgba, palette: ToolbarPalette, style: TextStyle, modifier: Modifier, onPick: (Rgba) -> Unit) {
     val hex = "#" + listOf(color.r, color.g, color.b).joinToString("") { it.toString(16).padStart(2, '0').uppercase() }
     var typed by remember(hex) { mutableStateOf(hex) }
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     fun settle() { Rgba.fromHex("#" + typed.trim().removePrefix("#"))?.withAlpha(255)?.let(onPick) ?: run { typed = hex } }
     BasicTextField(
         typed, { typed = it.take(7) }, modifier.height(40.dp).clip(shape).background(palette.strip).border(MenuSize.hairline, palette.border, shape)
@@ -150,7 +149,7 @@ private fun HexField(color: Rgba, palette: ToolbarPalette, style: TextStyle, mod
 private fun Spectrum(at: Hsv, palette: ToolbarPalette, onChange: (Hsv, settled: Boolean) -> Unit) {
     val now by rememberUpdatedState(at)
     val change by rememberUpdatedState(onChange)
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     val hue = Hsv(at.h, 1.0, 1.0).rgba()
     Canvas(Modifier.fillMaxWidth().height(160.dp).clip(shape).border(MenuSize.hairline, palette.border, shape).dragged { x, y, up ->
         change(now.copy(s = x, v = 1 - y), up)

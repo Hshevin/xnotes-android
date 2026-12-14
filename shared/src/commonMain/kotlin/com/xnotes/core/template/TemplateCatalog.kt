@@ -32,6 +32,15 @@ class TemplateCatalog(entries: Collection<Entry>) {
     fun all(): List<Entry> = byKey.values.toList()
     fun entry(key: String): Entry? = byKey[key]
 
+    /** This library and the templates [doc] brought with it that the library does not have. */
+    fun withCarried(doc: Document): TemplateCatalog {
+        val own = doc.templates.mapNotNull { (key, text) ->
+            runCatching { Entry(key, TemplateReader.read(text), text, Source.NOTE) }.getOrNull()
+        } + doc.templatePackages.mapNotNull { (key, file) -> runCatching { packaged(file.assetPath(), Source.NOTE, key) }.getOrNull() }
+        val missing = own.filter { it.key !in byKey }
+        return if (missing.isEmpty()) this else TemplateCatalog(byKey.values + missing)
+    }
+
     /** Packages get a document-owned copy in [assets]. Without a directory, the caller owns the
      * temporary file returned in doc.templatePackages until the document is saved or discarded. */
     fun embed(doc: Document, key: String?, assets: Path? = KFiles.tempDirectory()): Boolean {

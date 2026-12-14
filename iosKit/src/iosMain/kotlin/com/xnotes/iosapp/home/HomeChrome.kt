@@ -9,7 +9,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -51,6 +50,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 
 /** The home palette for everything under the home screen. */
 internal val LocalHome = staticCompositionLocalOf { HomePalette.forTheme(false) }
@@ -79,7 +79,7 @@ internal fun HomeIconButton(icon: ImageVector, desc: String, tint: Color? = null
 @Composable
 internal fun HomeChip(label: String, on: Boolean, icon: ImageVector? = null, trailing: ImageVector? = null, onClick: () -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     val fg = if (on) p.selectionForeground else p.text
     val iconTint = if (on) p.selectionForeground else p.textDim
     Row(
@@ -112,7 +112,7 @@ private class AnchorBelow(private val edge: Int, private val above: Boolean) : P
 internal fun HomeMenu(onDismiss: () -> Unit, above: Boolean = false, width: Dp = HomeSize.menuWidth, content: @Composable ColumnScope.() -> Unit) {
     val p = LocalHome.current
     val edge = with(LocalDensity.current) { HomeSize.sheetMargin.roundToPx() }
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Popup(popupPositionProvider = remember(edge, above) { AnchorBelow(edge, above) }, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Column(
             Modifier.width(width).heightIn(max = 640.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape)
@@ -127,7 +127,7 @@ internal fun MenuRow(label: String, icon: ImageVector? = null, chosen: Boolean =
     val p = LocalHome.current
     val fg = if (chosen) p.selectionForeground else p.text
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = HomeSize.rowInset).height(height).clip(RoundedCornerShape(HomeSize.rowCorner))
+        Modifier.fillMaxWidth().padding(horizontal = HomeSize.rowInset).height(height).clip(uiShape(HomeSize.rowCorner))
             .background(if (chosen) p.selectionBackground else Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick).semantics { if (chosen) selected = true }
             .padding(start = Space.s12, end = Space.s16),
@@ -151,12 +151,12 @@ internal fun NameDialog(title: String, initial: String, confirm: String, placeho
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val ready = allowEmpty || value.text.isNotBlank()
     val done = { if (ready) onConfirm(value.text.trim()) }
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(title, p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)
             Spacer(Modifier.height(Space.s16))
-            val fieldShape = RoundedCornerShape(HomeSize.chipCorner)
+            val fieldShape = uiShape(HomeSize.chipCorner)
             Box(Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clip(fieldShape).background(p.surface)
                 .border(HomeSize.hairline, if (error != null) p.text else p.border, fieldShape).padding(horizontal = Space.s12),
                 contentAlignment = Alignment.CenterStart) {
@@ -178,7 +178,7 @@ internal fun NameDialog(title: String, initial: String, confirm: String, placeho
 @Composable
 internal fun DialogButton(label: String, primary: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Box(
         Modifier.heightIn(min = MinTouchTarget).clip(shape)
             .background(if (primary && enabled) p.selectionBackground else Color.Transparent)
@@ -194,7 +194,7 @@ internal fun PrimaryButton(icon: ImageVector, label: String, onClick: () -> Unit
     val p = LocalHome.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Column(
         Modifier.clip(shape).background(if (pressed) p.selectionBackground else Color.Transparent)
             .border(HomeSize.hairline, if (pressed) p.text else p.border, shape)

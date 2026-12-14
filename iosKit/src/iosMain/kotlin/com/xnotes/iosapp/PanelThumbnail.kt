@@ -1,8 +1,8 @@
 @file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 package com.xnotes.iosapp
 
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.platform.ios.paperRect
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -74,7 +74,7 @@ internal fun LayerThumb(editor: InkEditor, id: String, mode: LayerPreviewMode, s
 
 @Composable
 private fun Thumb(result: Result<ImageBitmap>?, style: TextStyle) {
-    Box(Modifier.size(Space.thumbnail).clip(RoundedCornerShape(Space.s4)).background(Color.White).border(Dp.Hairline, Color.Gray, RoundedCornerShape(Space.s4)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(Space.thumbnail).clip(uiShape(Space.s4)).background(Color.White).border(Dp.Hairline, Color.Gray, uiShape(Space.s4)), contentAlignment = Alignment.Center) {
         result?.getOrNull()?.let { Image(it, null, Modifier.fillMaxSize()) }
         if (result?.isFailure == true) BasicText(text("preview_failed"), style = style.copy(color = Color.Black))
     }

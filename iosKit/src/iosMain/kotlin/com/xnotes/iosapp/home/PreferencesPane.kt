@@ -2,6 +2,7 @@
 
 package com.xnotes.iosapp.home
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +35,7 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.NameTemplate
 import com.xnotes.explorer.ExplorerLayout
 import com.xnotes.explorer.clockText
+import com.xnotes.iosapp.AppIcon
 import com.xnotes.iosapp.CodeColors
 import com.xnotes.iosapp.FingerAction
 import com.xnotes.iosapp.IosPreferencesState
@@ -45,7 +48,9 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
+import com.xnotes.settings.CornerStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,6 +94,10 @@ internal fun PreferencesPane(state: HomeState) {
         Label(text("pref_general"), p.text, TextSize.title, Modifier.padding(top = Space.s4).semantics { heading() }, FontWeight.SemiBold)
         FieldTitle(text("pref_ui_theme"))
         Choices(IosPreferencesState.APPEARANCES, prefs.appearance, { text("theme_$it") }) { prefs.appearance = it }
+        FieldTitle(text("pref_corners"))
+        Choices(CornerStyle.entries, prefs.corners, { text("corners_${it.id}") }) { prefs.corners = it }
+        FieldTitle(text("pref_app_icon"))
+        AppIconPreference(state)
         FieldTitle(text("pref_new_split_position"))
         Choices(IosPreferencesState.SPLIT_POSITIONS, prefs.splitPosition, { text("split_position_$it") }) { prefs.splitPosition = it }
 
@@ -205,7 +214,7 @@ internal fun PreferencesPane(state: HomeState) {
         FieldTitle(text("pref_colour_names"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
             actions.colorNames.entries.sortedBy { it.value.lowercase() }.forEach { (c, name) ->
-                val chipShape = RoundedCornerShape(HomeSize.chipCorner)
+                val chipShape = uiShape(HomeSize.chipCorner)
                 Row(
                     Modifier.height(HomeSize.chip).clip(chipShape).background(p.surface)
                         .border(HomeSize.hairline, p.border, chipShape)
@@ -277,7 +286,7 @@ internal fun PreferencesPane(state: HomeState) {
 @Composable
 private fun PrefCard(content: @Composable ColumnScope.() -> Unit) {
     val p = LocalHome.current
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Column(Modifier.fillMaxWidth().widthIn(max = 640.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape), content = content)
 }
 
@@ -299,7 +308,7 @@ private fun GestureRow(
 ) {
     val p = LocalHome.current
     var open by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     Row(
         Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clickable(role = Role.DropdownList) { open = !open }
             .padding(horizontal = Space.s12),
@@ -340,7 +349,7 @@ private val NAME_TEMPLATES = listOf(NameTemplate.DEFAULT, "note_YYYY-MM-DD", "no
 private fun NoteNamePreference(state: HomeState) {
     val p = LocalHome.current
     val prefs = state.prefs
-    val shape = RoundedCornerShape(HomeSize.chipCorner)
+    val shape = uiShape(HomeSize.chipCorner)
     FieldTitle(text("pref_filename_template"))
     Help("pref_filename_template_help")
     Box(Modifier.width(320.dp).heightIn(min = MinTouchTarget).clip(shape).background(p.surface).border(HomeSize.hairline, p.border, shape)
@@ -377,6 +386,24 @@ private fun PageSizePreference(prefs: IosPreferencesState) {
         },
         onCustomW = { custom(it, h) }, onCustomH = { custom(w, it) },
     )
+}
+
+@Composable
+private fun AppIconPreference(state: HomeState) {
+    val p = LocalHome.current
+    var now by remember { mutableStateOf(AppIcon.current) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
+        AppIcon.entries.forEach { icon ->
+            val on = icon == now
+            val picture = remember(icon) { icon.picture() } ?: return@forEach
+            Box(
+                Modifier.size(72.dp).border(if (on) 2.dp else 0.dp, if (on) p.text else Color.Transparent, RoundedCornerShape(18.dp)).padding(Space.s4)
+                    .clip(RoundedCornerShape(14.dp)).border(HomeSize.hairline, p.border, RoundedCornerShape(14.dp))
+                    .clickable(role = Role.RadioButton) { icon.use { done -> if (done) now = icon else state.say(text("app_icon_failed")) } }
+                    .semantics { contentDescription = text(icon.label); selected = on },
+            ) { Image(picture, null, Modifier.fillMaxSize()) }
+        }
+    }
 }
 
 @Composable

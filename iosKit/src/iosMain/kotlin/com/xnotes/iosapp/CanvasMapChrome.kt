@@ -10,7 +10,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -62,6 +61,7 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.Uuids
 import com.xnotes.map.LayoutKind
 import com.xnotes.map.NodeShape
@@ -118,7 +118,7 @@ internal fun CanvasMapChrome(editor: InkEditor, palette: ToolbarPalette) {
     }
 
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
 
     Layout({
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -381,7 +381,7 @@ private fun MapBarIcon(label: String, icon: ImageVector, chosen: Boolean, palett
 
 @Composable
 private fun MapDropdownCard(palette: ToolbarPalette, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Column(
         Modifier.padding(top = Space.s8).widthIn(min = 220.dp, max = 320.dp)
             .clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)
@@ -428,7 +428,7 @@ private fun MapDropdownRow(
 @Composable
 private fun MapStyleCard(map: MapController, palette: ToolbarPalette, style: TextStyle) {
     val nodeStyle = map.selectedStyle ?: return
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Column(
         Modifier.padding(top = Space.s8).width(300.dp)
             .clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)
@@ -468,7 +468,7 @@ private fun MapStyleCard(map: MapController, palette: ToolbarPalette, style: Tex
 
 @Composable
 private fun MapStyleChip(label: String, chosen: Boolean, palette: ToolbarPalette, style: TextStyle, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Space.s6)
+    val shape = uiShape(Space.s6)
     Box(
         Modifier.heightIn(min = MinTouchTarget).clip(shape)
             .background(if (chosen) palette.selectionBackground else palette.fill)
@@ -534,7 +534,7 @@ private fun MapSourcesCard(
         }
     }
 
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Column(
         Modifier.padding(top = Space.s8).width(320.dp)
             .clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)
@@ -623,7 +623,7 @@ private fun RelationLabelDialog(
     onSave: (String) -> Unit,
 ) {
     var draft by remember(initial) { mutableStateOf(initial) }
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.width(340.dp).clip(shape)
@@ -634,7 +634,7 @@ private fun RelationLabelDialog(
             BasicText(text("map2_relation_label"), style = style.copy(fontSize = TextSize.title, fontWeight = FontWeight.SemiBold))
             Box(
                 Modifier.fillMaxWidth().heightIn(min = MinTouchTarget)
-                    .border(MenuSize.hairline, palette.border, RoundedCornerShape(Space.s8))
+                    .border(MenuSize.hairline, palette.border, uiShape(Space.s8))
                     .padding(Space.s12),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -666,7 +666,7 @@ internal fun EnablePageIdsDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.width(360.dp).clip(shape)

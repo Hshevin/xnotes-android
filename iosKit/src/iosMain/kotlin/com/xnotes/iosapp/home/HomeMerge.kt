@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +53,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import kotlin.concurrent.Volatile
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -75,13 +75,13 @@ internal fun MergeDialog(picked: List<Path>, done: (NoteMerge.Result) -> Unit, d
     run?.let { r ->
         LaunchedEffect(r) { done(withContext(Dispatchers.Default) { NoteMerge.merge(r.notes, r.name) { r.cancelled } }) }
     }
-    val shape = RoundedCornerShape(HomeSize.sheetCorner)
+    val shape = uiShape(HomeSize.sheetCorner)
     Dialog(onDismissRequest = { if (run == null) dismiss() }) {
         Column(Modifier.width(HomeSize.dialogWidth).heightIn(max = 600.dp).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(text(if (run == null) "merge_notes" else "merging_notes"), p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)
             Spacer(Modifier.height(Space.s16))
             if (run == null) {
-                val field = RoundedCornerShape(HomeSize.chipCorner)
+                val field = uiShape(HomeSize.chipCorner)
                 Box(Modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clip(field).background(p.surface).border(HomeSize.hairline, p.border, field)
                     .padding(horizontal = Space.s12), contentAlignment = Alignment.CenterStart) {
                     BasicTextField(name, { name = it }, Modifier.fillMaxWidth().semantics { contentDescription = text("new_note_name") }, singleLine = true,
@@ -109,7 +109,7 @@ private fun MergeOrder(order: MutableList<Path>, modifier: Modifier) {
     var dragging by remember { mutableStateOf<Path?>(null) }
     var drift by remember { mutableFloatStateOf(0f) }
     val rowPx = with(LocalDensity.current) { MinTouchTarget.toPx() }
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     fun move(path: Path, by: Int): Boolean {
         val from = order.indexOf(path)
         val to = (from + by).coerceIn(0, order.lastIndex)

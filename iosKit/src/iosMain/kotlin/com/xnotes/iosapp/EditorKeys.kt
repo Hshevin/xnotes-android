@@ -104,10 +104,10 @@ internal fun InkEditor.press(key: EditorKey): Boolean {
         EditorKey.Redo -> replay(false)
         EditorKey.Copy -> {
             if (pdfInteraction?.copySelectedText() == true) return true
-            if (selection?.members.isNullOrEmpty()) return false
+            if (selection?.members.isNullOrEmpty()) return copyOnMap(cut = false)
             selection!!.copy()
         }
-        EditorKey.Cut -> return onSelection { cut() }
+        EditorKey.Cut -> return onSelection { cut() } || copyOnMap(cut = true)
         EditorKey.Paste -> return edit { pasteAtCentre() }
         EditorKey.Duplicate -> return onSelection { insert(true) }
         EditorKey.SelectAll -> return edit { selectAll() }
@@ -139,6 +139,13 @@ internal fun InkEditor.press(key: EditorKey): Boolean {
 }
 
 /** Keys for the selected node: Tab a subtopic, Enter a sibling, Space types, Delete deletes. */
+private fun InkEditor.copyOnMap(cut: Boolean): Boolean {
+    val map = mapSession ?: return false
+    if (map.controller.selected == null || map.controller.titleField != null || active || cut && effectiveReadOnly) return false
+    map.copySelection(cut)
+    return true
+}
+
 internal fun InkEditor.pressOnMap(input: String, command: Boolean): Boolean {
     val map = mapSession?.controller ?: return false
     if (effectiveReadOnly || active || map.titleField != null) return false

@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalDensity
+import com.xnotes.iosapp.ui.theme.uiShape
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.foundation.Canvas
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -476,7 +476,7 @@ private fun PageNumberTrigger(
         Modifier
             .widthIn(min = PAGE_NUMBER_MIN_WIDTH)
             .heightIn(min = MinTouchTarget)
-            .clip(RoundedCornerShape(Space.s8))
+            .clip(uiShape(Space.s8))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = text("page_jump_title") }
             .padding(horizontal = Space.s8),
@@ -517,7 +517,7 @@ private fun InlinePageJumpField(
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val fieldShape = RoundedCornerShape(Space.s8)
+    val fieldShape = uiShape(Space.s8)
 
     Row(
         Modifier.padding(horizontal = Space.s4),

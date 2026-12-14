@@ -69,9 +69,9 @@ internal class WindowWorkspace(
     private val leases: DocumentLeases = ActiveDocuments,
     private val worker: SaveWorker = SaveWorker.Background,
     private val locate: (String) -> Path? = documentIndex.let { index -> { id -> index.locations(id).singleOrNull()?.toPath() } },
-    private val record: (Path) -> Unit = documentIndex::record,
     private val copies: (Path) -> List<Path> = documentIndex::duplicates,
     private val identify: (Path) -> String? = documentIndex.let { index -> { path -> index.read(path.toString())?.documentId } },
+    private val record: (Path) -> Unit = documentIndex::record,
 ) {
     val tabs = DocumentTabs(scene, defaults, root).also(leases::register)
     val tray = WindowTray(scene, defaults)

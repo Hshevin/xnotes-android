@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +43,7 @@ import com.xnotes.iosapp.ui.theme.HomeSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
 import com.xnotes.storage.ios.IosDocumentEntry
 import com.xnotes.storage.ios.iosDocumentEntry
@@ -490,7 +490,7 @@ private fun RecoveryPane(state: HomeState, recoveries: List<LiteRecovery>, resto
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s8),
             ) {
-                Box(Modifier.size(HomeSize.listThumb).clip(RoundedCornerShape(HomeSize.chipCorner)).background(p.surface), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(HomeSize.listThumb).clip(uiShape(HomeSize.chipCorner)).background(p.surface), contentAlignment = Alignment.Center) {
                     Icon(XnotesIcons.restore, p.textDim, 20.dp)
                 }
                 Column(Modifier.weight(1f).padding(start = Space.s8)) {
@@ -513,7 +513,7 @@ private fun Notice(state: HomeState, modifier: Modifier) {
     val p = LocalHome.current
     val notice = state.notice ?: return
     LaunchedEffect(notice) { delay(if (notice.action != null) 10_000 else 4_000); if (state.notice === notice) state.notice = null }
-    val shape = RoundedCornerShape(HomeSize.tileCorner)
+    val shape = uiShape(HomeSize.tileCorner)
     Row(
         modifier.padding(bottom = HomeSize.fabMargin).widthIn(max = 560.dp).clip(shape).background(p.selectionBackground)
             .semantics { liveRegion = LiveRegionMode.Polite }.padding(start = Space.s20, end = if (notice.action != null) Space.s8 else Space.s20),
@@ -523,7 +523,7 @@ private fun Notice(state: HomeState, modifier: Modifier) {
         if (notice.action != null) {
             Spacer(Modifier.width(Space.s12))
             Box(
-                Modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(HomeSize.rowCorner))
+                Modifier.heightIn(min = MinTouchTarget).clip(uiShape(HomeSize.rowCorner))
                     .clickable(role = Role.Button) { state.notice = null; notice.run?.invoke() }.padding(horizontal = Space.s12),
                 contentAlignment = Alignment.Center,
             ) { Label(notice.action, p.selectionForeground, TextSize.bodyLarge, weight = FontWeight.Bold) }
@@ -581,8 +581,8 @@ private fun ImportDialog(
     val p = LocalHome.current
     androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
         Column(
-            Modifier.width(HomeSize.dialogWidth).clip(RoundedCornerShape(HomeSize.sheetCorner))
-                .background(p.sheet).border(HomeSize.hairline, p.border, RoundedCornerShape(HomeSize.sheetCorner)).padding(Space.s24),
+            Modifier.width(HomeSize.dialogWidth).clip(uiShape(HomeSize.sheetCorner))
+                .background(p.sheet).border(HomeSize.hairline, p.border, uiShape(HomeSize.sheetCorner)).padding(Space.s24),
             verticalArrangement = Arrangement.spacedBy(Space.s16),
         ) {
             Label(title, p.text, TextSize.heading, weight = FontWeight.Medium, lines = 2)

@@ -17,6 +17,7 @@ import com.xnotes.core.util.NameTemplate
 import com.xnotes.explorer.ExplorerLayout
 import com.xnotes.pen.pencil.PencilBinding
 import com.xnotes.settings.ToolbarLook
+import com.xnotes.settings.CornerStyle
 import com.xnotes.settings.ToolbarPosition
 import com.xnotes.settings.ToolbarSize
 import kotlin.properties.ReadWriteProperty
@@ -115,6 +116,7 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
 
     /** "system", "dark" or "light". */
     var appearance by choice("app.appearance", "system", APPEARANCES)
+    var corners by keep("app.corners", CornerStyle.ROUNDED, { key -> CornerStyle.entries.find { it.id == stringForKey(key) } }) { key, v -> setObject(v.id, key) }
     /** Where a note opened beside another goes: "left", "right", "top" or "bottom". */
     var splitPosition by choice("app.splitPosition", "right", SPLIT_POSITIONS)
     /** How many fingers move the page while its zoom is locked: "single", "double" or "none". */

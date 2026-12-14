@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +40,7 @@ import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.iosapp.ui.theme.ToolbarSize
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
 import okio.Path
 import platform.UIKit.UIPasteboard
@@ -89,7 +89,7 @@ internal fun SelectionMenu(editor: InkEditor, palette: ToolbarPalette) {
     if (buttons.isEmpty()) return
     var sheet by remember(selection.members) { mutableStateOf<SelectionSheet?>(null) }
     var renamingAudio by remember(selection.members) { mutableStateOf<AudioItem?>(null) }
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Layout({
         Row(Modifier.clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape)) {
             for (button in buttons) Box {
@@ -237,7 +237,7 @@ private fun StylePopup(editor: InkEditor, edits: SelectionEdits, palette: Toolba
 @Composable
 private fun StyleSheet(title: String, palette: ToolbarPalette, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val edge = with(LocalDensity.current) { MenuSize.edge.roundToPx() }
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
     Popup(remember(edge) { BelowAnchor(edge) }, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
         CompositionLocalProvider(LocalPanelPalette provides palette) {
             Column(Modifier.width(340.dp).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).padding(Space.s16),

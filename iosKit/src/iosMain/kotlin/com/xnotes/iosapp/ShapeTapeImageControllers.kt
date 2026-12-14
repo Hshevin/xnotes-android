@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,6 +35,7 @@ import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
+import com.xnotes.iosapp.ui.theme.uiShape
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.platform.ios.CgImageCodec
@@ -613,7 +613,7 @@ internal fun ImageCropDialog(
     var bottom by remember(item) { mutableDoubleStateOf(1.0 - initial.bottom) }
 
     val style = TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)
-    val shape = RoundedCornerShape(MenuSize.corner)
+    val shape = uiShape(MenuSize.corner)
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -652,7 +652,7 @@ internal fun ImageCropDialog(
 
 @Composable
 private fun CropButton(label: String, primary: Boolean, palette: ToolbarPalette, style: TextStyle, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Space.s8)
+    val shape = uiShape(Space.s8)
     Box(
         Modifier.heightIn(min = MinTouchTarget).clip(shape)
             .background(if (primary) palette.selectionBackground else palette.fill)
