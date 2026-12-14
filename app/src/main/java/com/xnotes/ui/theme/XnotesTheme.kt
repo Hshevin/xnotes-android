@@ -76,9 +76,9 @@ internal fun Palette.composeColorScheme(): ColorScheme {
         inversePrimary = m.inversePrimary.toComposeColor(),
         secondary = m.secondary.toComposeColor(),
         onSecondary = m.onSecondary.toComposeColor(),
-        // A slider's unfilled track reads secondaryContainer; light keeps it grey rather than a pale tint.
-        secondaryContainer = (if (isDark) m.secondaryContainer else surfaceHi).toComposeColor(),
-        onSecondaryContainer = (if (isDark) m.onSecondaryContainer else text).toComposeColor(),
+        // A slider's unfilled track reads secondaryContainer; grey, so it stands apart from the filled part.
+        secondaryContainer = surfaceHi.toComposeColor(),
+        onSecondaryContainer = text.toComposeColor(),
         tertiary = m.tertiary.toComposeColor(),
         onTertiary = m.onTertiary.toComposeColor(),
         tertiaryContainer = m.tertiaryContainer.toComposeColor(),

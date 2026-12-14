@@ -48,7 +48,7 @@ class MaterialPaletteTest {
         for (dark in listOf(Palette.materialDark(m), Palette.materialOled(m))) {
             assertEquals(m.primaryContainer, dark.selectionBackground)
             assertEquals(m.onPrimaryContainer, dark.selectionForeground)
-            assertEquals(m.secondaryContainer.toComposeColor(), dark.composeColorScheme().secondaryContainer)
+            assertEquals(dark.surfaceHi.toComposeColor(), dark.composeColorScheme().secondaryContainer)
         }
     }
 
