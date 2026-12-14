@@ -331,7 +331,7 @@ private fun ColumnScope.Viewer(
             dark = dark,
             titleStyle = nameStyle,
             backToMap = if (pane.returnTo != null) ({ window.backToMap(pane) }) else null,
-            back = { if (!window.busy) model.save(back = true) },
+            back = { window.goHome(pane) },
         )
     }
     if (!model.effectiveReadOnly && (model.tool == Tool.TEXT || model.tool == Tool.TEXT_BOX && model.textSurface?.look != null)) model.textSurface?.let { FormatBar(it, palette) }

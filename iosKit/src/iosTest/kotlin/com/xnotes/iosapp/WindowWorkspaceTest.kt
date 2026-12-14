@@ -1091,4 +1091,31 @@ class WindowWorkspaceTest {
         assertEquals(listOf(a, b), window.tabs.open.map { it.path })
         assertTrue(window.tabs.strip.pairs.isEmpty())
     }
+
+    @Test fun goHomeFromSplitExitsDirectlyToFullHomeAndPreservesPairForRestore() = exercise {
+        val a = file("Left")
+        val b = file("Right")
+        window.openPair(window.focused, a, b)
+        finish()
+        assertTrue(window.split)
+        window.panes.first().editor!!.panels.add()
+        window.panes.last().editor!!.panels.add()
+
+        window.goHome(window.focused)
+        finish()
+
+        assertFalse(window.split)
+        assertFalse(window.hasDocument)
+        assertEquals(1, window.panes.size)
+        assertEquals(listOf(a, b), window.tabs.open.map { it.path })
+        assertEquals(1, window.tabs.strip.pairs.size)
+        for (path in listOf(a, b)) {
+            assertIs<LiteOpen.Opened>(library.open(path)).session.use { assertEquals(2, it.note!!.pages.size) }
+        }
+
+        window.restoreTabs()
+        finish()
+        assertTrue(window.split)
+        assertEquals(listOf(a, b), window.panes.map { it.path })
+    }
 }

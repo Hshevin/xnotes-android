@@ -137,4 +137,48 @@ class OpenTabsRestoreTest {
             )
         }
     }
+
+    @Test
+    fun goHomeAllFromSplitClosesBothPanesAndPreservesSplitPairForTabRestore() = runParkingScenario { f ->
+        f.seed(f.source)
+        f.seed(f.target)
+        val openedPairs = mutableListOf<Pair<String, String>>()
+        var done = false
+        withContext(Dispatchers.Main) {
+            val editor = f.editor
+            val tabs = editor.tabs
+            tabs.host = object : OpenTabs.Host {
+                override fun openOnly(uri: String) {}
+                override fun openPair(first: String, second: String) { openedPairs += first to second }
+                override fun closePane(pane: Editor) {}
+                override fun showHome() {}
+            }
+            tabs.turn(true)
+
+            editor.openAsync(f.sourceUri, "source.xnote")
+            editor.secondaryPane().openAsync(f.targetUri, "target.xnote")
+            tabs.sync()
+            assertTrue(editor.inSplit)
+            assertEquals(2, tabs.openCount)
+            assertTrue(tabs.strip.split)
+
+            editor.goHomeAll {
+                done = true
+                tabs.sync()
+            }
+        }
+        withTimeout(5000) { while (!done) delay(10) }
+        withContext(Dispatchers.Main) {
+            val editor = f.editor
+            val tabs = editor.tabs
+            assertTrue(editor.openPanes.isEmpty())
+            assertFalse(editor.inSplit)
+            assertTrue(tabs.strip.shown.isEmpty())
+            assertEquals(2, tabs.openCount)
+            assertEquals(1, tabs.strip.pairs.size)
+
+            assertTrue(tabs.restoreOpen())
+            assertEquals(listOf(f.sourceUri to f.targetUri), openedPairs)
+        }
+    }
 }

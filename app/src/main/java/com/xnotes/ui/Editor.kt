@@ -608,10 +608,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         acceptPresentationIntent()
         val request = ++replacementSequence
         invalidateNativeOpen()
-        if (explicitlyDiscarded.none { it.owner === documentOwner && it.applies() }) {
-            if (canvasOpen) infiniteOrNull?.commitText() else {
-                commitNoteTextForSave()
-                flowText.endSession()
+        val toCommit = if (whole) openPanes.toList() else listOf(this)
+        for (ed in toCommit) {
+            if (explicitlyDiscarded.none { it.owner === ed.documentOwner && it.applies() }) {
+                if (ed.canvasOpen) ed.infiniteOrNull?.commitText() else {
+                    ed.commitNoteTextForSave()
+                    ed.flowText.endSession()
+                }
             }
         }
         val slots = captureOpenSlots(whole)
@@ -10736,8 +10739,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val closing=openPanes.toList()
         if(inSplit) saveSplitWorkspace()
         for(ed in closing) {
-            ed.invalidateNativeOpen();ed.retireNoteEditSource();ed.retireCanvasEditSource();ed.resetPenButtons();AudioPlayback.closeFor(ed)
-            ed.infiniteOrNull?.let {AudioPlayback.closeFor(it)}
+            ed.invalidateNativeOpen();ed.retireNoteEditSource();ed.retireCanvasEditSource();ed.resetPenButtons()
+            AudioRecording.stopFor(ed);ed.infiniteOrNull?.let {AudioRecording.stopFor(it)}
+            AudioPlayback.closeFor(ed);ed.infiniteOrNull?.let {AudioPlayback.closeFor(it)}
             if(!ed.canvasOpen) ed.saveViewState()
             if(ed.sharedOwner!=null) ed.leaveSharedDocument()
             ed.noteDebounceJob?.cancel();ed.autosaveUri=null;ed.canvasAutosaveUri=null;ed.canvasOpen=false;ed.noteOpen=false
@@ -11047,9 +11051,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         return android.provider.DocumentsContract.buildDocumentUriUsingTree(android.net.Uri.parse(root), parent).toString()
     }
 
-    fun goHomeAll(explicitlyDiscarded: Set<OpenDiscard> = emptySet()) {
+    fun goHomeAll(explicitlyDiscarded: Set<OpenDiscard> = emptySet(), onDone: () -> Unit = {}) {
         replaceWhenSaved(explicitlyDiscarded, whole = true) {
             detachSettledWorkspace()
+            releaseClosedSecondary()
+            onDone()
         }
     }
 

@@ -313,6 +313,11 @@ internal class WindowWorkspace(
         }
     }
 
+    fun goHome(pane: WindowPane) {
+        if (split) homeAll(pane.home.current)
+        else if (!busy && pane in panes) pane.editor?.save(back = true)
+    }
+
     fun homeAll(folder: Path? = null) {
         runChange {
             if (!awaitWorkspaceEditors(panes.mapNotNull { it.editor })) return@runChange

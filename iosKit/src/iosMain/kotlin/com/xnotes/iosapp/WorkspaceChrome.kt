@@ -139,7 +139,7 @@ internal fun WorkspaceToolbar(window: WindowWorkspace, pane: WindowPane, titleSt
                             if (window.trayHost === editor) GlidePiece("tray-add") { AddToTray(window, palette) }
                             GlidePiece("split") { SplitControls(window, pane, palette) }
                         },
-                    ) { if (!window.busy) editor.save(back = true) }
+                    ) { window.goHome(pane) }
                 }
             }
         }

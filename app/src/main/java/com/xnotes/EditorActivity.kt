@@ -1646,7 +1646,22 @@ private fun EditorScreen(
                     }
                 },
                 onOpenBackstage = { pane ->
-                    closeEditorPane(pane)
+                    if (editor.inSplit || paneHomes.isNotEmpty()) {
+                        if (editor.openPanes.none { it.stylusInContact }) {
+                            guardedAll { discarded ->
+                                editor.goHomeAll(discarded) {
+                                    paneHomes = emptyMap()
+                                    paneHomeViews = emptyMap()
+                                    homeFocus = null
+                                    mainMenu = false
+                                    parkedDocuments = null
+                                    editor.tabs.sync()
+                                }
+                            }
+                        }
+                    } else {
+                        closeEditorPane(pane)
+                    }
                 },
                 onClosePane = { pane ->
                     if (editor.tabs.enabled) editor.tabs.closePane(pane) else closeEditorPane(pane)
