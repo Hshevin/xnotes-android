@@ -4,7 +4,7 @@ import com.xnotes.core.text.Paragraph
 import com.xnotes.core.text.MarkdownParser
 import com.xnotes.core.text.ListKind
 
-internal object AiMarkdown {
+object AiMarkdown {
     sealed interface Block {
         data class Prose(val paragraph: Paragraph, val marker: String) : Block
         data class Code(val text: String, val language: String) : Block

@@ -98,15 +98,7 @@ actual object MarkdownParser : MarkdownSyntax() {
             .build()
     }
 
-    /**
-     * Parse [text] into flow paragraphs; pipe tables take [tableStyle] (with its header row on),
-     * and ==marked== text [highlight].
-     */
-    fun parse(
-        text: String,
-        tableStyle: TableStyle = TableStyle(),
-        highlight: Rgba = CharStyle.DEFAULT_HIGHLIGHT,
-    ): List<Paragraph> =
+    override fun parse(text: String, tableStyle: TableStyle, highlight: Rgba): List<Paragraph> =
         Emitter(tableStyle, highlight).apply { blocks(parser.parse(text), indent = 0, gaps = true) }.finish()
 
     private class Emitter(private val tableStyle: TableStyle, private val highlight: Rgba) {

@@ -114,7 +114,6 @@ import com.xnotes.core.text.TableDefaults
 import com.xnotes.core.text.TableEditor
 import com.xnotes.core.text.TableSnapshot
 import com.xnotes.core.text.TableStyle
-import com.xnotes.core.text.withTableSeparators
 import com.xnotes.core.text.wordBoundary
 import com.xnotes.core.text.MathCaret
 import com.xnotes.core.tools.InkPalette
@@ -2308,24 +2307,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         if (!flowText.active) return
         val text = clipboardText() ?: return
         val caretSize = flowCaretStyle().sizePt
-        val paras = com.xnotes.core.text.MarkdownParser.parse(text, newTableDefaults.style, toolbarInk())
-        if (caretSize != null) {
-            for (p in paras) {
-                if (p.headingLevel > 0) continue // its level sizes it
-                for (run in p.runs) {
-                    if (run.style.sizePt == null) run.style = run.style.copy(sizePt = caretSize)
-                }
-            }
-        }
-        // Pasted tables arrive with their text, so their columns can be fitted up front.
         val frame = publishedFlow?.frame
         val page = frame?.caretRect(flowText.selection.end)?.first ?: 0
-        frame?.pages?.getOrNull(page)?.contentRect?.w?.let { width ->
-            val cells = CellIndex(paras)
-            for (b in cells.tables) {
-                b.table.widths = flowLayout.fitColumns(state.document.flow, b.grid(paras), b.table.style, width)
-            }
-        }
+        val width = frame?.pages?.getOrNull(page)?.contentRect?.w
+        val paras = com.xnotes.edit.FlowPaste.markdown(state.document.flow, text, caretSize, newTableDefaults.style, toolbarInk(), flowLayout, width)
         insertFlowParagraphs(paras)
     }
 
@@ -2335,15 +2320,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         if (!flowText.active) return
         val text = clipboardText() ?: return
         val lang = settings.prefs.defaultCodeLanguage.takeIf { it != "plain" } ?: ""
-        val style = CharStyle(sizePt = flowCaretStyle().sizePt)
-        insertFlowParagraphs(
-            text.split('\n').map { line ->
-                Paragraph(
-                    if (line.isEmpty()) mutableListOf() else mutableListOf(com.xnotes.core.text.Run(line, style)),
-                    codeLang = lang,
-                )
-            },
-        )
+        insertFlowParagraphs(com.xnotes.edit.FlowPaste.code(text, lang, flowCaretStyle().sizePt))
     }
 
     /**
@@ -2354,59 +2331,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private fun insertFlowParagraphs(input: List<Paragraph>) {
         if (input.isEmpty()) return
         flowText.flushBurst()
-        val flow = state.document.flow
-        val ed = FlowEditor(flow)
-        val cmds = mutableListOf<Command>()
-        val sel = flowText.selection.normalized()
-        var p = sel.start
-        if (!sel.collapsed) {
-            val (c, np) = ed.replaceRange(sel, "")
-            c?.let(cmds::add)
-            p = np
-        }
-        val caretPara = flow.paragraphs.getOrNull(p.para)
-        val cellTable = caretPara?.table
-        var paras: List<Paragraph> = if (cellTable == null) input else input.onEach {
-            it.table = cellTable
-            it.cellStart = false
-            it.list = ListKind.NONE
-            it.checked = false
-            it.codeLang = null
-            it.indent = 0
-            it.rule = false
-            it.breakBefore = false
-            it.listStart = null
-            it.quote = null
-        }
-        val lastIndex: Int
-        when {
-            caretPara == null -> {
-                paras = withTableSeparators(paras, null, null)
-                cmds.add(ed.insertParagraphs(0, paras))
-                lastIndex = paras.size - 1
-            }
-            cellTable != null && caretPara.length == 0 -> {
-                paras.first().cellStart = caretPara.cellStart
-                cmds.add(ed.replaceParagraphs(p.para, 1, paras))
-                lastIndex = p.para + paras.size - 1
-            }
-            caretPara.length == 0 && caretPara.isDefaultStyle() -> {
-                // Pasting on an empty plain line replaces it, so no stray blank stays above.
-                paras = withTableSeparators(paras, flow.paragraphs.getOrNull(p.para - 1), flow.paragraphs.getOrNull(p.para + 1))
-                cmds.add(ed.replaceParagraphs(p.para, 1, paras))
-                lastIndex = p.para + paras.size - 1
-            }
-            else -> {
-                val (c2, _) = ed.replaceRange(FlowRange.caret(p), "\n")
-                c2?.let(cmds::add)
-                paras = withTableSeparators(paras, flow.paragraphs.getOrNull(p.para), flow.paragraphs.getOrNull(p.para + 1))
-                cmds.add(ed.insertParagraphs(p.para + 1, paras))
-                lastIndex = p.para + paras.size
-            }
-        }
-        val cmd = if (cmds.size == 1) cmds[0] else CompositeCommand(cmds)
-        val caretTo = FlowPos(lastIndex, flow.paragraphs.getOrNull(lastIndex)?.length ?: 0)
-        flowText.commitEdit(cmd, caretTo)
+        val done = com.xnotes.edit.FlowPaste.insert(state.document.flow, flowText.selection, input) ?: return
+        flowText.commitEdit(done.command, done.caret)
     }
 
     /**

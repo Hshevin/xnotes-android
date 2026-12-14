@@ -12,7 +12,7 @@ package com.xnotes.ai
  * - every other single `$` becomes a literal `\$`; `$$`, `\(…\)` and `\[…\]` pass through, and
  *   nothing inside code fences or code spans is touched.
  */
-internal object AiMath {
+object AiMath {
 
     fun normalize(source: String): String {
         if ('$' !in source) return source
@@ -93,7 +93,7 @@ internal object AiMath {
     }
 
     /** Where the inline formula the `$` at [open] starts closes, or -1 when that `$` is prose. */
-    internal fun inlineCloser(line: String, open: Int): Int {
+    fun inlineCloser(line: String, open: Int): Int {
         val first = line.getOrNull(open + 1) ?: return -1
         if (first == '$' || first.isWhitespace()) return -1
         if (open > 0 && line[open - 1] == '$') return -1

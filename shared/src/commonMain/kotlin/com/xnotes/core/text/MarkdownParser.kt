@@ -1,8 +1,20 @@
 package com.xnotes.core.text
 
+import com.xnotes.core.model.Rgba
+
 expect object MarkdownParser : MarkdownSyntax
 
 abstract class MarkdownSyntax internal constructor() {
+    /**
+     * Parse [text] into flow paragraphs; pipe tables take [tableStyle] (with its header row on),
+     * and ==marked== text [highlight].
+     */
+    abstract fun parse(
+        text: String,
+        tableStyle: TableStyle = TableStyle(),
+        highlight: Rgba = CharStyle.DEFAULT_HIGHLIGHT,
+    ): List<Paragraph>
+
     private val LANG_ALIASES = mapOf(
         "js" to "javascript", "jsx" to "javascript",
         "py" to "python", "kt" to "kotlin", "kts" to "kotlin",
