@@ -27,6 +27,7 @@ data class FrameState(
     val insetRight: Double = 0.0,
     val insetBottom: Double = 0.0,
     val lightBlackInk: Boolean = false,
+    val sceneVersion: Long = Long.MAX_VALUE,
 ) {
     companion object {
         val EMPTY = FrameState(1.0, 0.0, 0.0, 0, 0, CanvasBackground(), Rgba(255, 255, 255, 255))
@@ -34,6 +35,8 @@ data class FrameState(
 }
 
 interface GlScene {
+    val publishedVersion: Long get() = Long.MAX_VALUE
+
     fun onContextCreated(contextGen: Int)
 
     fun onHostDetached() {}

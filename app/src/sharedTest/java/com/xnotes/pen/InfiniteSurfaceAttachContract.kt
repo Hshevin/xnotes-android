@@ -440,6 +440,31 @@ abstract class InfiniteSurfaceAttachContract {
         assertSame(stroke, editor.document.items.single())
     }
 
+    @Test fun aFrameInFlightCannotConsumeTheNextCanvasWithThePreviousViewport() = withEditor { editor ->
+        val view = editor.view
+        view.layout(0, 0, 1200, 800)
+        val scene = view.scene as CanvasScene
+        fun canvas(x: Double, count: Int) = InfiniteDocument().apply {
+            repeat(count) { i ->
+                add(Stroke(Tool.PEN, ToolConfig()).apply {
+                    addSample(Sample(x, 20.0 + i, 1.0))
+                    addSample(Sample(x + 100.0, 40.0 + i, 1.0))
+                })
+            }
+        }
+        editor.replaceDocument(canvas(0.0, 1))
+        val previous = renderer(view).frame
+        val requests = renderer(view).publishRequests
+        editor.replaceDocument(canvas(50000.0, 2))
+        val next = renderer(view).frame
+        assertEquals(requests + 1, renderer(view).publishRequests)
+        assertNotEquals(previous.scrollX, next.scrollX, 1.0)
+        scene.drainForTest(previous.sceneVersion)
+        assertEquals(1, scene.describe(GlStats()).items)
+        scene.drainForTest(next.sceneVersion)
+        assertEquals(2, scene.describe(GlStats()).items)
+    }
+
     @Test fun onlyTheCurrentHostCanEndTheCurrentDocumentsOpening() = withEditor { editor ->
         val pending = field(InfiniteEditor::class.java, "openingFrame\$delegate")
         fun completion() = (pending.get(editor) as androidx.compose.runtime.State<*>).value as Runnable

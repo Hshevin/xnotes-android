@@ -82,12 +82,20 @@ internal class SceneUpdateQueue<E : Any>(
         runCallbacks(committedCallbacks)
     }
 
-    fun poll(): Update<E>? = pending.poll()
+    var published = 0L
+        private set
+    private var consumed = 0L
+
+    fun poll(through: Long = Long.MAX_VALUE): Update<E>? {
+        if (consumed >= through) return null
+        return pending.poll()?.also { consumed++ }
+    }
 
     private fun enqueueFrozen(edits: List<E>) {
         val owned = edits.toList()
         check(owned.isNotEmpty()) { "Preparation cannot discard a nonempty scene batch" }
         pending.add(Update(owned))
+        published++
     }
 
     private fun checkProducer() {

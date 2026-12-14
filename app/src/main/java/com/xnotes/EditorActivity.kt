@@ -1768,9 +1768,7 @@ private fun EditorScreen(
                 editor.splitReversed, editor.focusedPane, editor.prefsVersion,
             ) { editor.tabs.sync() }
             // A canvas opened from Home stays hidden until its first GL frame is on screen, so Home
-            // stays in view rather than an empty surface flashing black. One opened in place of a
-            // document (a tab switched to, a pane's file replaced) keeps the bars on screen and
-            // covers only its own area with paper meanwhile (see the canvas pane).
+            // stays in view. An attached surface keeps the previous frame until the swap.
             val canvasOpening = paneHomes.isEmpty() &&
                 editor.openPanes.any { it.canvasOpen && it.infinite.opening }
             var openedFromMenu by remember { mutableStateOf(mainMenu) }
@@ -2382,12 +2380,6 @@ private fun EditorPane(
                             modifier = Modifier.fillMaxSize(),
                             update = { canvas.view.publish() },
                         )
-                        // Until its first frame, a canvas opened in place shows its paper, not an empty surface.
-                        androidx.compose.animation.AnimatedVisibility(canvas.opening,
-                            enter = androidx.compose.animation.EnterTransition.None,
-                            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180))) {
-                            Box(Modifier.fillMaxSize().background(canvas.view.paperColor.toComposeColor()))
-                        }
                         canvas.editingField?.let { field ->
                             com.xnotes.ui.TextEditorOverlay(canvas, field)
                         }

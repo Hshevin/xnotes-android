@@ -90,10 +90,16 @@ class InfiniteCanvasView private constructor(
             publish()
         }
 
-    private var cover: Any? = null
+    private class PaperCover(var onRemoved: Runnable? = null)
+    private var cover: PaperCover? = null
+
+    internal fun whenUncovered(action: Runnable) {
+        val current = cover
+        if (current == null) action.run() else current.onRemoved = action
+    }
 
     private fun coverUntilFirstFrame() {
-        val token = Any()
+        val token = PaperCover()
         cover = token
         setBackgroundColor(paperColor.toArgb())
         publishThen {
@@ -101,6 +107,7 @@ class InfiniteCanvasView private constructor(
                 if (cover !== token) return@post
                 cover = null
                 setBackground(null)
+                token.onRemoved?.run()
             }
         }
     }
@@ -189,7 +196,17 @@ class InfiniteCanvasView private constructor(
     private var interactive = false
     private val idleRunnable = Runnable { stopInteractive() }
 
-    fun publish() = publish(null)
+    private var replacingDocument = false
+
+    internal fun prepareDocument(block: () -> Unit) {
+        check(!replacingDocument)
+        replacingDocument = true
+        try { block() } finally { replacingDocument = false }
+    }
+
+    fun publish() {
+        if (!replacingDocument) publish(null)
+    }
 
     fun publishThen(action: () -> Unit) = publish { queueEvent(action) }
 
@@ -214,6 +231,7 @@ class InfiniteCanvasView private constructor(
             accent = accent,
             insetRight = viewport.insetRight,
             insetBottom = viewport.insetBottom,
+            sceneVersion = scene?.publishedVersion ?: Long.MAX_VALUE,
         ), after)
         glRenderer.publishRequests = publishRequests
         // In continuous mode the render thread is already drawing every refresh; otherwise ask for
