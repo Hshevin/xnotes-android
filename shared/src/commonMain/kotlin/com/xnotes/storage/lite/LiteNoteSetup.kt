@@ -9,8 +9,8 @@ import com.xnotes.core.model.enableReferenceAnchors
 import kotlin.time.Clock
 
 data class LiteNoteSetup(val widthMm: Double, val heightMm: Double, val style: PageStyle, val cover: PageStyle? = null) {
-    /** Document structure used by both Android's new-note form and LiteStore. */
-    fun newDocument(embed: (Document, String?) -> Unit): Document {
+    /** Document structure used by both Android's new-note form and LiteStore. [fill] runs before its pages get their ids. */
+    fun newDocument(fill: (Document) -> Unit = {}, embed: (Document, String?) -> Unit): Document {
         val dpi = PageSize.DEFAULT_DPI
         val w = PageSize.mmToPx(widthMm, dpi)
         val h = PageSize.mmToPx(heightMm, dpi)
@@ -23,6 +23,7 @@ data class LiteNoteSetup(val widthMm: Double, val heightMm: Double, val style: P
             doc.pages.add(0, Page(w, h, style = it, margins = PageMargins(0.0, 0.0, 0.0, 0.0)).apply { this.cover = true })
             embed(doc, it.template)
         }
+        fill(doc)
         doc.enableReferenceAnchors()
         return doc
     }

@@ -693,6 +693,8 @@ private fun ImagePopupSection(editor: InkEditor, palette: ToolbarPalette, style:
     val scope = rememberCoroutineScope()
     val picker = remember { FilePicker() }
     val recording = Recording.session
+    var shelf by remember { mutableStateOf(false) }
+    if (shelf) return StickerPanel(editor, palette, style) { shelf = false }
     Column(Modifier.fillMaxWidth().padding(vertical = Space.s4)) {
         BasicText(text("insert_group_image"), Modifier.padding(vertical = Space.s4), style = style.copy(color = palette.secondary, fontSize = TextSize.label))
         AudioMenuRow(XnotesIcons.image, text("insert_photo_library"), palette, style) {
@@ -703,6 +705,13 @@ private fun ImagePopupSection(editor: InkEditor, palette: ToolbarPalette, style:
                 }
             }
         }
+        if (IosCamera.available) AudioMenuRow(XnotesIcons.camera, text("take_photo"), palette, style) {
+            editor.popup = null
+            IosCamera.take(controller, denied = {
+                editor.showNotice(text("err_camera_needed"), text("mic_settings") to ::openAppSettings)
+            }) { photo -> if (!IosImageInserter.insert(editor, photo)) editor.showNotice(text("insert_image_failed")) }
+        }
+        AudioMenuRow(XnotesIcons.sticker, text("stickers"), palette, style) { shelf = true }
         AudioMenuRow(XnotesIcons.paste, text("insert_paste_image"), palette, style) {
             editor.popup = null
             val bytes = IosImageInserter.clipboardImagePng()
@@ -751,55 +760,14 @@ private fun ImagePopupSection(editor: InkEditor, palette: ToolbarPalette, style:
 
 @Composable
 private fun ColorPickerPopupSection(editor: InkEditor, palette: ToolbarPalette, style: TextStyle) {
-    ColorPicker(editor.tools.ink(editor.dark), editor.dark, palette, style) { color, _ ->
+    ColorPicker(editor.tools.ink(editor.dark), editor.dark, palette, style, hide = { editor.popup = null }) { color, _ ->
         editor.tools.setCustomColor(color)
         editor.pdfInteraction?.recolorSelected(color)
     }
 }
 
-/** The swatches and a slider each for red, green and blue. [onPick] hears every step of a drag, and whether it has settled. */
 @Composable
-internal fun ColorPicker(shown: Rgba, dark: Boolean, palette: ToolbarPalette, style: TextStyle, onPick: (Rgba, settled: Boolean) -> Unit) {
-    var dragged by remember(shown) { mutableStateOf<Rgba?>(null) }
-    val current = dragged ?: shown
-    Row(Modifier.fillMaxWidth().padding(vertical = Space.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s12)) {
-        Box(
-            Modifier.size(36.dp).clip(CircleShape)
-                .background(Color(current.r, current.g, current.b))
-                .border(MenuSize.hairline, palette.border, CircleShape),
-        )
-        val hex = "#" + listOf(current.r, current.g, current.b).joinToString("") { it.toString(16).padStart(2, '0').uppercase() }
-        BasicText(hex, style = style.copy(fontWeight = FontWeight.Medium))
-    }
-    for (row in ToolSettings.swatches(dark).chunked(6)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
-            for (ink in row) {
-                val chosen = current.r == ink.r && current.g == ink.g && current.b == ink.b
-                val color = Color(ink.r, ink.g, ink.b)
-                Box(
-                    Modifier.size(MinTouchTarget).clickable(role = Role.Button) {
-                        onPick(ink, true)
-                    },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier.size(ToolbarSize.swatch)
-                            .then(if (chosen) Modifier.border(ToolbarSize.swatchRing, palette.text, CircleShape) else Modifier)
-                            .padding(Space.s4).clip(CircleShape).background(color)
-                            .border(MenuSize.hairline, palette.border, CircleShape),
-                    )
-                }
-            }
-        }
-    }
-    fun change(color: Rgba, settled: Boolean) { dragged = if (settled) null else color; onPick(color, settled) }
-    ChannelSlider("R", current.r, palette, style) { r, settled -> change(Rgba(r, current.g, current.b), settled) }
-    ChannelSlider("G", current.g, palette, style) { g, settled -> change(Rgba(current.r, g, current.b), settled) }
-    ChannelSlider("B", current.b, palette, style) { b, settled -> change(Rgba(current.r, current.g, b), settled) }
-}
-
-@Composable
-private fun ChannelSlider(label: String, value: Int, palette: ToolbarPalette, style: TextStyle, onChange: (Int, settled: Boolean) -> Unit) {
+internal fun ChannelSlider(label: String, value: Int, palette: ToolbarPalette, style: TextStyle, onChange: (Int, settled: Boolean) -> Unit) {
     val shown = value.coerceIn(0, 255)
     val fraction = shown / 255f
     BasicText("$label  $shown", Modifier.padding(top = Space.s4).clearAndSetSemantics {}, style = style.copy(fontSize = TextSize.body))

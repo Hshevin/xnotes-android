@@ -136,6 +136,11 @@ private fun ColumnScope.CanvasStyles(editor: InkEditor, back: () -> Unit) {
     }
     PanelCaption(text("paper_colour"))
     ColorChoices(PAPERS, background.paperColor, text("paper_theme")) { change(background.copy(paperColor = it)) }
+    val saved = AppPreferences.newCanvas
+    if (saved != null || background != CanvasBackground()) {
+        Spacer(Modifier.height(Space.s4))
+        PanelSwitch(text("default_for_new_canvases"), saved == background) { on -> AppPreferences.newCanvas = background.takeIf { on } }
+    }
 }
 
 /** Named places on the canvas: save where you are, and jump back to it later. */

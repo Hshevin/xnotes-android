@@ -264,6 +264,14 @@ private fun ColumnScope.StylesPage(
             PanelChip(text("customize"), onClick = customize)
         }
     }
+    if (allPages && (!doc.style.isEmpty || !AppPreferences.newNoteStyle.isEmpty)) {
+        Spacer(Modifier.height(Space.s4))
+        // Only a template the library keeps can start another note.
+        val lasting = doc.style.template.let { it == null || it == PageTemplates.NONE || catalog.entry(it) != null }
+        PanelSwitch(text("default_for_new_notes"), !doc.style.isEmpty && doc.style == AppPreferences.newNoteStyle, enabled = lasting) { on ->
+            AppPreferences.newNoteStyle = if (on) doc.style else PageStyle()
+        }
+    }
 }
 
 @Composable

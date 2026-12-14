@@ -1,1 +1,2 @@
 "NSMicrophoneUsageDescription" = "XNotes 使用麦克风在手写笔记旁录制音频。";
+"NSCameraUsageDescription" = "XNotes 使用相机拍照，并把照片直接插入笔记。";

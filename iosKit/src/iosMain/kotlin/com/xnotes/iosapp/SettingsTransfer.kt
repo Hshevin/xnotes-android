@@ -177,6 +177,8 @@ private fun Fields.settings() {
     group("tools") { toolOptions() }
     group("text_box") { textBox() }
     group("new_table") { newTable() }
+    field("new_note_style", { prefs.newNoteStyle.takeUnless(PageStyle::isEmpty)?.let(NewDocumentDefaults::write) }, NewDocumentDefaults::style) { prefs.newNoteStyle = it }
+    field("new_canvas_background", { prefs.newCanvas?.let(NewDocumentDefaults::write) }, NewDocumentDefaults::canvas) { prefs.newCanvas = it }
     group("ipad") {
         choice("pencil_double_tap", IosPreferencesState.PENCIL_ACTIONS, { prefs.doubleTapAction }) { prefs.updateDoubleTap(it) }
         choice("pencil_squeeze", IosPreferencesState.PENCIL_ACTIONS, { prefs.squeezeAction }) { prefs.updateSqueeze(it) }

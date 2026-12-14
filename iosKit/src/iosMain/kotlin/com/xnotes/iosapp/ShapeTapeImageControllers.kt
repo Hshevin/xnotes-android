@@ -477,16 +477,14 @@ internal class TapeDrawController(
 internal object IosImageInserter {
     private var activeDelegate: PickerDelegate? = null
 
-    fun presentPhotoPicker(presenter: UIViewController, onPicked: (ByteArray?) -> Unit) {
+    /** [several] lets more than one be picked; [onPicked] then runs for each. */
+    fun presentPhotoPicker(presenter: UIViewController, several: Boolean = false, onPicked: (ByteArray?) -> Unit) {
         val config = PHPickerConfiguration().apply {
-            selectionLimit = 1
+            selectionLimit = if (several) 0 else 1
             filter = PHPickerFilter.imagesFilter
         }
         val picker = PHPickerViewController(configuration = config)
-        val delegate = PickerDelegate { bytes ->
-            activeDelegate = null
-            onPicked(bytes)
-        }
+        val delegate = PickerDelegate({ activeDelegate = null }, onPicked)
         activeDelegate = delegate
         picker.delegate = delegate
         presenter.presentViewController(picker, animated = true, completion = null)
@@ -553,25 +551,34 @@ internal object IosImageInserter {
         }
     }
 
-    private class PickerDelegate(private val onResult: (ByteArray?) -> Unit) : NSObject(), PHPickerViewControllerDelegateProtocol {
+    private class PickerDelegate(private val closed: () -> Unit, private val onResult: (ByteArray?) -> Unit) : NSObject(), PHPickerViewControllerDelegateProtocol {
         override fun picker(picker: PHPickerViewController, didFinishPicking: List<*>) {
             picker.dismissViewControllerAnimated(true, completion = null)
-            val result = didFinishPicking.firstOrNull() as? PHPickerResult
-            val provider = result?.itemProvider
+            closed()
+            didFinishPicking.forEach { receive((it as? PHPickerResult)?.itemProvider) }
+        }
+
+        private fun receive(provider: platform.Foundation.NSItemProvider?) {
             if (provider == null || !provider.hasItemConformingToTypeIdentifier(UTTypeImage.identifier)) {
                 onResult(null)
                 return
             }
             provider.loadDataRepresentationForTypeIdentifier(UTTypeImage.identifier) { data, _ ->
-                val bytes = data?.let { raw ->
-                    val img = UIImage.imageWithData(raw)
-                    val normalized = img?.let { UIImagePNGRepresentation(it) } ?: raw
-                    normalized.toByteArray()
-                }
+                val bytes = data?.let { raw -> (UIImage.imageWithData(raw)?.let(::stored) ?: raw).toByteArray() }
                 NSOperationQueue.mainQueue.addOperationWithBlock { onResult(bytes) }
             }
         }
     }
+}
+
+/** A picture as a note keeps it: upright, and as JPEG unless it has see-through parts to keep. */
+internal fun stored(image: UIImage): NSData? {
+    val upright = image.upright()
+    val solid = platform.CoreGraphics.CGImageGetAlphaInfo(upright.CGImage).let {
+        it == platform.CoreGraphics.CGImageAlphaInfo.kCGImageAlphaNone || it == platform.CoreGraphics.CGImageAlphaInfo.kCGImageAlphaNoneSkipLast ||
+            it == platform.CoreGraphics.CGImageAlphaInfo.kCGImageAlphaNoneSkipFirst
+    }
+    return if (solid) platform.UIKit.UIImageJPEGRepresentation(upright, 0.92) else UIImagePNGRepresentation(upright)
 }
 
 internal fun ByteArray.toNSData(): NSData = usePinned {

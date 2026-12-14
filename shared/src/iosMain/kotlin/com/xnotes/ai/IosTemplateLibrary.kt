@@ -1,6 +1,8 @@
 package com.xnotes.ai
 
 import com.xnotes.core.template.TemplateCatalog
+import com.xnotes.core.template.TemplateKind
+import com.xnotes.format.JsonWrite
 import com.xnotes.format.TemplatePackage
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
@@ -27,6 +29,41 @@ class IosTemplateLibrary(private val documents: Path) {
             job.ensureActive()
         }
         return entry.copy(file = entry.file?.let { dest })
+    }
+
+    /** A template that is just this picture, filling the page or the cover. */
+    suspend fun fromPicture(bytes: ByteArray, kind: TemplateKind, name: String): TemplateCatalog.Entry {
+        val scratch = KFiles.tempDirectory() / ("tpl-" + Uuids.random())
+        fs.createDirectory(scratch, mustCreate = true)
+        try {
+            val image = scratch / "picture"
+            fs.write(image) { write(bytes) }
+            require(CgImageCodec.probeFile(image.toString()) != null)
+            val png = bytes.size > 1 && bytes[0] == 0x89.toByte()
+            val src = "images/picture." + if (png) "png" else "jpg"
+            val json = buildString {
+                JsonWrite(this).beginObject().name("xtemplate").value(1).name("name").value(name)
+                    .name("kind").value(if (kind == TemplateKind.COVER) "cover" else "page")
+                    .name("items").beginArray().beginObject()
+                    .name("type").value("image").name("src").value(src).name("fit").value("cover")
+                    .endObject().endArray().endObject()
+            }
+            val temp = scratch / ("draft" + TemplateCatalog.EXT)
+            TemplatePackage.write(temp, json, listOf(src to image))
+            return install(temp)
+        } finally {
+            fs.deleteRecursively(scratch)
+        }
+    }
+
+    /** Keeps the template [key] that a note carries, for other notes to use. */
+    suspend fun keep(text: String?, pkg: Path?): TemplateCatalog.Entry {
+        if (pkg != null) return install(pkg)
+        val scratch = KFiles.tempDirectory() / ("tpl-" + Uuids.random() + TemplateCatalog.EXT)
+        try {
+            fs.write(scratch) { writeUtf8(requireNotNull(text)) }
+            return install(scratch)
+        } finally { fs.delete(scratch) }
     }
 
     suspend fun install(generated: AiTemplateSpec.Generated): TemplateCatalog.Entry {

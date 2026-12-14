@@ -440,7 +440,7 @@ internal class WindowWorkspace(
         busy = true
         var owned: LiteOpen.Opened? = null
         val source = url.path?.toPath()
-        importing = source?.takeIf { it.isFixedPageSource() }?.name
+        importing = source?.takeIf { it.isNoteSource() }?.name
         var published = false
         try {
             val pane = focused
@@ -454,7 +454,8 @@ internal class WindowWorkspace(
             when {
                 path == null -> pane.say(text(when {
                     source?.isWord() == true -> "import_word_failed"
-                    source?.isFixedPageSource() == true -> "import_pdf_failed"
+                    source?.isMarkdown() == true -> "import_markdown_failed"
+                    source?.isNoteSource() == true -> "import_pdf_failed"
                     else -> "open_corrupt"
                 }))
                 existing != null -> focus(existing)

@@ -1,5 +1,6 @@
 package com.xnotes.storage.lite
 
+import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.model.Document
 import com.xnotes.edit.PageOps
 import com.xnotes.kio.fileIdentity
@@ -66,14 +67,15 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         require(generateSequence(fs.canonicalize(privateDir)) { it.parent }.none { it == docs })
     }
 
-    fun create(directory: Path, baseName: String, kind: LiteKind): LiteOpen =
-        create(directory, baseName, kind, pdf = null)
+    fun create(directory: Path, baseName: String, kind: LiteKind, background: CanvasBackground? = null): LiteOpen =
+        create(directory, baseName, kind, pdf = null, background = background)
 
     /** Snapshot the bundled and current top-level imported templates. Call on an IO thread. */
     fun templates(): TemplateCatalog = TemplateCatalog(bundled + TemplateCatalog.imported(documents))
 
-    fun create(directory: Path, baseName: String, setup: LiteNoteSetup): LiteOpen =
-        create(directory, baseName, LiteKind.NOTE, pdf = null, setup = setup)
+    /** [fill] puts the new note's first content in, before anything is written. */
+    fun create(directory: Path, baseName: String, setup: LiteNoteSetup, fill: (Document) -> Unit = {}): LiteOpen =
+        create(directory, baseName, LiteKind.NOTE, pdf = null, setup = setup, fill = fill)
 
     /** Imports the selected PDF into a self-contained, editable note. Call on an IO thread. */
     fun importPdf(directory: Path, baseName: String, pdf: Path): LiteOpen =
@@ -111,10 +113,11 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         }
     }
 
-    private fun create(directory: Path, baseName: String, kind: LiteKind, pdf: Path?, setup: LiteNoteSetup? = null): LiteOpen = opening {
+    private fun create(directory: Path, baseName: String, kind: LiteKind, pdf: Path?, setup: LiteNoteSetup? = null,
+                       background: CanvasBackground? = null, fill: (Document) -> Unit = {}): LiteOpen = opening {
         require(directory == documents || inDocuments(directory))
         openWithAssets { assets ->
-            createLiteDocument(this, fs, codec, documents, directory, baseName, kind, pdf, setup, assets, ::inDocuments)
+            createLiteDocument(this, fs, codec, documents, directory, baseName, kind, pdf, setup, background, fill, assets, ::inDocuments)
         }
     }
 

@@ -33,7 +33,16 @@ internal class TextKeyboard(private val surface: TextSurface) : UIView(frame = C
     private val count get() = input?.utf16Length() ?: 0
     private var observer: WeakReference<UITextInputDelegateProtocol>? = null
     private val words by lazy { UITextInputStringTokenizer(this) }
-    private val menu = UIEditMenuInteraction(null)
+    private val menuItems = object : platform.darwin.NSObject(), UIEditMenuInteractionDelegateProtocol {
+        override fun editMenuInteraction(interaction: UIEditMenuInteraction, menuForConfiguration: UIEditMenuConfiguration, suggestedActions: List<*>): UIMenu {
+            val extra = if (surface.target?.page == true && input != null && UIPasteboard.generalPasteboard.hasStrings) listOf(
+                UIAction.actionWithTitle(text("paste_markdown"), null, null) { surface.pasteRich(markdown = true) },
+                UIAction.actionWithTitle(text("paste_code"), null, null) { surface.pasteRich(markdown = false) },
+            ) else emptyList()
+            return UIMenu.menuWithChildren(suggestedActions + extra)
+        }
+    }
+    private val menu = UIEditMenuInteraction(menuItems)
     private var markStyle: Map<Any?, *>? = null
     private var touch: UITouch? = null
     private var down = Pt.ZERO

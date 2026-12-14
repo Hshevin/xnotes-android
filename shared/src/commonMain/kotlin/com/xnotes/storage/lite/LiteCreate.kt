@@ -1,5 +1,6 @@
 package com.xnotes.storage.lite
 
+import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.enableReferenceAnchors
@@ -17,7 +18,8 @@ internal expect fun linkNewFile(stage: Path, target: Path): Boolean
 
 internal fun createLiteDocument(
     store: LiteStore, fs: FileSystem, codec: LiteCodec, documents: Path, directory: Path,
-    baseName: String, kind: LiteKind, pdf: Path?, setup: LiteNoteSetup?, assets: Path, inDocuments: (Path) -> Boolean,
+    baseName: String, kind: LiteKind, pdf: Path?, setup: LiteNoteSetup?,
+    background: CanvasBackground?, fill: (Document) -> Unit, assets: Path, inDocuments: (Path) -> Boolean,
 ): LiteSession {
     require(baseName.isNotBlank() && !baseName.startsWith('.') && baseName.none { it == '/' || it == '\\' || it.isISOControl() })
     require(fs.metadata(directory).isDirectory)
@@ -37,12 +39,12 @@ internal fun createLiteDocument(
             LiteKind.NOTE -> LiteBody.Note(when {
                 setup != null -> {
                     val templates = store.templates()
-                    setup.newDocument { doc, key -> require(templates.embed(doc, key, assets)) }
+                    setup.newDocument(fill) { doc, key -> require(templates.embed(doc, key, assets)) }
                 }
                 imported != null -> importLitePdf(imported).apply { enableReferenceAnchors() }
                 else -> Document.blank().apply { enableReferenceAnchors() }
             })
-            LiteKind.CANVAS -> LiteBody.Canvas(InfiniteDocument())
+            LiteKind.CANVAS -> LiteBody.Canvas(InfiniteDocument().also { doc -> background?.let { doc.background = it } })
         }
         val decoded = codec.decoded(body)
         codec.write(body, stage)

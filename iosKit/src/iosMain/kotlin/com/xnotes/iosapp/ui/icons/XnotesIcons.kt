@@ -357,4 +357,17 @@ internal object XnotesIcons {
         roundRect(12.0, 13.0, 10.0, 7.0, 2.0),
     )
     val tabs = icon(roundRect(2.0, 4.0, 20.0, 16.0, 2.0), "M2 9h20", "M9 4v5")
+    val eyedropper = icon(
+        "m2 22 1-1h3l9-9",
+        "M3 21v-3l9-9",
+        "M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z",
+    )
+    val sticker = icon(
+        "M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5Z", "M15 3v4a2 2 0 0 0 2 2h4",
+        "M8 13h.01", "M16 13h.01", "M10 16s.8 1 2 1c1.3 0 2-1 2-1",
+    )
+    val camera = icon(
+        "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z",
+        circle(12.0, 13.0, 3.0),
+    )
 }

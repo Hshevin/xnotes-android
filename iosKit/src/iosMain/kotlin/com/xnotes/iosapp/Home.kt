@@ -201,6 +201,7 @@ private fun DocumentsHome(sceneId: String) {
                 }
             }
             ColorTransferOverlay(window.colors)
+            EyedropperOverlay(palette)
         }
     }
 }

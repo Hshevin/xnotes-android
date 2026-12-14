@@ -34,6 +34,7 @@ import com.xnotes.iosapp.ActiveDocuments
 import com.xnotes.iosapp.importBatch
 import com.xnotes.iosapp.importFixedPage
 import com.xnotes.iosapp.importStem
+import com.xnotes.iosapp.isMarkdown
 import com.xnotes.iosapp.isWord
 import com.xnotes.iosapp.store
 import com.xnotes.iosapp.text
@@ -360,7 +361,7 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
             if (source == null) BatchImport(state, creator, picked)
             else if (creator.busy) ImportDialog(text("import_title"), listOf(source.name))
             else NameDialog(
-                title = text(if (source.isWord()) "import_word" else "import_pdf"),
+                title = text(if (source.isWord()) "import_word" else if (source.isMarkdown()) "import_markdown" else "import_pdf"),
                 initial = source.importStem(),
                 confirm = text("import_title"),
                 placeholder = text("note_name_hint"),
@@ -379,7 +380,7 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
                         try {
                             withContext(Dispatchers.Default) { owned = store.importFixedPage(picked.folder, name, source) }
                             val opened = owned
-                            if (opened == null) state.say(text(if (source.isWord()) "import_word_failed" else "import_pdf_failed"))
+                            if (opened == null) state.say(text(if (source.isWord()) "import_word_failed" else if (source.isMarkdown()) "import_markdown_failed" else "import_pdf_failed"))
                             else {
                                 state.revision++
                                 ActiveDocuments.notifyChange()
@@ -450,7 +451,7 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
             scope.launch {
                 var owned: LiteOpen.Opened? = null
                 try {
-                    owned = withContext(Dispatchers.Default) { store.create(folder, name.ifBlank { nextNoteName(folder) }, LiteKind.CANVAS) } as? LiteOpen.Opened
+                    owned = withContext(Dispatchers.Default) { store.create(folder, name.ifBlank { nextNoteName(folder) }, LiteKind.CANVAS, state.prefs.newCanvas) } as? LiteOpen.Opened
                     val made = owned
                     if (made == null) creator.error = text("create_failed")
                     else { creator.naming = null; state.revision++; if (created(made)) owned = null }

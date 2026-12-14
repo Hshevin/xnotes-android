@@ -339,12 +339,12 @@ internal class EditorAudio(private val editor: InkEditor) : RecordOwner, AudioOw
         }
     }
 
-    private fun openAppSettings() {
-        val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return
-        UIApplication.sharedApplication.openURL(url, emptyMap<Any?, Any?>(), null)
-    }
-
     private companion object {
         const val INK_TAP_PT = 14.0
     }
+}
+
+internal fun openAppSettings() {
+    val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return
+    UIApplication.sharedApplication.openURL(url, emptyMap<Any?, Any?>(), null)
 }

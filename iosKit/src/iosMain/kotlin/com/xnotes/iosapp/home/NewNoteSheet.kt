@@ -61,6 +61,7 @@ import com.xnotes.core.template.TemplateKind
 import com.xnotes.core.template.TemplateParam
 import com.xnotes.iosapp.bitmap
 import com.xnotes.iosapp.previewNotePage
+import com.xnotes.iosapp.IosImageInserter
 import com.xnotes.iosapp.store
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
@@ -172,9 +173,14 @@ internal fun NewNoteDialog(
     var customH by remember { mutableStateOf(mmText(preferred.customHeightMm)) }
     val pageTweaks = remember { HashMap<String, TemplateSettings>() }
     val coverTweaks = remember { HashMap<String, PageStyle>() }
-    var style by remember { mutableStateOf(PageStyle(template = "lines")) }
+    var style by remember { mutableStateOf(state.prefs.newNoteStyle.takeUnless(PageStyle::isEmpty) ?: PageStyle(template = "lines")) }
     var coverOn by remember { mutableStateOf(false) }
     var coverStyle by remember { mutableStateOf(PageStyle()) }
+    // A default template since taken out of the library leaves plain paper.
+    LaunchedEffect(pages) {
+        val key = style.template
+        if (pages.isNotEmpty() && key != null && key != PageTemplates.NONE && pages.none { it.key == key }) style = PageStyle(pageColor = style.pageColor, template = PageTemplates.NONE)
+    }
     LaunchedEffect(covers) {
         if (!coverOn && coverStyle.template == null) coverStyle = PageStyle(template = covers.firstOrNull()?.key)
     }
@@ -262,6 +268,22 @@ internal fun NewNoteDialog(
                     runCatching { KFiles.system.delete(copy) }
                     importing = false
                 }
+            }
+        }
+    }
+
+    fun templateFromPicture(controller: UIViewController) {
+        if (busy || importing) return
+        val kind = if (face == NoteFace.COVER) TemplateKind.COVER else TemplateKind.PAGE
+        IosImageInserter.presentPhotoPicker(controller) { bytes ->
+            if (bytes == null) { localNotice = text("import_template_failed"); return@presentPhotoPicker }
+            importing = true
+            scope.launch {
+                try {
+                    selectImported(withContext(Dispatchers.Default) { library.fromPicture(bytes, kind, text("template_from_picture")) })
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { localNotice = text("import_template_failed") }
+                finally { importing = false }
             }
         }
     }
@@ -389,7 +411,7 @@ internal fun NewNoteDialog(
                         Box(Modifier.width(HomeSize.hairline).fillMaxHeight().background(p.border))
 
                         Column(Modifier.weight(1f).fillMaxHeight()) {
-                            GalleryBar(face, tag, tags, onFace = { face = it }, onTag = { tag = it }, onImport = ::importTemplate,
+                            GalleryBar(face, tag, tags, onFace = { face = it }, onTag = { tag = it }, onImport = ::importTemplate, onPicture = ::templateFromPicture,
                             onGenerate = ::generateTemplate, onCopy = ::copyGuide)
                             TemplateGalleryGrid(
                                 face = face, pageMm = pageMm, style = style, coverStyle = coverStyle,
@@ -441,7 +463,7 @@ internal fun NewNoteDialog(
                                 )
                             }
                         }
-                        GalleryBar(face, tag, tags, onFace = { face = it }, onTag = { tag = it }, onImport = ::importTemplate,
+                        GalleryBar(face, tag, tags, onFace = { face = it }, onTag = { tag = it }, onImport = ::importTemplate, onPicture = ::templateFromPicture,
                             onGenerate = ::generateTemplate, onCopy = ::copyGuide)
                         TemplateGalleryGrid(
                             face = face, pageMm = pageMm, style = style, coverStyle = coverStyle,
@@ -772,6 +794,7 @@ private fun GalleryBar(
     onFace: (NoteFace) -> Unit,
     onTag: (String?) -> Unit,
     onImport: (UIViewController) -> Unit,
+    onPicture: (UIViewController) -> Unit,
     onGenerate: () -> Unit,
     onCopy: () -> Unit,
 ) {
@@ -831,6 +854,7 @@ private fun GalleryBar(
                 if (add) HomeMenu({ add = false }, width = 284.dp) {
                     MenuRow(text("ai_make_template"), XnotesIcons.ai) { add = false; onGenerate() }
                     MenuRow(text("import_template"), XnotesIcons.importDoc) { add = false; onImport(controller) }
+                    MenuRow(text(if (face == NoteFace.COVER) "cover_from_image" else "page_from_image"), XnotesIcons.image) { add = false; onPicture(controller) }
                     MenuRow(text("ai_template_guide"), XnotesIcons.copy) { add = false; onCopy() }
                 }
             }

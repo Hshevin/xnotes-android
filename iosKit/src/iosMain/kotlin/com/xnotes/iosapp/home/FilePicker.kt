@@ -18,7 +18,8 @@ internal class FilePicker {
 
     fun pickPages(from: UIViewController, pdfOnly: Boolean = false, done: (List<Path>) -> Unit) {
         val word = UTType.typeWithIdentifier("org.openxmlformats.wordprocessingml.document")
-        pick(from, listOfNotNull(UTTypePDF, word.takeUnless { pdfOnly }), several = !pdfOnly, done)
+        val markdown = UTType.typeWithFilenameExtension("md")
+        pick(from, if (pdfOnly) listOf(UTTypePDF) else listOfNotNull(UTTypePDF, word, markdown), several = !pdfOnly, done)
     }
 
     /** [done] gets what was picked, and is not called when nothing was. */

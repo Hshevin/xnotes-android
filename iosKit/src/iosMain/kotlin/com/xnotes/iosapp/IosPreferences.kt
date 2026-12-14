@@ -4,8 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.xnotes.core.tools.InkPalette
+import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
+import com.xnotes.core.model.PageStyle
 import com.xnotes.core.model.PageSizeChoice
 import com.xnotes.core.tools.ToolbarEntry
 import com.xnotes.core.tools.ToolbarItem
@@ -118,6 +120,11 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
     var zoomLockPan by choice("editor.zoomLockPan", "single", LOCK_PANS)
     var noteNameTemplate by keep("note.nameTemplate", NameTemplate.DEFAULT, { stringForKey(it) }) { key, v -> setObject(v, key) }
     var newPage by keep("note.newPage", PageSizeChoice(PageSize.A4), { key -> dictionaryForKey(key)?.let(::readPage) }) { key, v -> setObject(writePage(v), key) }
+    /** The paper a new note starts on, empty until a note's own is made the default. */
+    var newNoteStyle by keep("note.newStyle", PageStyle(), { NewDocumentDefaults.style(dictionaryForKey(it)) }) { key, v -> setObject(NewDocumentDefaults.write(v), key) }
+    var newCanvas by keep<CanvasBackground?>("canvas.new", null, { NewDocumentDefaults.canvas(dictionaryForKey(it)) }) { key, v ->
+        if (v == null) removeObjectForKey(key) else setObject(NewDocumentDefaults.write(v), key)
+    }
     var hidePageBorders by flag("note.hidePageBorders", false)
     var pdfHeadingBookmarks by flag("note.pdfHeadingBookmarks", true)
     /** Where home starts: "top", "last" or "shelves". */

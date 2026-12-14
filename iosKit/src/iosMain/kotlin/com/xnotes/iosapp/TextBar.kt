@@ -180,7 +180,7 @@ private fun TextColorPopup(editor: InkEditor, chosen: Rgba?, shown: Rgba, none: 
     Popup(remember(edge) { BelowAnchor(edge, above = true) }, onDismissRequest = dismiss, properties = PopupProperties(focusable = false)) {
         Column(Modifier.width(320.dp).clip(shape).background(palette.menu).border(MenuSize.hairline, palette.border, shape).padding(horizontal = Space.s16, vertical = Space.s8)) {
             if (none != null) CompositionLocalProvider(LocalPanelPalette provides palette) { PanelChip(text(none), chosen == null) { dismiss(); onPick(null) } }
-            ColorPicker(shown, editor.dark, palette, TextStyle(color = palette.text, fontSize = TextSize.bodyLarge)) { color, settled ->
+            ColorPicker(shown, editor.dark, palette, TextStyle(color = palette.text, fontSize = TextSize.bodyLarge), hide = dismiss) { color, settled ->
                 if (settled) onPick(color)
             }
         }

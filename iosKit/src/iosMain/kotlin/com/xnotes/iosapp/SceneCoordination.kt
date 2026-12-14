@@ -209,11 +209,11 @@ object SceneUrlOpener {
         try {
             val source = rawPath.toPath()
             val canonical = KFiles.system.canonicalizeOrNull(source) ?: source
-            if (!source.isFixedPageSource() && canonical.toString().startsWith("$normalizedRoot/") && "/.xnote/" !in canonical.toString()) {
+            if (!source.isNoteSource() && canonical.toString().startsWith("$normalizedRoot/") && "/.xnote/" !in canonical.toString()) {
                 val relative = canonical.toString().removePrefix("$normalizedRoot/")
                 return (root / relative) to null
             }
-            if (source.isFixedPageSource()) {
+            if (source.isNoteSource()) {
                 val opened = storage.importCoordinated(url, source, targetDir)
                 return opened?.session?.path to opened
             }

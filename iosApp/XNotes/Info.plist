@@ -15,6 +15,7 @@
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>XNotes uses the microphone to record audio notes alongside your handwriting.</string>
+    <key>NSCameraUsageDescription</key><string>XNotes uses the camera to put a photo straight into your note.</string>
     <key>UILaunchScreen</key><dict/>
     <key>CFBundleDocumentTypes</key>
     <array>
@@ -44,6 +45,13 @@
             <array><string>org.openxmlformats.wordprocessingml.document</string></array>
         </dict>
         <dict>
+            <key>CFBundleTypeName</key><string>Markdown Text</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>net.daringfireball.markdown</string></array>
+        </dict>
+        <dict>
             <key>CFBundleTypeName</key><string>PDF Document</string>
             <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Alternate</string>
@@ -51,6 +59,19 @@
             <array>
                 <string>com.adobe.pdf</string>
             </array>
+        </dict>
+    </array>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>net.daringfireball.markdown</string>
+            <key>UTTypeDescription</key><string>Markdown Text</string>
+            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>md</string><string>markdown</string></array>
+                <key>public.mime-type</key><array><string>text/markdown</string><string>text/x-markdown</string></array>
+            </dict>
         </dict>
     </array>
     <key>UTExportedTypeDeclarations</key>

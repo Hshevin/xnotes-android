@@ -25,6 +25,7 @@ import com.xnotes.core.history.Command
 import com.xnotes.core.model.*
 import com.xnotes.core.text.*
 import com.xnotes.edit.FlowFormat
+import com.xnotes.edit.FlowPaste
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.theme.MenuSize
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
@@ -274,6 +275,27 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
             format.change()?.let(current::committed)
             input.typingStyle = format.typingStyle
             format.caret?.let { input.selection = FlowRange.caret(it) }
+            changed()
+        }
+    }
+
+    /** Pastes the clipboard's words read as markdown, or as a code block in the language last used. */
+    fun pasteRich(markdown: Boolean) {
+        val words = UIPasteboard.generalPasteboard.string?.takeIf(String::isNotEmpty) ?: return
+        val current = target as? PageText ?: return
+        if (!current.writable()) return
+        settle()
+        current.breakTyping()
+        view.externalChange(true) {
+            val size = look?.style?.sizePt
+            val selection = current.input.selection
+            val paras = if (markdown) FlowPaste.markdown(current.flow, words, size, editor.tools.tableDefaults.style, editor.tools.ink(editor.dark),
+                FlowLayout(CgTextMeasurer, CgTextMeasurer.math), current.width(selection.end))
+            else FlowPaste.code(words, editor.tools.codeLanguage.takeIf { it != "plain" }.orEmpty(), size)
+            val done = FlowPaste.insert(current.flow, selection, paras) ?: return@externalChange
+            current.input.selection = FlowRange.caret(done.caret)
+            current.input.typingStyle = null
+            current.committed(done.command)
             changed()
         }
     }
