@@ -76,6 +76,15 @@ class IosDocumentIndex(
         try { read(it)?.documentId == documentId } catch (_: Exception) { false }
     }?.toPath()
 
+    /** Unlike reference resolution, don't offer stale associations for unreadable files. */
+    fun duplicates(path: Path): List<Path> {
+        val id = runCatching { read(path.toString())?.documentId }.getOrNull() ?: return emptyList()
+        return locations(id).mapNotNull { location ->
+            val other = location.toPath()
+            other.takeIf { it != path && runCatching { read(location)?.documentId == id }.getOrDefault(false) }
+        }
+    }
+
     fun invalidate() = lock.locked {
         entries.clear()
         dirty = true

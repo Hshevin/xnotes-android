@@ -36,6 +36,26 @@ class IosDocumentIndexTest {
     }
     @AfterTest fun clean() = fs.deleteRecursively(root)
 
+    @Test fun duplicatesExcludeSelfRemovedUnreadableAndRekeyedFiles() {
+        val index = IosDocumentIndex(fs, docs, cache)
+        val copy = docs / "Other" / "Book.xnote"
+        fs.createDirectories(copy.parent!!)
+        fs.copy(file, copy)
+        val third = docs / "Third.xnote"
+        fs.copy(file, third)
+        assertEquals(listOf(copy, third), index.duplicates(file))
+        fs.write(third) { writeUtf8("not a bundle") }
+        assertEquals(listOf(copy), index.duplicates(file))
+        fs.delete(third)
+        assertEquals(listOf(file), index.duplicates(copy))
+        val store = LiteStore(fs, docs, root / "private", FakeImageCodec(), FakeTextMeasurer())
+        assertTrue(store.makeIndependent(copy))
+        assertTrue(index.duplicates(file).isEmpty())
+        assertTrue(index.duplicates(copy).isEmpty())
+        fs.delete(file)
+        assertTrue(index.duplicates(file).isEmpty())
+    }
+
     @Test fun cacheSurvivesReopenAndTracksMovesTrashAndIdentityChanges() {
         var opens = 0
         val counting = object : ForwardingFileSystem(fs) {

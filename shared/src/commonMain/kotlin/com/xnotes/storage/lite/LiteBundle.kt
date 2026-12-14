@@ -21,6 +21,7 @@ import okio.buffer
 import okio.use
 
 internal class FutureVersion : Exception()
+internal class MissingPdf : Exception()
 
 internal sealed class LiteBody {
     abstract val documentId: String
@@ -65,6 +66,51 @@ internal class LiteCodec(private val fs: FileSystem, private val images: ImageCo
     private val notes = DocumentCodec(images, text)
     private val canvases = CanvasCodec(images, text)
 
+    fun inkCopy(file: Path, assets: Path): Document {
+        checkVersions(file)
+        return fs.source(file).use { notes.readInkCopy(it, assets.asAssetFile()) }
+    }
+
+    fun missingPdf(file: Path): BundleIdentity? {
+        checkVersions(file)
+        val identity = BundleHeader.read(file.asAssetFile()).identity?.takeIf { it.externalPdf } ?: return null
+        bundleDirectory(file.asAssetFile()).use(::checkExternalPdf)
+        return identity
+    }
+
+    // The writer puts both flags before the pages. Don't scan every ink sample just to offer recovery.
+    private fun checkExternalPdf(directory: BundleDirectory) {
+        require(directory.entry(BundlePdf.ENTRY) == null)
+        directory.entries.single { it.name == "manifest.json" }.open().use { input ->
+            val reader = JsonPull(jsonChars(input, strict = true), strict = true)
+            var note = false
+            var hasPdf = false
+            reader.beginObject()
+            while (!(note && hasPdf) && reader.hasNext()) {
+                when (reader.nextName()) {
+                    "format" -> note = reader.nextString() == DocumentCodec.FORMAT
+                    "has_pdf" -> hasPdf = reader.nextBoolean()
+                    else -> reader.skipValue()
+                }
+            }
+            require(note && hasPdf)
+        }
+    }
+
+    /** Check the retained payloads by their directory records, without reinflating large assets. */
+    fun verifyRewrite(source: Path, stage: Path, expected: BundleIdentity, addedPdfSize: Long? = null) {
+        val header = BundleHeader.read(stage.asAssetFile())
+        require(header.identity == expected)
+        val edited = mutableSetOf(BundleIdentity.ENTRY)
+        if (addedPdfSize != null) edited.add(BundlePdf.ENTRY)
+        else if (header.anchors != null) edited.addAll(listOf(AnchorMetadata.ENTRY, "manifest.json"))
+        fun retained(file: Path) = bundleDirectory(file.asAssetFile()).use { directory ->
+            if (file == stage && addedPdfSize != null) require(directory.entry(BundlePdf.ENTRY)?.size == addedPdfSize)
+            directory.entries.filterNot { it.name in edited }.associate { it.name to (it.size to it.crc) }
+        }
+        require(retained(source) == retained(stage))
+    }
+
     /** Transient reads own their extracted files and never populate the editor's PDF cache. */
     fun readSource(file: Path, header: BundleHeader, assets: Path, resolve: (String) -> Path, checkActive: () -> Unit): Document {
         checkVersions(file)
@@ -89,8 +135,11 @@ internal class LiteCodec(private val fs: FileSystem, private val images: ImageCo
         val dir = assets.asAssetFile()
         val body = when (kind) {
             LiteKind.NOTE -> {
-                require(!identity.externalPdf)
                 bundleDirectory(file.asAssetFile()).use { directory ->
+                    if (identity.externalPdf) {
+                        checkExternalPdf(directory)
+                        throw MissingPdf()
+                    }
                     val pdf = directory.entry(BundlePdf.ENTRY)
                     val note = if (pdf != null) {
                         notes.readNote(directory, dir) { input ->
@@ -226,7 +275,7 @@ internal class LiteCodec(private val fs: FileSystem, private val images: ImageCo
         }
     }
 
-    private fun checkVersions(file: Path) {
+    fun checkVersions(file: Path) {
         val versions = mapOf("manifest.json" to DocumentCodec.VERSION, BundleIdentity.ENTRY to 2,
             AnchorMetadata.ENTRY to 1, MapJson.ENTRY to MapJson.VERSION)
         fun checkVersion(input: Source, max: Int) {

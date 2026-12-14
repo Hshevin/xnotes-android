@@ -2,6 +2,7 @@ package com.xnotes.storage.lite
 
 import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.model.Document
+import com.xnotes.core.model.enableReferenceAnchors
 import com.xnotes.edit.PageOps
 import com.xnotes.kio.fileIdentity
 import com.xnotes.core.pal.ImageCodec
@@ -14,12 +15,18 @@ import com.xnotes.core.util.CoreLock
 import com.xnotes.core.util.locked
 import com.xnotes.format.BundleAnchors
 import com.xnotes.format.BundleHeader
+import com.xnotes.format.BundleIdentity
 import com.xnotes.map.source.SourceCatalog
 import com.xnotes.format.BundleMigration
+import com.xnotes.format.BundlePdf
 import com.xnotes.kio.Uuids
+import com.xnotes.kio.atomicWrite
+import com.xnotes.storage.library.LibraryFiles
+import com.xnotes.storage.library.validName
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import kotlin.coroutines.cancellation.CancellationException
 
 enum class LiteKind(internal val extension: String) {
     NOTE(DocumentKind.NOTE.extension), CANVAS(DocumentKind.CANVAS.extension);
@@ -29,7 +36,9 @@ enum class LiteKind(internal val extension: String) {
     }
 }
 
-enum class LiteRefusal { NOT_FOUND, UNSUPPORTED_KIND, FUTURE_VERSION, CORRUPT, PDF_UNREADABLE }
+enum class LiteRefusal { NOT_FOUND, UNSUPPORTED_KIND, FUTURE_VERSION, CORRUPT, PDF_UNREADABLE, MISSING_PDF }
+enum class LiteRelink { RELINKED, MISMATCH, FAILED }
+class LiteInkCopy(val path: Path, val omitted: Int)
 
 sealed interface LiteOpen {
     data class Opened(val session: LiteSession) : LiteOpen
@@ -57,6 +66,7 @@ private val recoveryLock = CoreLock()
 class LiteStore(private val fs: FileSystem, private val documents: Path, private val privateDir: Path,
                 imageCodec: ImageCodec, textMeasurer: TextMeasurer, bundledTemplates: Path? = bundledTemplateDirectory()) {
     private val codec = LiteCodec(fs, imageCodec, textMeasurer)
+    private val originals = LiteOriginals(fs, documents)
     private val recoveries = LiteRecoveryFiles(fs, privateDir / "recoveries", documents)
     private val bundled by lazy { bundledTemplates?.let(TemplateCatalog::bundled).orEmpty() }
 
@@ -197,6 +207,104 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         }
     }
 
+    private fun repairSource(path: Path, kind: LiteKind? = null): Stamp {
+        require(inDocuments(path) && fs.metadata(path).isRegularFile)
+        val actual = requireNotNull(LiteKind.of(path))
+        require(kind == null || kind == actual)
+        return requireNotNull(fileStamp(path))
+    }
+
+    fun missingPdfId(path: Path): String? = try {
+        val base = repairSource(path, LiteKind.NOTE)
+        codec.missingPdf(path)?.pdfResource.also { checkSource(path, base) }
+    } catch (_: Exception) { null }
+
+    fun findOriginalPdf(id: String, checkActive: () -> Unit = {}): Path? = originals.find(id, checkActive)
+
+    /** Keep the recovery index stable through the final stamp check and atomic replacement. */
+    private fun replaceBundle(path: Path, base: Stamp, id: String, stage: Path, checkActive: () -> Unit = {}) {
+        val ready = requireNotNull(fileStamp(stage))
+        coordinateLiteWrite(path) {
+            checkActive()
+            withRecoveryIndex { pending ->
+                val files = LibraryFiles(fs, documents)
+                require(pending.none { it.documentId == id || files.withinEntry(it.original, path) })
+                check(fileStamp(stage) == ready)
+                checkSource(path, base)
+                fs.atomicMove(stage, path)
+                ready
+            }
+        }
+    }
+
+    /** Only the verified private snapshot is embedded, even if the picker URL changes during the rewrite. */
+    fun relinkPdf(path: Path, source: Path, checkActive: () -> Unit = {}): LiteRelink {
+        try {
+            checkActive()
+            val base = repairSource(path, LiteKind.NOTE)
+            val identity = codec.missingPdf(path) ?: return LiteRelink.FAILED
+            val id = requireNotNull(identity.pdfResource)
+            val scratch = assets()
+            try {
+                val pdf = scratch / "original.pdf"
+                if (!originals.snapshot(source, id, pdf, checkActive)) return LiteRelink.MISMATCH
+                val verified = requireNotNull(fileStamp(pdf))
+                val stage = scratch / path.name
+                atomicWrite(fs, stage) { sink ->
+                    BundlePdf.write(path.asAssetFile(), sink, identity, pdf.asAssetFile(), external = false) {
+                        checkActive()
+                        false
+                    }
+                }
+                check(fileStamp(pdf) == verified)
+                codec.verifyRewrite(path, stage, BundleIdentity(identity.documentId, id), verified.size)
+                replaceBundle(path, base, identity.documentId, stage, checkActive)
+                return LiteRelink.RELINKED
+            } finally { release(scratch) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return LiteRelink.FAILED
+        }
+    }
+
+    fun inkCopy(path: Path, baseName: String): LiteInkCopy? = try {
+        val base = repairSource(path, LiteKind.NOTE)
+        require(validName(baseName))
+        val directory = requireNotNull(path.parent)
+        val scratch = assets()
+        try {
+            val note = codec.inkCopy(path, scratch)
+            if (!note.hasReferenceAnchors) note.enableReferenceAnchors()
+            val stage = scratch / "ink.xnote"
+            codec.write(LiteBody.Note(note), stage)
+            val taken = fs.list(directory).mapTo(hashSetOf()) { it.name.lowercase() }
+            var number = 1
+            val (copy, _) = publishNewLiteFile(fs, stage, directory, { inDocuments(path) && fileStamp(path) == base }) {
+                var name: String
+                do {
+                    name = if (number == 1) "$baseName.xnote" else "$baseName ($number).xnote"
+                    number++
+                } while (!taken.add(name.lowercase()))
+                name
+            }
+            LiteInkCopy(copy, note.omittedOnCopy)
+        } finally { release(scratch) }
+    } catch (_: Exception) { null }
+
+    fun makeIndependent(path: Path): Boolean = try {
+        val base = repairSource(path)
+        codec.checkVersions(path)
+        val old = requireNotNull(BundleHeader.read(path.asAssetFile()).identity)
+        val copy = BundleMigration.prepare(path.asAssetFile(), privateDir.asAssetFile(), copy = true)
+        val stage = copy.file.assetPath()
+        try {
+            codec.verifyRewrite(path, stage, copy.identity)
+            replaceBundle(path, base, old.documentId, stage)
+            true
+        } finally { fs.delete(stage) }
+    } catch (_: Exception) { false }
+
     /** Called after confirmation. Existing sessions must reopen the note after a successful upgrade. */
     fun enablePageIds(path: Path): Boolean = try {
         require(inDocuments(path) && LiteKind.of(path) == LiteKind.NOTE)
@@ -251,6 +359,8 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
 
     private inline fun opening(block: () -> LiteOpen): LiteOpen = try {
         block()
+    } catch (_: MissingPdf) {
+        LiteOpen.Refused(LiteRefusal.MISSING_PDF)
     } catch (_: UnreadablePdf) {
         LiteOpen.Refused(LiteRefusal.PDF_UNREADABLE)
     } catch (_: FutureVersion) {
