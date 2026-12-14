@@ -3573,6 +3573,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
         if(noteOpen && !canvasOpen && !noteTransactionsPending(state.document)) saveViewState(includePendingRestore=true)
         settingsRepo.save(settings)
+        if(pane==Pane.PRIMARY) {
+            tabsOrNull?.persist()
+        }
         secondary?.persistPresentationSettings()
     }
 
@@ -4849,38 +4852,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         publishedBackgroundRevision=state.backgroundRevision;refreshContent();view.requestRender()
     }
 
-    internal fun readSplitArrangement(uri:String?):SplitArrangementRead {
-        val store=SplitArrangementStore(appContext.filesDir)
-        if(uri==null) return store.readRecent()
-        val document=android.net.Uri.parse(uri)
-        if(document.scheme!="content") return store.readManaged(uri)
-        return try {
-            appContext.contentResolver.openInputStream(document)?.use {SplitOpenCodec.read(it)}
-                ?.let {SplitArrangementRead.Ready(it)} ?: SplitArrangementRead.Invalid
-        } catch(_:Exception) {SplitArrangementRead.Invalid}
-    }
-
-    internal suspend fun prepareNativeSplitFile(uri:String?=null,explicitlyDiscarded:Set<OpenDiscard> = emptySet(),
-        stillCurrent:()->Boolean={true},guardOwners:suspend (List<Editor>,()->Boolean)->Set<OpenDiscard>?={_,_->emptySet()}):PreparedNativeSplitOpen? {
-        val read=withContext(Dispatchers.IO) {readSplitArrangement(uri)}
-        if(!stillCurrent()) return null
-        val entry=(read as? SplitArrangementRead.Ready)?.request ?: return null
-        return when(entry) {
-            is SplitOpenRequest.Native->prepareNativeSplitRequest(entry.request,explicitlyDiscarded,stillCurrent,guardOwners)
-            SplitOpenRequest.LegacyMapSplit->{message=appContext.getString(R.string.legacy_map_unsupported);null}
-        }
-    }
-    internal suspend fun prepareNativeSplitRequest(request:NativeSplitOpenRequest,explicitlyDiscarded:Set<OpenDiscard> = emptySet(),stillCurrent:()->Boolean={true},
-        guardOwners:suspend (List<Editor>,()->Boolean)->Set<OpenDiscard>?={_,_->emptySet()}):PreparedNativeSplitOpen? {
-        val resolved=try {withContext(Dispatchers.IO) {
-            listOf(request.first,request.second).map {source->
-                source.expectedId?.let {id->source.copy(uri=notebookStorage.registry.resolve(id) ?: source.uri)} ?: source
-            }
-        }} catch(error:java.util.concurrent.CancellationException) {throw error} catch(_:Exception) {null} ?: return null
-        if(!stillCurrent()) return null
-        return prepareNativePairOpen(resolved[0],resolved[1],request.layout,explicitlyDiscarded,stillCurrent,guardOwners)
-    }
-
     private data class DecodedFile(val note: Document?, val canvas: com.xnotes.core.infinite.InfiniteDocument?,
         val complete: Boolean, val byteSize: Long, val assets: java.io.File, val evidence: com.xnotes.format.RecordingBodyEvidence?,
         val savedAssets: SavedAssets? = null)
@@ -4992,8 +4963,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             val sourceName=name ?: withContext(Dispatchers.IO) {queryDisplayName(android.net.Uri.parse(uri))}
             val rejected=when(DocumentKind.ofName(sourceName.orEmpty())) {
                 DocumentKind.MIND_MAP->R.string.legacy_map_unsupported
-                DocumentKind.SPLIT->if(withContext(Dispatchers.IO) {readSplitArrangement(uri)}==SplitArrangementRead.Ready(SplitOpenRequest.LegacyMapSplit))
-                    R.string.legacy_map_unsupported else R.string.native_split_open_failed
                 else->null
             }
             if(!nativeOpenCurrent(request) || !externalFinalProof()) return false
@@ -5507,7 +5476,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
 
     suspend fun tileThumbnail(uri: String, name: String): ImageBitmap? =
-        if (DocumentKind.ofName(name) in listOf(DocumentKind.MIND_MAP,DocumentKind.SPLIT)) {
+        if (DocumentKind.ofName(name) == DocumentKind.MIND_MAP) {
             null
         } else if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) {
             canvasTileThumbnail(uri)
@@ -5550,7 +5519,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun cachedPageThumb(uri: String): ImageBitmap? = synchronized(noteThumbs) { noteThumbs.get(pageThumbKey(uri)) }
 
     suspend fun pageThumbnail(uri: String, name: String): ImageBitmap? {
-        if (DocumentKind.ofName(name) in listOf(DocumentKind.MIND_MAP,DocumentKind.SPLIT))
+        if (DocumentKind.ofName(name) == DocumentKind.MIND_MAP)
             return null
         val generation = thumbnailGeneration
         val key = pageThumbKey(uri)
@@ -5588,7 +5557,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     suspend fun pageStrip(uri: String, name: String, max: Int, heightPx: Int): List<ImageBitmap> {
         val generation = thumbnailGeneration
-        if (DocumentKind.ofName(name) in listOf(DocumentKind.CANVAS, DocumentKind.MIND_MAP, DocumentKind.SPLIT)) return emptyList()
+        if (DocumentKind.ofName(name) in listOf(DocumentKind.CANVAS, DocumentKind.MIND_MAP)) return emptyList()
         return withContext(thumbDispatcher) {
             val doc = runCatching {
                 appContext.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { codec.read(it, pdfDir, imageDir) }
@@ -5779,8 +5748,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             val stamp = stampOf(uri.toString()) ?: return@mapNotNull null
             val name = queryDisplayName(uri) ?: r.name
             when (DocumentKind.ofName(name)) {
-                DocumentKind.MIND_MAP -> return@mapNotNull null
-                DocumentKind.SPLIT -> if ((readSplitArrangement(uri.toString()) as? SplitArrangementRead.Ready)?.request !is SplitOpenRequest.Native) return@mapNotNull null
+                null, DocumentKind.MIND_MAP -> return@mapNotNull null
                 else -> if (r.documentId.isNotBlank() && runCatching { notebookStorage.identity(r.uri)?.documentId != r.documentId }.getOrDefault(true)) return@mapNotNull null
             }
             val parent = parentDocIdOf(uri.toString())
@@ -7438,7 +7406,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val kind = DocumentKind.ofName(entry.name) ?: return null
         val key = documentKey(entry.documentUri)
         docMeta.get(key, entry.modified)?.let { return it }
-        val meta = if (kind == DocumentKind.SPLIT || kind == DocumentKind.MIND_MAP) {
+        val meta = if (kind == DocumentKind.MIND_MAP) {
             com.xnotes.platform.DocMetaStore.Meta(0, false, entry.modified)
         } else if (kind == DocumentKind.CANVAS) {
             val peek = peekFile(entry.documentUri, { canvasCodec.peek(it) }, { canvasCodec.peek(it) }) ?: return null
@@ -7769,7 +7737,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     fun copyFileTo(srcUri:String,out:OutputStream,newIdentity:Boolean=false) {
         val kind=DocumentKind.ofName(queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty())
-        if(kind==DocumentKind.MIND_MAP || kind==DocumentKind.SPLIT) {
+        if(kind==DocumentKind.MIND_MAP) {
             checkNotNull(appContext.contentResolver.openInputStream(android.net.Uri.parse(srcUri))).use {it.copyTo(out)}
             return
         }
@@ -10626,37 +10594,17 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         return json
     }
 
-    private fun nativeRecentRequest():SplitOpenRequest.Native? {
-        val other=secondary ?: return null
-        if(!noteOpen || !other.noteOpen || canvasOpen || other.canvasOpen || missingDocument!=null || other.missingDocument!=null) return null
-        val firstUri=visibleDocumentUri ?: return null;val secondUri=other.visibleDocumentUri ?: return null
-        return SplitOpenRequest.Native(NativeSplitOpenRequest(
-            NativeSplitSource(firstUri,expectedId=visibleDocumentId),NativeSplitSource(secondUri,expectedId=other.visibleDocumentId),
-            NativeSplitOpenLayout(splitRatio,splitSideBySide,splitReversed,focusedPane,readingPositionForPersistence(),other.readingPositionForPersistence())))
+    private fun saveSplitWorkspace() {
+        if (sessionOwner.isCurrent()) splitWorkspace.write(splitSnapshot())
     }
 
-    private fun saveSplitWorkspace(publishRecent:Boolean=true) {
-        if(!sessionOwner.isCurrent()) return
-        val json = splitSnapshot()
-        splitWorkspace.write(json)
-        if(publishRecent && !opening && nativeOpenRequest==null && hostParkingPanes().all {it.sessionOwner.isCurrent()}) {
-            nativeRecentRequest()?.let {request->
-                val ticket=splitRecentWriter.reserve(explicit=false)
-                splitRecentWriter.submit(ticket,request)
-            }
-        }
-    }
-
-    internal fun persistNativeSplitPresentation(publishRecent:Boolean=true) {
+    internal fun persistNativeSplitPresentation() {
         val root=sibling?.takeIf {it.secondary===this} ?: this
-        if(root!==this) {root.persistNativeSplitPresentation(publishRecent);return}
+        if(root!==this) {root.persistNativeSplitPresentation();return}
         if(!inSplit || openPanes.any {it.canvasOpen || it.missingDocument!=null}) return
         for(ed in openPanes) {ed.saveViewState(includePendingRestore=true)}
-        saveSplitWorkspace(publishRecent)
+        saveSplitWorkspace()
     }
-
-    private val splitRecentWriter by lazy {SplitRecentWriter.forFilesDir(appContext.filesDir)}
-    val hasSavedSplit:Boolean get()=splitRecentWriter.state.value.let {it.loaded && (it.read as? SplitArrangementRead.Ready)?.request is SplitOpenRequest.Native}
 
     suspend fun flushSplitDocument(): Boolean {
         if(requiresIndependentSave) return false
@@ -10684,32 +10632,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val currentFirst = position == "right" || position == "bottom"
         splitReversed = (current == Pane.PRIMARY) != currentFirst
         splitRatio = 0.5f
-    }
-
-    suspend fun deleteSplitFile(uri: String): Boolean = withContext(Dispatchers.IO) {
-        runCatching { managedSplitFile(uri).let { it.isFile && it.delete() } }.getOrDefault(false)
-    }
-
-    private val splitDirectory get() = java.io.File(appContext.filesDir, "splits")
-
-    fun storedSplitFiles(): List<java.io.File> = splitDirectory.listFiles()?.filter {
-        it.isFile && it.extension == "xsplit"
-    }?.sortedWith(compareByDescending<java.io.File> { it.lastModified() }.thenBy { it.name }) ?: emptyList()
-
-    private fun managedSplitFile(uri: String): java.io.File {
-        val parsed = android.net.Uri.parse(uri)
-        require(parsed.scheme == "file")
-        val file = java.io.File(requireNotNull(parsed.path)).canonicalFile
-        require(file.parentFile == splitDirectory.canonicalFile && file.extension == "xsplit")
-        return file
-    }
-
-    suspend fun openSplitFile(uri:String?=null,explicitlyDiscarded:Set<OpenDiscard> = emptySet()):Boolean {
-        acceptPresentationIntent()
-        val cap=prepareNativeSplitFile(uri,explicitlyDiscarded) ?: return false
-        return try {
-            cap.commit {cap.current()}.also {if(it) persistNativeSplitPresentation()}
-        } finally {cap.close()}
     }
 
     suspend fun openSingleFromHome(uri:String,name:String?,explicitlyDiscarded:Set<OpenDiscard> = emptySet(),
@@ -10820,21 +10742,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             if(ed.sharedOwner!=null) ed.leaveSharedDocument()
             ed.noteDebounceJob?.cancel();ed.autosaveUri=null;ed.canvasAutosaveUri=null;ed.canvasOpen=false;ed.noteOpen=false
         }
-    }
-
-    suspend fun openSavedSplit(snapshot:org.json.JSONObject?=null):Boolean {
-        if(openPanes.isNotEmpty()) return false
-        acceptPresentationIntent()
-        val cap=if(snapshot==null) prepareNativeSplitFile() else {
-            when(val entry=SplitOpenCodec.parse(snapshot.toString().toByteArray(Charsets.UTF_8),allowLegacyFormat=true)) {
-                is SplitOpenRequest.Native->prepareNativeSplitRequest(entry.request)
-                SplitOpenRequest.LegacyMapSplit->{message=appContext.getString(R.string.legacy_map_unsupported);null}
-                null->null
-            }
-        } ?: return false
-        return try {
-            cap.commit {cap.current()}.also {if(it) persistNativeSplitPresentation()}
-        } finally {cap.close()}
     }
 
     suspend fun restoreSplitWorkspace() {

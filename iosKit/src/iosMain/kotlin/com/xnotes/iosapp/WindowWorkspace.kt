@@ -71,9 +71,13 @@ internal class WindowWorkspace(
     private val locate: (String) -> Path? = documentIndex.let { index -> { id -> index.locations(id).singleOrNull()?.toPath() } },
     private val copies: (Path) -> List<Path> = documentIndex::duplicates,
     private val identify: (Path) -> String? = documentIndex.let { index -> { path -> index.read(path.toString())?.documentId } },
+    internal val preload: TabPreloader = TabPreloader(scope, storage),
     private val record: (Path) -> Unit = documentIndex::record,
 ) {
-    val tabs = DocumentTabs(scene, defaults, root).also(leases::register)
+    val tabs = DocumentTabs(scene, defaults, root).also {
+        it.onMove = preload::clear
+        leases.register(it)
+    }
     val tray = WindowTray(scene, defaults)
     val colors = ColorTransfers(scope, this)
     private val last = LastPresentationStore(defaults, root)
@@ -107,6 +111,9 @@ internal class WindowWorkspace(
     val singleBar get() = !stacked && split && panes.all { it.editor != null }
     val hasDocument get() = panes.any { it.editor != null }
     val showTabs get() = prefs.tabsEnabled && !tabs.hidden && hasDocument
+    val showRestoreTabs get() = !split && prefs.tabsEnabled && !hasDocument
+    val canRestoreTabs get() = showRestoreTabs && tabs.open.isNotEmpty()
+    val openTabCount get() = if (showRestoreTabs) tabs.open.size else 0
     val canReopenTab get() = prefs.tabsEnabled && tabs.closed.isNotEmpty()
     val showTray get() = hasDocument && tray.items.isNotEmpty()
     val trayHost get() = if (showTabs || showTray) null else focused.editor ?: panes.firstNotNullOfOrNull { it.editor }
@@ -125,6 +132,7 @@ internal class WindowWorkspace(
         disposed = true
         colors.cancel()
         leases.unregister(tabs)
+        preload.close()
         panes.forEach { it.release() }
     }
 
@@ -148,6 +156,13 @@ internal class WindowWorkspace(
     fun syncTabs() {
         tabs.sync(panes.mapNotNull { it.file }, focused.path)
         if (!prefs.tabsEnabled) tabs.keepVisible()
+        updatePreload()
+    }
+
+    private fun updatePreload() {
+        if (!prefs.tabsEnabled || disposed) return preload.clear()
+        val strip = tabs.strip
+        preload.update(strip.leastRecent().asReversed().filter { it in strip.used }.mapNotNull(tabs::get))
     }
 
     private fun rememberPages(views: List<WindowPane>) {
@@ -551,6 +566,7 @@ internal class WindowWorkspace(
         if (ids.isEmpty() || busy) return
         if (ids.none { it in tabs.strip.shown }) {
             tabs.apply(tabs.strip.close(ids))
+            updatePreload()
             return
         }
         runChange {
@@ -583,6 +599,7 @@ internal class WindowWorkspace(
         if (next.shown == tabs.strip.shown) {
             val switchFocus = next.current != tabs.strip.current
             tabs.apply(next)
+            updatePreload()
             if (switchFocus) panes.firstOrNull { it.path == next.current?.let(tabs::get)?.path }?.let(::focus)
             return
         }
@@ -592,6 +609,29 @@ internal class WindowWorkspace(
                 Outcome.APPLIED -> if (evenSplit) { ratio = 0.5f; saveRatio() }
                 Outcome.BLOCKED -> Unit
             }
+        }
+    }
+
+    fun restoreTabs() {
+        if (!canRestoreTabs || busy) return
+        val id = tabs.restoreTarget() ?: return
+        runChange {
+            val first = tabs.strip.select(id)
+            val candidates = buildList {
+                add(first)
+                for (other in tabs.strip.order) {
+                    if (other in first.shown) continue
+                    add(tabs.strip.select(other))
+                }
+            }.distinctBy { it.shown }
+            for (next in candidates) {
+                when (realize(next)) {
+                    Outcome.APPLIED -> return@runChange
+                    Outcome.BLOCKED -> return@runChange
+                    Outcome.UNAVAILABLE -> continue
+                }
+            }
+            focused.say(text("tab_unavailable"))
         }
     }
 
@@ -623,9 +663,15 @@ internal class WindowWorkspace(
                     retained[target] = present
                     continue
                 }
-                withContext(Dispatchers.Default) {
-                    target.openForSwitch(storage, null, locate)
-                        ?.let { owned[target] = it }
+                val cached = preload.take(target)
+                try {
+                    withContext(Dispatchers.Default) {
+                        target.openForSwitch(storage, null, cached, locate)?.let { owned[target] = it }
+                    }
+                } finally {
+                    if (cached != null && owned[target] !== cached.opened) {
+                        withContext(NonCancellable + Dispatchers.Default) { cached.close() }
+                    }
                 }
                 val candidate = owned[target]?.session ?: return Outcome.UNAVAILABLE
                 matching(candidate.path, target.id)?.let {

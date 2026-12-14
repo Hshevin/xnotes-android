@@ -793,6 +793,7 @@
 "tab_other_pane" = "%1$s, in the other pane";
 "tab_paired" = "%1$s, in a split with %2$s";
 "open_in_tab" = "Already open in a tab";
+"restore_open_tabs" = "Restore tabs";
 "tray_add" = "Add to the bar";
 "tray_timer" = "Timer";
 "tray_pomodoro" = "Pomodoro";

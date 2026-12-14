@@ -171,7 +171,7 @@ import kotlin.math.roundToInt
 import com.xnotes.ui.theme.Space
 import com.xnotes.ui.theme.TextSize
 
-enum class BackstageView { AI, ZOTERO, HOME, SPLIT, PREFERENCES, ABOUT, TRASH }
+enum class BackstageView { AI, ZOTERO, HOME, PREFERENCES, ABOUT, TRASH }
 
 private enum class CreateMode { NONE, FILE, CANVAS, FOLDER }
 
@@ -208,10 +208,7 @@ fun Backstage(
     allowNativePairs: Boolean = allowSplits,
     initialDocument: String? = null,
     backEnabled: Boolean = true,
-    onChooseSplitPair: () -> Unit = {},
-    onOpenSplitFile: (String) -> Unit = {},
-    onRestoreSplit: () -> Unit = {},
-    canRestoreSplit: Boolean = editor.hasSavedSplit || editor.inSplit,
+    onRestoreTabs: () -> Unit = { editor.tabs.restoreOpen() },
     onShareFiles: (List<String>) -> Unit = {},
     onOpenBeside: (String) -> (() -> Unit)? = { null },
     onExportPdfs: (List<BrowseEntry>, String, () -> Unit) -> Unit = { _, _, _ -> },
@@ -231,8 +228,6 @@ fun Backstage(
         saveCopyFile = onSaveCopyFile,
         exportFilePdf = onExportFilePdf,
         openSplit = onOpenSplitEntries,
-        chooseSplitPair = onChooseSplitPair, openSplitFile = onOpenSplitFile, restoreSplit = onRestoreSplit,
-        canRestoreSplit = canRestoreSplit,
         allowNativePairs = allowNativePairs,
         openBeside = onOpenBeside,
         exportPdfs = onExportPdfs,
@@ -242,7 +237,7 @@ fun Backstage(
     // The backstage is the root of the stack — ordinary base content, not a dialog. The activity
     // window already runs edge-to-edge with the system bars hidden (EditorActivity.applyFullscreen).
     androidx.compose.runtime.CompositionLocalProvider(LocalHomeBackEnabled provides backEnabled) {
-        BackstageContent(editor, compact, view, onSelectView, calls, onExitApp, onImportCodeTheme, onImportFont, onBackup, initialDocument)
+        BackstageContent(editor, compact, view, onSelectView, calls, onExitApp, onImportCodeTheme, onImportFont, onBackup, initialDocument, onRestoreTabs)
     }
 }
 
@@ -275,6 +270,7 @@ private fun BackstageContent(
     onImportFont: () -> Unit,
     onBackup: (Boolean) -> Unit,
     initialDocument: String?,
+    onRestoreTabs: () -> Unit,
 ) {
     val palette = LocalPalette.current
     var createMode by remember { mutableStateOf(CreateMode.NONE) }
@@ -353,9 +349,17 @@ private fun BackstageContent(
     LaunchedEffect(editor.browseRoot) { editor.browseRoot?.let { r -> withContext(Dispatchers.IO) { editor.purgeExpiredTrash(r, prefs.trashDays) } } }
     // Kept while its inputs hold, so folding the sidebar never recomposes the rail or the sidebar.
     val showRecent = prefs.sidebarRecent && editor.browseRoot != null
-    val nav = remember(view, shownColors, activeColor, pins, activePin, trashCount, showRecent, recentActive, explorerFolder) {
+    val showRestoreTabs = calls.allowSplits && editor.tabs.enabled
+    val openTabCount = if (showRestoreTabs) editor.tabs.openCount else 0
+    val nav = remember(view, shownColors, activeColor, pins, activePin, trashCount, showRecent, recentActive, explorerFolder, showRestoreTabs, openTabCount) {
         SidebarNav(
-            allowSplits = calls.allowSplits,
+            showRestoreTabs = showRestoreTabs,
+            openTabCount = openTabCount,
+            onRestoreTabs = {
+                animateClose = false
+                drawerOpen = false
+                onRestoreTabs()
+            },
             view = view,
             homeSelected = view == BackstageView.HOME && explorerFolder == null && activeColor == null && !recentActive,
             recent = if (!showRecent) null else recentActive,
@@ -471,7 +475,9 @@ private class ExplorerLink(
 )
 
 internal class SidebarNav(
-    val allowSplits: Boolean,
+    val showRestoreTabs: Boolean,
+    val openTabCount: Int,
+    val onRestoreTabs: () -> Unit,
     val view: BackstageView,
     val homeSelected: Boolean,
     val recent: Boolean?,
@@ -542,7 +548,14 @@ private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, folderTree: @C
             Column(if (scrollAll) Modifier else Modifier.weight(1f).verticalScroll(scroll)) {
                 Command(XnotesIcons.home, stringResource(R.string.home), selected = nav.homeSelected) { nav.onHome() }
                 folderTree()
-                if (nav.allowSplits) Command(XnotesIcons.split, stringResource(R.string.split_workspace), selected = nav.view == BackstageView.SPLIT) { nav.onSelectView(BackstageView.SPLIT) }
+                if (nav.showRestoreTabs) {
+                    Command(
+                        XnotesIcons.tabs,
+                        stringResource(R.string.restore_open_tabs),
+                        count = nav.openTabCount.toString(),
+                        enabled = nav.openTabCount > 0,
+                    ) { nav.onRestoreTabs() }
+                }
                 Command(XnotesIcons.ai, stringResource(R.string.ai_label), selected = nav.view == BackstageView.AI) { nav.onSelectView(BackstageView.AI) }
                 Command(XnotesIcons.library, stringResource(R.string.zotero_label), selected = nav.view == BackstageView.ZOTERO) { nav.onSelectView(BackstageView.ZOTERO) }
                 nav.recent?.let { on -> Command(XnotesIcons.clock, stringResource(R.string.recent), selected = on) { nav.onRecent() } }
@@ -596,7 +609,13 @@ private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> U
             Spacer(Modifier.height(Space.s8))
             Column((if (scrollAll) Modifier else Modifier.weight(1f).verticalScroll(scroll)).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 RailItem(XnotesIcons.home, stringResource(R.string.home), selected = nav.homeSelected) { nav.onHome() }
-                if (nav.allowSplits) RailItem(XnotesIcons.split, stringResource(R.string.split_workspace), selected = nav.view == BackstageView.SPLIT) { nav.onSelectView(BackstageView.SPLIT) }
+                if (nav.showRestoreTabs) {
+                    RailItem(
+                        XnotesIcons.tabs,
+                        stringResource(R.string.restore_open_tabs),
+                        enabled = nav.openTabCount > 0,
+                    ) { nav.onRestoreTabs() }
+                }
                 RailItem(XnotesIcons.ai, stringResource(R.string.ai_label), selected = nav.view == BackstageView.AI) { nav.onSelectView(BackstageView.AI) }
                 RailItem(XnotesIcons.library, stringResource(R.string.zotero_label), selected = nav.view == BackstageView.ZOTERO) { nav.onSelectView(BackstageView.ZOTERO) }
                 nav.recent?.let { on -> RailItem(XnotesIcons.clock, stringResource(R.string.recent), selected = on) { nav.onRecent() } }
@@ -640,9 +659,9 @@ private fun BackstageMain(
 ) {
     val palette = LocalPalette.current
     Column(modifier) {
-        // About and Split use a slim top bar (constant height so toggling the sidebar never shifts it) holds the
+        // About uses a slim top bar (constant height so toggling the sidebar never shifts it) that holds the
         // same leading control as Home/Preferences: a Back arrow to Home on compact, else a hamburger.
-        if (view == BackstageView.ABOUT || view == BackstageView.SPLIT) {
+        if (view == BackstageView.ABOUT) {
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Space.s6, end = Space.s12),
                 contentAlignment = Alignment.CenterStart,
@@ -665,53 +684,6 @@ private fun BackstageMain(
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = PANE_GUTTER, end = PANE_GUTTER, top = Space.s4, bottom = Space.s12)) {
             when (view) {
                 BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link)
-                BackstageView.SPLIT -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    Text(stringResource(R.string.split_workspace), color = palette.text.toComposeColor(), fontSize = TextSize.display, modifier = Modifier.padding(Space.s16))
-                    Command(XnotesIcons.split, stringResource(R.string.split_choose_pair)) { calls.chooseSplitPair() }
-                    if (calls.canRestoreSplit) Command(XnotesIcons.clock, stringResource(R.string.split_restore_recent)) { calls.restoreSplit() }
-                    val splitScope = rememberCoroutineScope()
-                    val splitContext = LocalContext.current
-                    var revision by remember { mutableStateOf(0) }
-                    var deleting by remember { mutableStateOf<java.io.File?>(null) }
-                    var busy by remember { mutableStateOf(false) }
-                    deleting?.let { file ->
-                        AlertDialog(onDismissRequest = { if (!busy) deleting = null },
-                            title = { Text(file.nameWithoutExtension) },
-                            text = { Text(stringResource(R.string.split_delete_confirm)) },
-                            confirmButton = { TextButton(enabled = !busy, onClick = {
-                                busy = true
-                                splitScope.launch {
-                                    if (editor.deleteSplitFile(android.net.Uri.fromFile(file).toString())) revision++
-                                    else editor.message = splitContext.getString(R.string.err_delete_some)
-                                    busy = false
-                                    deleting = null
-                                }
-                            }) { Text(stringResource(R.string.delete)) } },
-                            dismissButton = { TextButton(enabled = !busy, onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } })
-                    }
-                    val files by produceState<List<java.io.File>?>(null, editor, revision) {
-                        value = withContext(Dispatchers.IO) { editor.storedSplitFiles() }
-                    }
-                    HorizontalDivider(Modifier.padding(vertical = Space.s12), color = palette.border.toComposeColor())
-                    val listed = files
-                    if (listed == null || listed.isEmpty()) {
-                        Text(stringResource(if (listed == null) R.string.split_loading else R.string.split_empty_saved),
-                            color = palette.textDim.toComposeColor(), modifier = Modifier.padding(Space.s16))
-                    } else listed.forEach { file ->
-                        key(file.name) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f)) {
-                                    Command(XnotesIcons.split, file.nameWithoutExtension) {
-                                        calls.openSplitFile(android.net.Uri.fromFile(file).toString())
-                                    }
-                                }
-                                IconButton(onClick = { deleting = file }) {
-                                    Icon(XnotesIcons.trash, stringResource(R.string.delete), tint = palette.text.toComposeColor())
-                                }
-                            }
-                        }
-                    }
-                }
                 BackstageView.AI -> AiHistoryPane(sidebarOpen, onShowSidebar, calls.openFile)
                 BackstageView.ZOTERO -> ZoteroPane(editor, sidebarOpen, onShowSidebar, calls.openFile)
                 BackstageView.PREFERENCES -> PreferencesPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup)
@@ -735,40 +707,66 @@ internal fun Modifier.sidebarRow(selected: Boolean): Modifier {
 private val SIDEBAR_ROW_PADDING = PaddingValues(start = Space.s12, end = Space.s16)
 
 @Composable
-private fun Command(icon: ImageVector, label: String, selected: Boolean = false, count: String? = null, onClick: () -> Unit) {
+private fun Command(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean = false,
+    count: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val palette = LocalPalette.current
     Row(
         Modifier
             .sidebarRow(selected)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(SIDEBAR_ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = label, tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = (if (!enabled) palette.disabled else if (selected) palette.selectionForeground else palette.accent).toComposeColor(),
+            modifier = Modifier.size(20.dp),
+        )
         Spacer(Modifier.width(Space.s16))
         Text(
             label,
-            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
+            color = (if (!enabled) palette.disabled else if (selected) palette.selectionForeground else palette.text).toComposeColor(),
             fontSize = TextSize.title,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             modifier = Modifier.weight(1f),
         )
-        if (count != null) Text(count, color = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(), fontSize = TextSize.body)
+        if (count != null) {
+            Text(
+                count,
+                color = (if (!enabled) palette.disabled else if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
+                fontSize = TextSize.body,
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RailItem(icon: ImageVector, label: String, selected: Boolean = false, labelled: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun RailItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean = false,
+    labelled: Boolean = false,
+    enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val palette = LocalPalette.current
     val pill = MaterialTheme.shapes.large
-    val iconTint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor()
+    val iconTint = (if (!enabled) palette.disabled else if (selected) palette.selectionForeground else palette.accent).toComposeColor()
     val interaction = remember { MutableInteractionSource() }
     val item = @Composable {
         Column(
             Modifier
                 .fillMaxWidth()
-                .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
+                .combinedClickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
                 .padding(top = if (labelled) Space.s6 else Space.s8, bottom = Space.s8),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -955,10 +953,6 @@ private class ExplorerCalls(
     val exportFilePdf: (String) -> Unit,
     val openSplit: (BrowseEntry, BrowseEntry) -> Unit,
     val allowNativePairs: Boolean,
-    val chooseSplitPair: () -> Unit,
-    val openSplitFile: (String) -> Unit,
-    val restoreSplit: () -> Unit,
-    val canRestoreSplit: Boolean,
     val openBeside: (String) -> (() -> Unit)?,
     val exportPdfs: (List<BrowseEntry>, String, () -> Unit) -> Unit,
     val importTemplate: () -> Unit,
@@ -1524,7 +1518,6 @@ private fun ExplorerSection(
                 EntryKind.NOTE -> stringResource(R.string.kind_no_notes)
                 EntryKind.CANVAS -> stringResource(R.string.kind_no_canvases)
                 EntryKind.MIND_MAP -> stringResource(R.string.map_no_documents)
-                EntryKind.SPLIT -> stringResource(R.string.split_no_documents)
             },
             EmptyArt.SEARCH,
         )

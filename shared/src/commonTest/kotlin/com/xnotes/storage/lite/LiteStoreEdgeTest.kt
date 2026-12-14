@@ -250,11 +250,37 @@ class LiteStoreEdgeTest {
             assertEquals(LiteOpen.Refused(LiteRefusal.FUTURE_VERSION), store.open(path), target)
             assertContentEquals(future, bytes(path))
         }
+        for (extension in listOf("xsplit", "XSPLIT")) {
+            assertNull(com.xnotes.core.util.DocumentKind.ofName("saved.$extension"))
+        }
         val split = docs / "mixed.xsplit"
         val original = """{"format":"xsplit","version":3}""".encodeToByteArray()
         fs.write(split) { write(original) }
         assertEquals(LiteOpen.Refused(LiteRefusal.UNSUPPORTED_KIND), store.open(split))
         assertContentEquals(original, bytes(split))
+    }
+
+    @Test fun preloadedTabRequiresBudgetMatchingIdentityAndTheSameFileVersion() {
+        val path = place(note)
+        val original = bytes(path)
+        val id = opened(path).use { it.documentId }
+        val expanded = entries(original).values.sumOf { it.size.toLong() }
+        assertNull(store.preload(path, id, expanded - 1))
+        assertNull(store.preload(path, Uuids.random(), expanded))
+        assertNotNull(store.preload(path, id, expanded)).use { tab ->
+            assertTrue(store.stillCurrent(tab))
+            atomicWrite(fs, path) { it.write(original) }
+            assertFalse(store.stillCurrent(tab), "An independent copy with the same UUID and bytes is a different file")
+        }
+        assertNotNull(store.preload(path, id, expanded)).use { tab ->
+            opened(path).use { session ->
+                session.note!!.pages.first().width += 20.0
+                session.markEdited()
+                assertEquals(LiteSave.Saved, session.save())
+            }
+            assertFalse(store.stillCurrent(tab))
+        }
+        assertTrue(fs.list(privateDir).none { it.name.startsWith("assets-") })
     }
 
     @Test fun cleanSaveDoesNotEvenReplaceTheInode() {

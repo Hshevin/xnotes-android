@@ -31,7 +31,7 @@ internal fun StorageMsg.resId(): Int = when (this) {
     StorageMsg.NOTE_NOT_WRITABLE -> R.string.storage_msg_note_not_writable
     StorageMsg.LEGACY_NOTE_READ_ONLY -> R.string.storage_msg_legacy_note_read_only
     StorageMsg.FILE_READ_ONLY_UPGRADE -> R.string.storage_msg_file_read_only_upgrade
-    StorageMsg.SPLIT_MISSING_DOCUMENT_ID -> R.string.storage_msg_split_missing_document_id
+    StorageMsg.MISSING_RESTORE_ID -> R.string.storage_msg_missing_restore_id
     StorageMsg.SEARCH_LIMIT_REACHED -> R.string.storage_msg_search_limit_reached
     StorageMsg.DUPLICATE_DOCUMENTS_FOUND -> R.string.storage_msg_duplicate_documents_found
     StorageMsg.INVALID_NOTE_PATH -> R.string.storage_msg_invalid_note_path

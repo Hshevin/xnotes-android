@@ -6,16 +6,19 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.storage.ios.iosDocumentEntry
 import com.xnotes.storage.lite.LiteOpen
 import com.xnotes.storage.lite.LiteStore
+import com.xnotes.storage.lite.LiteTab
 import okio.Path
 import platform.Foundation.NSUserDefaults
 
 internal data class FileTab(val path: Path, val id: String, val page: Int = 0)
 
 /** Check the actual opened bundle before asking the current viewer to save or leave. */
-internal fun FileTab.openForSwitch(store: LiteStore, current: Path?, moved: (String) -> Path?): LiteOpen.Opened? {
+internal fun FileTab.openForSwitch(store: LiteStore, current: Path?, cached: LiteTab? = null, moved: (String) -> Path?): LiteOpen.Opened? {
     val candidate = try {
         val file = if (iosDocumentEntry(path) != null) path else moved(id) ?: return null
         if (file == current || store.pendingRecoveries().any { it.original == file }) return null
+        if (cached != null && cached.opened.session.path == file && cached.opened.session.documentId == id &&
+            runCatching { store.stillCurrent(cached) }.getOrDefault(false)) return cached.opened
         store.open(file) as? LiteOpen.Opened ?: return null
     } catch (_: Exception) { return null }
     if (candidate.session.documentId == id) return candidate
@@ -25,14 +28,16 @@ internal fun FileTab.openForSwitch(store: LiteStore, current: Path?, moved: (Str
 
 internal fun InkEditor.pageIndex(): Int = session.note?.pages?.indexOf(panels.page)?.coerceAtLeast(0) ?: 0
 
-/** Per-window file references. Only the visible panes may own decoded documents. */
+/** Per-window file references. Only references and page positions are persisted. */
 internal class DocumentTabs(
     scene: String,
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
     private val root: Path = Workspaces.current.root,
 ) {
+    var onMove: (() -> Unit)? = null
     private val key = workspacePrefix(root) + "scene.$scene.tabs"
     private var serial = 0L
+    private var lastActive: Long? = null
     private var files by mutableStateOf(load().associateBy { ++serial })
     var strip by mutableStateOf(restoreStrip())
         private set
@@ -78,6 +83,7 @@ internal class DocumentTabs(
     fun keepVisible() {
         files = files.filterKeys { it in strip.shown }
         strip = strip.retain { it in files }
+        if (lastActive?.let { it !in strip } == true) lastActive = null
         closed = emptyList()
         if (hidden) toggleHidden()
         persist()
@@ -95,6 +101,8 @@ internal class DocumentTabs(
             files = files - removed.toSet()
         }
         strip = next
+        next.current?.let { lastActive = it }
+        if (lastActive?.let { it !in strip } == true) lastActive = null
         if (layoutChanged) persist()
     }
 
@@ -125,13 +133,23 @@ internal class DocumentTabs(
             }
         }
         strip = next.copy(a = left, b = right, focusB = right != null && files[right]?.path == focused)
+        strip.current?.let { lastActive = it }
+        if (lastActive?.let { it !in strip } == true) lastActive = null
         persist()
     }
 
     fun focus(path: Path) {
         val id = keyOf(path) ?: return
-        if (id in strip.shown && strip.current != id) strip = strip.select(id)
+        if (id in strip.shown && strip.current != id) {
+            strip = strip.select(id)
+            strip.current?.let { lastActive = it }
+        }
     }
+
+    fun restoreTarget(): Long? = strip.current?.takeIf { it in strip }
+        ?: lastActive?.takeIf { it in strip }
+        ?: strip.used.entries.filter { it.key in strip }.maxByOrNull { it.value }?.key
+        ?: strip.order.firstOrNull()
 
     fun rememberPage(path: Path, page: Int) {
         val id = keyOf(path) ?: return
@@ -187,7 +205,9 @@ internal class DocumentTabs(
                 owner[tab.path] = id
             }
         }
-        files = next.filter { (id, tab) -> owner[tab.path] == id }
+        val kept = next.filter { (id, tab) -> owner[tab.path] == id }
+        if (kept != files) onMove?.invoke()
+        files = kept
         strip = strip.retain { it in files }
         closed = closed.mapNotNull(::moved).filterNot { it.path in owner }.distinctBy { it.path }
         persist()

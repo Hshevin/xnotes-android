@@ -128,8 +128,8 @@ internal class LiteCodec(private val fs: FileSystem, private val images: ImageCo
         return doc
     }
 
-    fun read(file: Path, kind: LiteKind, assets: Path): Decoded {
-        checkVersions(file)
+    fun read(file: Path, kind: LiteKind, assets: Path, inspect: ((ZipTail.Directory) -> Unit)? = null): Decoded {
+        checkVersions(file, inspect)
         val header = BundleHeader.read(file.asAssetFile())
         val identity = requireNotNull(header.identity)
         val dir = assets.asAssetFile()
@@ -275,7 +275,7 @@ internal class LiteCodec(private val fs: FileSystem, private val images: ImageCo
         }
     }
 
-    fun checkVersions(file: Path) {
+    fun checkVersions(file: Path, inspect: ((ZipTail.Directory) -> Unit)? = null) {
         val versions = mapOf("manifest.json" to DocumentCodec.VERSION, BundleIdentity.ENTRY to 2,
             AnchorMetadata.ENTRY to 1, MapJson.ENTRY to MapJson.VERSION)
         fun checkVersion(input: Source, max: Int) {
@@ -295,6 +295,7 @@ internal class LiteCodec(private val fs: FileSystem, private val images: ImageCo
         openRead(file).use { handle ->
             val directory = ZipTail.read(handle, allowComment = true)
             if (directory != null) {
+                inspect?.invoke(directory)
                 for (entry in directory.entries) {
                     val max = versions[entry.name] ?: continue
                     requireNotNull(ZipTail.readEntry(handle, entry) { checkVersion(it, max) })
@@ -302,6 +303,7 @@ internal class LiteCodec(private val fs: FileSystem, private val images: ImageCo
                 return
             }
         }
+        require(inspect == null) // No speculative decoding without a bounded directory.
         // ZIP64 archives remain readable through the platform directory reader.
         bundleDirectory(file.asAssetFile()).use { directory ->
             for ((name, max) in versions) directory.entry(name)?.open()?.use { checkVersion(it, max) }

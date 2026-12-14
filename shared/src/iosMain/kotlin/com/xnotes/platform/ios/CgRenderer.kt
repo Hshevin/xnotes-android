@@ -16,7 +16,7 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 
-internal class CgRenderer(private val surface: CgSurface?, private val context: OwnedContext, private val nightInk: Boolean) : Renderer {
+internal open class CgRenderer(private val surface: CgSurface?, private val context: OwnedContext, private val nightInk: Boolean) : Renderer {
     override fun inkColor(color: Rgba) = NightInk.displayColor(color, nightInk)
     private val cg get() = context.ref
     private val layers = ArrayDeque<Boolean>()

@@ -998,7 +998,6 @@
     <string name="split_position_right">右边</string>
     <string name="split_position_top">上方</string>
     <string name="split_position_bottom">下方</string>
-    <string name="split_delete_confirm">删除这个分屏文件？其中的文档会保留。</string>
 
     <!-- Page templates and customization -->
     <string name="caption_template">模板</string>
@@ -1213,6 +1212,7 @@
     <string name="tab_other_pane">%1$s，在另一侧分屏</string>
     <string name="tab_paired">%1$s，与 %2$s 分屏</string>
     <string name="tab_open_mark">已在标签页中打开</string>
+    <string name="restore_open_tabs">恢复标签页</string>
     <string name="pref_keep_screen_on">打开笔记和画布时保持屏幕常亮</string>
     <string name="pref_open_in_tabs">用标签页打开文件</string>
     <string name="pref_scroll_momentum">快速滑动后继续滚动</string>

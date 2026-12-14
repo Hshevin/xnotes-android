@@ -7,7 +7,6 @@
     <string name="split_picker_hint">选择当前工作文件夹中的 PDF 笔记、普通笔记或画布。</string>
     <string name="split_parent_folder">返回上级文件夹</string>
     <string name="split_loading">正在读取…</string>
-    <string name="split_no_documents">这里没有分屏文件。</string>
     <string name="split_close_document">关闭本侧文件</string>
     <string name="split_drag_hint">拖动分割线调整比例，双击均分</string>
     <string name="split_centered">50%</string>
@@ -15,13 +14,8 @@
     <string name="split_locations">位置</string>
     <string name="split_other_folder">选择其他文件夹</string>
     <string name="split_resume">返回当前文档</string>
-    <string name="split_open_saved">打开已保存的分屏</string>
     <string name="split_workspace">分屏</string>
     <string name="split_choose_pair">选择两个文件并排打开</string>
     <string name="split_choose_first">选择第一个文件</string>
     <string name="split_choose_second">选择第二个文件</string>
-    <string name="split_open_file">打开分屏文件</string>
-    <string name="split_restore_recent">恢复最近一次分屏</string>
-    <string name="split_invalid_file">无法打开分屏：文件无效，或引用的文档已丢失或无权访问。</string>
-    <string name="split_empty_saved">还没有保存的分屏。在编辑界面保存分屏后，会显示在这里。</string>
 </resources>

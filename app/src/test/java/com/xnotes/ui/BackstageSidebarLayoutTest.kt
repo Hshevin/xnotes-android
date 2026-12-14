@@ -24,7 +24,9 @@ import com.xnotes.R
 import com.xnotes.ui.theme.Palette
 import com.xnotes.ui.theme.XnotesTheme
 import kotlin.math.abs
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,8 +44,15 @@ class BackstageSidebarLayoutTest {
     private val sidebarSlotDp = 264f
     private val rowInsetDp = 8f
 
-    private fun testNav(homeSelected: Boolean = true) = SidebarNav(
-        allowSplits = true,
+    private fun testNav(
+        homeSelected: Boolean = true,
+        showRestoreTabs: Boolean = true,
+        openTabCount: Int = 0,
+        onRestoreTabs: () -> Unit = {},
+    ) = SidebarNav(
+        showRestoreTabs = showRestoreTabs,
+        openTabCount = openTabCount,
+        onRestoreTabs = onRestoreTabs,
         view = BackstageView.HOME,
         homeSelected = homeSelected,
         recent = false,
@@ -65,6 +74,7 @@ class BackstageSidebarLayoutTest {
     private fun renderSheet(
         railed: Boolean,
         slotWidth: Dp,
+        nav: SidebarNav = testNav(),
         folderTree: @Composable () -> Unit = {},
         check: (activity: ComponentActivity, density: Float, nodes: List<SemanticsNode>) -> Unit,
     ) {
@@ -78,7 +88,7 @@ class BackstageSidebarLayoutTest {
                             BackstageFloatingSheet(
                                 railed = railed,
                                 width = { slotWidth },
-                                nav = testNav(),
+                                nav = nav,
                                 folderTree = folderTree,
                                 onSetRailed = {},
                             )
@@ -209,6 +219,56 @@ class BackstageSidebarLayoutTest {
                 "Collapse arrow right inset (${arrowRightInsetDp}dp) should balance title left inset (${titleLeftInsetDp}dp)",
                 abs(arrowRightInsetDp - titleLeftInsetDp) <= 2f,
             )
+        }
+    }
+
+    @Test
+    fun sidebarShowsRestoreTabsInsteadOfSplitWhenTabsAreOpen() {
+        var restored = 0
+        renderSheet(
+            railed = false,
+            slotWidth = sidebarSlotDp.dp,
+            nav = testNav(openTabCount = 3, onRestoreTabs = { restored++ }),
+        ) { activity, _, nodes ->
+            assertNull("Split screen item should no longer appear in sidebar", nodes.byText(activity.getString(R.string.split_workspace)))
+            val restoreLabel = nodes.byText(activity.getString(R.string.restore_open_tabs))
+            assertNotNull("Restore tabs item should appear when tabs are open", restoreLabel)
+            assertNotNull("Open tab count should appear", nodes.byText("3"))
+            val restoreRow = generateSequence(restoreLabel!!.parent) { it.parent }
+                .firstOrNull { it.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick) }
+            assertNotNull("Restore tabs row should be clickable", restoreRow)
+            restoreRow!!.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action?.invoke()
+            assertEquals(1, restored)
+        }
+    }
+
+    @Test
+    fun sidebarAndRailShowDisabledZeroStateWhenNoTabsAreOpen() {
+        var restored = 0
+        renderSheet(
+            railed = false,
+            slotWidth = sidebarSlotDp.dp,
+            nav = testNav(showRestoreTabs = true, openTabCount = 0, onRestoreTabs = { restored++ }),
+        ) { activity, _, nodes ->
+            assertNull("Split screen item should not appear", nodes.byText(activity.getString(R.string.split_workspace)))
+            val restoreLabel = nodes.byText(activity.getString(R.string.restore_open_tabs))
+            assertNotNull("Restore tabs item should stay visible when no tabs are open", restoreLabel)
+            assertNotNull("Zero tab count should appear", nodes.byText("0"))
+            val restoreRow = generateSequence(restoreLabel!!.parent) { it.parent }
+                .firstOrNull { it.config.contains(SemanticsProperties.Disabled) }
+            assertNotNull("Restore tabs row should be disabled when count is 0", restoreRow)
+            assertEquals(0, restored)
+        }
+        renderSheet(railed = true, slotWidth = railSlotDp.dp, nav = testNav(showRestoreTabs = true, openTabCount = 0)) { activity, density, nodes ->
+            val restoreIcon = nodes.byDescription(activity.getString(R.string.restore_open_tabs))
+            assertNotNull("Restore tabs rail icon should stay visible when no tabs are open", restoreIcon)
+            assertCenteredInSheet("Restore tabs rail icon", restoreIcon!!.boundsInRoot, sheetMarginDp, railSlotDp, density)
+            val restoreRow = generateSequence(restoreIcon.parent) { it.parent }
+                .firstOrNull { it.config.contains(SemanticsProperties.Disabled) }
+            assertNotNull("Restore tabs rail item should be disabled when count is 0", restoreRow)
+        }
+        renderSheet(railed = false, slotWidth = sidebarSlotDp.dp, nav = testNav(showRestoreTabs = false, openTabCount = 0)) { activity, _, nodes ->
+            assertNull("Restore tabs item should hide when tabs preference is disabled", nodes.byText(activity.getString(R.string.restore_open_tabs)))
         }
     }
 }

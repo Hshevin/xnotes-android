@@ -52,7 +52,6 @@ internal object HomeWords : ExplorerWords {
         EntryKind.PDF -> "kind_pdf_notes"
         EntryKind.CANVAS -> "kind_canvases"
         EntryKind.MIND_MAP -> "map_title"
-        EntryKind.SPLIT -> "split_workspace"
     })
     override fun hue(h: Hue) = text("hue_" + h.name.lowercase())
     override val noColour get() = text("no_colour")

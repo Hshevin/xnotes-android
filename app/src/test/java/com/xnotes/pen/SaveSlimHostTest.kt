@@ -86,7 +86,6 @@ class SaveSlimHostTest {
                                 Handler(Looper.getMainLooper()).post { waiter.resumeWith(Result.success(Unit)) }
                             }
                         }
-                        SplitRecentWriter.forFilesDir(f.context.filesDir).awaitAccepted()
                     }
                     singleton.set(null, previous)
                     live.set(com.xnotes.settings.LiveSettings, previousSettings)
