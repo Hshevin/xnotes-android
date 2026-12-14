@@ -1440,3 +1440,13 @@
 "import_theme" = "Import theme";
 "code_language" = "Code language";
 "keep_images" = "Leave images unfiltered";
+"ai_code" = "Code";
+"ai_copy_code" = "Copy code";
+"ai_ask_again" = "Ask again";
+"ai_ask_again_images" = "The screenshots from that question were not kept. Please add them again and send.";
+"ai_document_history" = "Chats in this document";
+"ai_open_source" = "Open source document";
+"ai_source_lost" = "The source document can't be found in this work folder.";
+"ai_search_chats" = "Search chats";
+"ai_no_matches" = "No matching chats";
+"ai_no_document_chats" = "No chats in this document yet";

@@ -42,7 +42,12 @@ import androidx.compose.ui.uikit.LocalUIViewController
 import kotlinx.coroutines.*
 import okio.Path
 import com.xnotes.iosapp.home.HomeState
+import com.xnotes.iosapp.home.HomeMenu
+import com.xnotes.iosapp.home.HomeWords
 import com.xnotes.iosapp.home.LocalHome
+import com.xnotes.iosapp.home.LocalOpener
+import com.xnotes.iosapp.home.MenuRow
+import com.xnotes.iosapp.home.NameDialog
 import com.xnotes.iosapp.home.fmt
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
@@ -107,6 +112,8 @@ internal class AiController(
     private val opened = mutableMapOf<String, OpenChat>()
     private fun reference(id: String) = opened.getOrPut(id) { OpenChat(id) }
     private var draftWrite: Job? = null
+    /** Screenshots are not written to history; asking again can still use them until the app closes. */
+    private val asked = mutableMapOf<String, List<AiAttachment>>()
     private val errors = mutableStateMapOf<String, String>()
     private var history by mutableStateOf(store.loadSessions())
     val sessions get() = history.filter { it.trashedAt == 0L }
@@ -304,6 +311,21 @@ internal class AiController(
 
     private fun AiChatSession.files() = turns.mapNotNull { it.pdf } + listOfNotNull(draft.pdf)
 
+    fun rename(id: String, title: String) {
+        val chat = history.firstOrNull { it.id == id } ?: return
+        title.trim().takeIf { it.isNotEmpty() && it != chat.title }?.let { updateSession(chat.copy(title = it.take(120)), keepInMemory = true) }
+    }
+
+    /** Chats in which every word of [query] turns up, in the title, the talk or the document's name. */
+    fun find(query: String, sourceId: String? = null): List<AiChatSession> {
+        val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return sessions.filter { chat ->
+            (sourceId == null || chat.sourceId == sourceId) && words.all { word ->
+                chat.title.lowercase().contains(word) || chat.sourceName.lowercase().contains(word) || chat.turns.any { it.text.lowercase().contains(word) }
+            }
+        }
+    }
+
     private fun invalidatePicker(id: String) {
         tickets.remove(id)
         imports.remove(id)?.cancel()
@@ -338,7 +360,7 @@ internal class AiController(
 
     /** The selected conversation and unsent first question belong to one pane.
      * Existing drafts, stored turns, imports and running answers belong to the conversation. */
-    inner class Chat(openLatest: Boolean = true) {
+    inner class Chat(openLatest: Boolean = true, private val source: () -> Pair<String, String>? = { null }) {
         val account get() = this@AiController
         private var selected by mutableStateOf(if (openLatest) sessions.firstOrNull()?.let { reference(it.id) } else null)
         val activeSession get() = selected?.takeIf { it.active }?.let { ref -> sessions.firstOrNull { it.id == ref.id } } ?: blank
@@ -493,11 +515,32 @@ internal class AiController(
             errors.remove(updated.id)
         }
 
-        fun send(prompt: String, attachments: List<AiAttachment> = emptyList()): Boolean {
+        fun send(prompt: String, attachments: List<AiAttachment> = emptyList()): Boolean =
+            ask(activeSession, prompt, attachments, pdf, AiDraft(search = useSearch))
+
+        /** The chat's last question, when its answer failed or was stopped. */
+        val unanswered: AiTurn? get() {
+            val (question, answer) = activeSession.turns.takeLast(2).takeIf { it.size == 2 } ?: return null
+            return question.takeIf { !streaming && it.role == "user" && answer.role == "assistant" && answer.error != null }
+        }
+
+        fun askAgain(): Boolean {
+            val question = unanswered ?: return false
+            val session = activeSession
+            val images = asked[question.id].orEmpty()
+            if (images.size < question.imageCount) {
+                changeDraft(session.id) { it.copy(text = it.text.ifBlank { question.text }) }
+                errors[session.id] = text("ai_ask_again_images")
+                return false
+            }
+            return ask(session.copy(turns = session.turns.dropLast(2)), question.text, images, question.pdf, session.draft)
+        }
+
+        private fun ask(session: AiChatSession, prompt: String, attachments: List<AiAttachment>, pdf: AiPdf?, draftAfter: AiDraft): Boolean {
             if (streaming || importing) return false
             val trimmed = prompt.trim()
             if (trimmed.isEmpty() && attachments.isEmpty() && pdf == null) return false
-            val session = activeSession
+            val origin = if (session.turns.isEmpty() && session.sourceId.isEmpty()) source() else null
             val id = session.id
             val provider = chatProvider
             val model = chatModel
@@ -522,9 +565,11 @@ internal class AiController(
                 providerId = provider.id, endpoint = provider.baseUrl.trimEnd('/'), model = model,
                 thinkingEffort = chatEffort, generating = true,
                 title = if (session.turns.isEmpty() && trimmed.isNotEmpty()) trimmed.replace('\n', ' ').take(28) else session.title,
-                updatedAtMs = now, turns = session.turns + question, draft = AiDraft(search = useSearch),
+                updatedAtMs = now, turns = session.turns + question, draft = draftAfter,
+                sourceId = origin?.first ?: session.sourceId, sourceName = origin?.second ?: session.sourceName,
             )
             if (!updateSession(updated)) return false
+            if (attachments.isNotEmpty()) asked[question.id] = attachments
             if (id == blank.id) {
                 selected = reference(id)
                 blank = emptySession()
@@ -625,6 +670,15 @@ internal fun HomeAiPane(
     LaunchedEffect(AppPreferences.trashDays) { controller.account.purgeExpired() }
     DisposableEffect(controller) { onDispose { controller.discardEmptyDraft() } }
     var showSettings by remember { mutableStateOf(false) }
+    val opener = LocalOpener.current
+    val scope = rememberCoroutineScope()
+    fun openSource(chat: AiChatSession) {
+        scope.launch {
+            val index = documentIndex
+            val path = withContext(Dispatchers.Default) { runCatching { index.pathFor(chat.sourceId) }.getOrNull() }
+            if (path != null) opener.open(path) else state.say(text("ai_source_lost"))
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(hp.backdrop)) {
         val compact = maxWidth < 640.dp
@@ -673,6 +727,7 @@ internal fun HomeAiPane(
                         palette = palette,
                         modifier = (if (compact) Modifier.fillMaxWidth() else Modifier.width(240.dp)).fillMaxHeight(),
                         onSelected = { showList = false },
+                        openSource = ::openSource,
                     )
                     if (!compact) Box(Modifier.width(MenuSize.hairline).fillMaxHeight().background(palette.border))
                     if (!compact || !showList) AiChatArea(
@@ -701,6 +756,7 @@ internal fun EditorAiOverlay(
     val picker = rememberAiPicker()
     val palette = ToolbarPalette.forTheme(dark)
     var showSettings by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(Space.s12)
     val collapsed = editor.aiCollapsed
     Column(
@@ -713,7 +769,7 @@ internal fun EditorAiOverlay(
             .border(MenuSize.hairline, palette.border, shape),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val compact = maxWidth < 328.dp
+            val compact = maxWidth < 376.dp
             val tiny = maxWidth < 164.dp
             var more by remember { mutableStateOf(false) }
             fun capture() {
@@ -726,6 +782,7 @@ internal fun EditorAiOverlay(
             fun newChat() {
                 editor.aiCollapsed = false
                 editor.screenshotSession = null
+                showHistory = false
                 controller.newSession()
                 controller.offerDocument(editor)
             }
@@ -733,11 +790,17 @@ internal fun EditorAiOverlay(
                 editor.aiCollapsed = false
                 showSettings = !showSettings
             }
+            fun history() {
+                editor.aiCollapsed = false
+                showSettings = false
+                showHistory = !showHistory
+            }
             val settingsLabel = text(if (showSettings) "ai_back_to_chat" else "ai_settings")
             val collapseLabel = text(if (collapsed) "expand_sidebar" else "collapse_sidebar")
             if (more) AiChoiceDialog(text("more"), palette, { more = false }) {
                 if (!editor.effectiveReadOnly) AiSelectListRow(text("screenshot"), false, palette) { more = false; capture() }
                 if (!showSettings) AiSelectListRow(text("ai_new_chat"), false, palette) { more = false; newChat() }
+                AiSelectListRow(text(if (showHistory) "ai_back_to_chat" else "ai_document_history"), false, palette) { more = false; history() }
                 AiSelectListRow(settingsLabel, false, palette) { more = false; settings() }
                 if (tiny) AiSelectListRow(collapseLabel, false, palette) { more = false; editor.aiCollapsed = !collapsed }
             }
@@ -748,13 +811,14 @@ internal fun EditorAiOverlay(
             ) {
                 if (!compact) Image(XnotesIcons.ai, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(palette.text))
                 BasicText(
-                    if (showSettings) text("ai_settings") else controller.activeSession.title.ifBlank { text("ai_label") },
+                    if (showSettings) text("ai_settings") else if (showHistory) text("ai_document_history") else controller.activeSession.title.ifBlank { text("ai_label") },
                     Modifier.weight(1f).semantics { heading() },
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = palette.text, fontSize = TextSize.title, fontWeight = FontWeight.SemiBold),
                 )
                 if (compact) AiIconAction(XnotesIcons.more, text("more"), palette) { more = true }
                 else {
+                    if (!showSettings) AiIconAction(XnotesIcons.clock, text("ai_document_history"), palette, chosen = showHistory) { history() }
                     if (!editor.effectiveReadOnly) AiIconAction(XnotesIcons.scissors, text("screenshot"), palette) { capture() }
                     if (!showSettings) AiIconAction(XnotesIcons.edit, text("ai_new_chat"), palette) { newChat() }
                     AiIconAction(XnotesIcons.sliders, settingsLabel, palette, chosen = showSettings) { settings() }
@@ -772,6 +836,11 @@ internal fun EditorAiOverlay(
                 controller = controller.account,
                 palette = palette,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        } else if (showHistory) {
+            AiSessionList(
+                controller = controller, palette = palette, documentId = editor.session.documentId,
+                modifier = Modifier.weight(1f).fillMaxWidth(), onSelected = { showHistory = false },
             )
         } else {
             AiChatArea(
@@ -806,8 +875,16 @@ private fun AiSessionList(
     controller: AiController.Chat,
     palette: ToolbarPalette,
     modifier: Modifier = Modifier,
+    documentId: String? = null,
+    openSource: ((AiChatSession) -> Unit)? = null,
 ) {
     var showTrash by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var renaming by remember { mutableStateOf<AiChatSession?>(null) }
+    renaming?.let { chat ->
+        NameDialog(text("rename"), chat.title, text("save"), null, allowEmpty = false, error = null,
+            onConfirm = { controller.account.rename(chat.id, it); renaming = null }, onDismiss = { renaming = null })
+    }
     var deleting by remember { mutableStateOf<AiChatSession?>(null) }
     deleting?.let { chat ->
         val permanent = chat.trashedAt != 0L || AppPreferences.trashDays == 0
@@ -820,12 +897,28 @@ private fun AiSessionList(
             onDismiss = { deleting = null },
         )
     }
-    val sessions = if (showTrash) controller.account.trash else controller.account.sessions
+    val sessions = if (showTrash) controller.account.trash else controller.account.find(query, documentId)
+    val now = remember(sessions) { com.xnotes.iosapp.home.nowMillis() }
     LazyColumn(
         modifier.padding(Space.s8),
         verticalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
-        if (showTrash || controller.account.trash.isNotEmpty()) item {
+        if (!showTrash && (documentId == null || query.isNotEmpty() || sessions.isNotEmpty())) item {
+            val field = RoundedCornerShape(Space.s8)
+            Row(
+                Modifier.fillMaxWidth().height(MinTouchTarget).clip(field).background(palette.fill).padding(start = Space.s12),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8),
+            ) {
+                Image(XnotesIcons.search, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(palette.secondary))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) BasicText(text("ai_search_chats"), style = TextStyle(color = palette.secondary, fontSize = TextSize.body))
+                    BasicTextField(query, { query = it }, Modifier.fillMaxWidth().semantics { contentDescription = text("ai_search_chats") }, singleLine = true,
+                        textStyle = TextStyle(color = palette.text, fontSize = TextSize.body), cursorBrush = SolidColor(palette.text))
+                }
+                if (query.isNotEmpty()) AiIconAction(XnotesIcons.close, text("cancel"), palette) { query = "" }
+            }
+        }
+        if (documentId == null && (showTrash || controller.account.trash.isNotEmpty())) item {
             AiCompactPill(text(if (showTrash) "ai_back_to_chat" else "trash"), palette, active = showTrash) {
                 showTrash = !showTrash
             }
@@ -833,7 +926,7 @@ private fun AiSessionList(
         if (sessions.isEmpty()) {
             item {
                 BasicText(
-                    text(if (showTrash) "trash_empty" else "ai_no_sessions"),
+                    text(if (showTrash) "trash_empty" else if (query.isNotBlank()) "ai_no_matches" else if (documentId != null) "ai_no_document_chats" else "ai_no_sessions"),
                     Modifier.padding(Space.s12),
                     style = TextStyle(color = palette.secondary, fontSize = TextSize.body),
                 )
@@ -853,17 +946,19 @@ private fun AiSessionList(
                     .padding(start = Space.s12, end = Space.s4),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BasicText(
-                    session.title.ifBlank { text("ai_new_chat") },
-                    Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        color = if (chosen) palette.selectionForeground else palette.text,
-                        fontSize = TextSize.body,
-                        fontWeight = if (chosen) FontWeight.Medium else FontWeight.Normal,
-                    ),
-                )
+                val ink = if (chosen) palette.selectionForeground else palette.text
+                Column(Modifier.weight(1f).padding(vertical = Space.s6), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                    BasicText(
+                        session.title.ifBlank { text("ai_new_chat") }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = ink, fontSize = TextSize.body, fontWeight = if (chosen) FontWeight.Medium else FontWeight.Normal),
+                    )
+                    BasicText(
+                        listOfNotNull(session.sourceName.takeIf { it.isNotEmpty() && documentId == null },
+                            com.xnotes.explorer.formatWhen(HomeWords, session.updatedAtMs, now, "relative", false, com.xnotes.iosapp.home.clock24(), kotlinx.datetime.TimeZone.currentSystemDefault())).joinToString(" · "),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = if (chosen) ink.copy(alpha = 0.7f) else palette.secondary, fontSize = TextSize.label),
+                    )
+                }
                 if (showTrash) {
                     AiCompactPill(text("restore"), palette) {
                         controller.restoreSession(session.id)
@@ -871,19 +966,22 @@ private fun AiSessionList(
                         showTrash = false
                     }
                 }
+                var menu by remember { mutableStateOf(false) }
                 Box(
-                    Modifier
-                        .size(MinTouchTarget)
-                        .clip(RoundedCornerShape(Space.s6))
-                        .clickable(role = Role.Button) { deleting = session },
+                    Modifier.size(MinTouchTarget).clip(RoundedCornerShape(Space.s6))
+                        .clickable(role = Role.Button) { if (showTrash) deleting = session else menu = true }
+                        .semantics { contentDescription = if (showTrash) text("delete_permanently") else fmt("more_for", session.title) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Image(
-                        XnotesIcons.trash,
-                        contentDescription = text("selection_delete"),
-                        modifier = Modifier.size(16.dp),
-                        colorFilter = ColorFilter.tint(if (chosen) palette.selectionForeground else palette.secondary),
-                    )
+                    Image(if (showTrash) XnotesIcons.trash else XnotesIcons.more, null, Modifier.size(18.dp),
+                        colorFilter = ColorFilter.tint(if (chosen) palette.selectionForeground else palette.secondary))
+                    if (menu) HomeMenu({ menu = false }) {
+                        MenuRow(text("rename"), XnotesIcons.edit) { menu = false; renaming = session }
+                        if (openSource != null && session.sourceId.isNotEmpty()) {
+                            MenuRow(text("ai_open_source"), XnotesIcons.file) { menu = false; openSource(session) }
+                        }
+                        MenuRow(text(if (AppPreferences.trashDays == 0) "delete_permanently" else "move_to_trash"), XnotesIcons.trash) { menu = false; deleting = session }
+                    }
                 }
             }
         }
@@ -994,7 +1092,8 @@ private fun AiChatArea(
                     }
                 }
                 items(turns, key = { it.id }) { turn ->
-                    AiTurnBubble(turn, palette, onCopyNotice)
+                    AiTurnBubble(turn, palette, onCopyNotice,
+                        askAgain = if (turn === turns.last() && controller.unanswered != null) ({ controller.askAgain(); Unit }) else null)
                 }
                 if (controller.streaming) {
                     item(key = "live-streaming") {
@@ -1008,6 +1107,7 @@ private fun AiChatArea(
                             palette = palette,
                             onCopyNotice = onCopyNotice,
                             isLive = true,
+                            waiting = controller.liveText.isEmpty(),
                         )
                     }
                 }
@@ -1317,6 +1417,8 @@ private fun AiTurnBubble(
     palette: ToolbarPalette,
     onCopyNotice: () -> Unit,
     isLive: Boolean = false,
+    askAgain: (() -> Unit)? = null,
+    waiting: Boolean = false,
 ) {
     val isUser = turn.role == "user"
     var showReasoning by remember(turn.id) { mutableStateOf(isLive) }
@@ -1362,11 +1464,12 @@ private fun AiTurnBubble(
                     )
                 }
             }
-            if (turn.text.isNotEmpty()) {
+            if (turn.text.isNotEmpty() && !isUser && !waiting) AiMarkdownText(turn.text, palette, onCopyNotice)
+            else if (turn.text.isNotEmpty()) {
                 BasicText(
                     turn.text,
                     style = TextStyle(
-                        color = if (isUser) palette.selectionForeground else palette.text,
+                        color = if (isUser) palette.selectionForeground else palette.secondary,
                         fontSize = TextSize.bodyLarge,
                     ),
                 )
@@ -1417,6 +1520,7 @@ private fun AiTurnBubble(
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
+                    if (askAgain != null) AiCompactPill(text("ai_ask_again"), palette, leading = XnotesIcons.restore, onClick = askAgain)
                     if (turn.text.isNotBlank()) {
                         AiCompactPill(
                             label = text("selection_copy"),

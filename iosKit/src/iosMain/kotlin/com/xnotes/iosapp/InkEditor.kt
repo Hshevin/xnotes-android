@@ -122,7 +122,7 @@ internal class InkEditor(
     var tapeDraw by mutableStateOf<TapeDrawController?>(null)
     var screenshot by mutableStateOf<ScreenshotController?>(null)
     var croppingImage by mutableStateOf<ImageItem?>(null)
-    val aiChat by lazy { sharedAiController.Chat(openLatest = false) }
+    val aiChat by lazy { sharedAiController.Chat(openLatest = false) { session.documentId to session.path.name.substringBeforeLast('.') } }
     var aiOpen by mutableStateOf(false); private set
 
     fun showAi(open: Boolean) {

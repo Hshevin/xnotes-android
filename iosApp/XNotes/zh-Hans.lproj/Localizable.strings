@@ -1440,3 +1440,13 @@
 "import_theme" = "导入主题";
 "code_language" = "代码语言";
 "keep_images" = "不过滤图片";
+"ai_code" = "代码";
+"ai_copy_code" = "复制代码";
+"ai_ask_again" = "重新回答";
+"ai_ask_again_images" = "那次提问的截图没有保留，请重新添加后发送。";
+"ai_document_history" = "本文档的会话";
+"ai_open_source" = "打开来源文档";
+"ai_source_lost" = "在当前的工作文件夹里找不到来源文档。";
+"ai_search_chats" = "搜索会话";
+"ai_no_matches" = "没有找到相关会话";
+"ai_no_document_chats" = "这份文档还没有会话";

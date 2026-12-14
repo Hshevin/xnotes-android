@@ -170,6 +170,9 @@ data class AiChatSession(
     val trashedAt: Long = 0L,
     val generating: Boolean = false,
     val draft: AiDraft = AiDraft(),
+    /** The document the chat was started in, by its permanent identity; empty for one started at Home. */
+    val sourceId: String = "",
+    val sourceName: String = "",
 )
 
 object IosAiDefaults {

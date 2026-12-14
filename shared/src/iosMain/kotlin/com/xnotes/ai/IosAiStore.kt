@@ -375,6 +375,8 @@ class IosAiStore(
                     .name("thinkingEffort").value(s.thinkingEffort)
                     .name("trashedAt").value(s.trashedAt)
                     .name("generating").value(s.generating)
+                    .name("sourceId").value(s.sourceId)
+                    .name("sourceName").value(s.sourceName)
                 out.name("draft").beginObject().name("text").value(s.draft.text).name("search").value(s.draft.search)
                 s.draft.pdf?.let { out.pdf(it) }
                 out.name("attachments").beginArray()
@@ -482,6 +484,8 @@ class IosAiStore(
                             trashedAt = obj.longOrNull("trashedAt") ?: 0L,
                             draft = obj.draft(),
                             generating = obj.booleanOrNull("generating") ?: false,
+                            sourceId = obj.string("sourceId"),
+                            sourceName = obj.string("sourceName"),
                         )
                     )
                 }
