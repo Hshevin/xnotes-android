@@ -298,6 +298,9 @@ private fun Fields.explorer() {
 private fun Fields.reading() {
     field("mode", { view.mode.name.lowercase() }, { id -> ViewingMode.entries.find { it.name.lowercase() == id } }) { view = view.copy(mode = it) }
     flag("scrollbar", { view.scrollbar }) { view = view.copy(scrollbar = it) }
+    flag("verticalScroll", { view.verticalScroll }) { view = view.copy(verticalScroll = it) }
+    flag("freeMovement", { view.freeMovement }) { view = view.copy(freeMovement = it) }
+    field("rotation", { view.rotation }, { raw -> (raw as? Number)?.toInt()?.takeIf { it in NoteView.ROTATIONS } }) { view = view.copy(rotation = it) }
     int("contrast", 0..200, { view.contrast }) { view = view.copy(contrast = it) }
     int("invert", 0..100, { view.invert }) { view = view.copy(invert = it) }
     int("brightness", 0..200, { view.brightness }) { view = view.copy(brightness = it) }

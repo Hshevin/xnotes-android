@@ -59,6 +59,7 @@ internal enum class ToolbarButton(val labelKey: String, val icon: ImageVector, v
     TAPE(Tool.TAPE, XnotesIcons.tape),
     SHAPE(Tool.SHAPE, XnotesIcons.shape),
     RULER("ruler", XnotesIcons.ruler),
+    WAND("tool_wand", XnotesIcons.magicWand),
     MAP(Tool.MAP, XnotesIcons.mindMap),
     TEXT(Tool.TEXT, XnotesIcons.text),
     TEXT_BOX(Tool.TEXT_BOX, XnotesIcons.textBox),
@@ -166,6 +167,7 @@ internal val ToolbarItem.button: ToolbarButton? get() = when (this) {
     ToolbarItem.REDO -> ToolbarButton.REDO
     ToolbarItem.AI -> ToolbarButton.AI
     ToolbarItem.RULER -> ToolbarButton.RULER
+    ToolbarItem.WAND -> ToolbarButton.WAND
     else -> ToolbarButton.entries.firstOrNull { it.tool?.id == id }
 }
 
@@ -182,6 +184,10 @@ private fun ToolbarTool(item: ToolbarItem, editor: InkEditor, palette: ToolbarPa
                 editor.popup = null
                 editor.ruler.toggle()
             }
+        }
+        ToolbarItem.WAND -> {
+            val focused = LocalWorkspace.current?.let { it.focused.editor === editor } ?: true
+            GlideIcon(ToolbarButton.WAND, item.id, palette, chosen = focused && editor.wand, enabled = !editor.active, onClick = editor::toggleWand)
         }
         ToolbarItem.IMAGE -> {
             ToolButton(editor, ToolbarButton.IMAGE, palette)

@@ -191,7 +191,7 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
 
         /** Home, the title and the panel button always lead the bar, and the pen styles live in the pen's own popup. */
         private val IPAD_ITEMS = ToolbarItem.entries.toSet() - setOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY,
-            ToolbarItem.SPEED, ToolbarItem.TAPER, ToolbarItem.WAND, ToolbarItem.LAYERS)
+            ToolbarItem.SPEED, ToolbarItem.TAPER, ToolbarItem.LAYERS)
         val NOTE_BAR: Set<ToolbarItem> = ToolbarLayout.NOTE_ITEMS intersect IPAD_ITEMS
         val CANVAS_BAR: Set<ToolbarItem> = (ToolbarLayout.CANVAS_ITEMS intersect IPAD_ITEMS) - ToolbarItem.TEXT_BOX
 
@@ -201,7 +201,7 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
             listOf(
                 ToolbarSection(listOf(ToolbarEntry(ToolbarItem.PEN), ToolbarEntry(ToolbarItem.HIGHLIGHTER), ToolbarEntry(ToolbarItem.ERASER))),
                 ToolbarSection(listOf(ToolbarEntry(ToolbarItem.PAN), ToolbarEntry(ToolbarItem.SELECT), ToolbarEntry(ToolbarItem.LASSO), ToolbarEntry(ToolbarItem.SCREENSHOT), ToolbarEntry(ToolbarItem.AI))),
-                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.TAPE), ToolbarEntry(ToolbarItem.SHAPE), ToolbarEntry(ToolbarItem.MAP), ToolbarEntry(ToolbarItem.RULER), ToolbarEntry(ToolbarItem.TEXT))),
+                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.WAND), ToolbarEntry(ToolbarItem.TAPE), ToolbarEntry(ToolbarItem.SHAPE), ToolbarEntry(ToolbarItem.MAP), ToolbarEntry(ToolbarItem.RULER), ToolbarEntry(ToolbarItem.TEXT))),
                 ToolbarSection(listOf(ToolbarEntry(ToolbarItem.IMAGE))),
                 ToolbarSection(listOf(ToolbarEntry(ToolbarItem.COLORS))),
                 ToolbarSection(listOf(ToolbarEntry(ToolbarItem.UNDO), ToolbarEntry(ToolbarItem.REDO))),

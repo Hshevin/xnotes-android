@@ -25,6 +25,9 @@ import kotlin.math.roundToInt
 /** Minimum zoom allowed on paged notes and PDFs, permitting shrinking well below screen width. */
 internal fun computePagedMinZoom(fit: Double): Double = minOf(fit * 0.35, 0.25).coerceAtLeast(0.12)
 
+/** Points past the end at which letting go adds a page. */
+private const val PULL_TO_ADD = 96.0
+
 internal class PagedView(
     private val editor: InkEditor,
     private val dark: Boolean,
@@ -35,7 +38,12 @@ internal class PagedView(
     private val painter = PageImages(doc, dark, filterProvider = { editor.view.pdfFilter }, fadeProvider = { editor.audio.fade })
     private val renderQueue = dispatch_queue_create("com.xnotes.paged.render", null)
     private val paper = UIView()
-    private var placement = PagePlacement(doc, mode = editor.view.mode)
+    private var placement = place(doc.pages.toList())
+    private fun place(pages: List<Page>, aspect: Double = 0.0) =
+        editor.view.let { PagePlacement(doc, pages, it.mode, it.rotation, it.verticalScroll, aspect) }
+    private val turned get() = placement.rotation % 180 != 0
+    val rotation get() = placement.rotation
+    private var freed = editor.view.freeMovement
     private val places get() = placement.places
     private val frames get() = placement.frames
     private val spaceRef: InkSpace
@@ -109,15 +117,16 @@ internal class PagedView(
         sharpGen++
         val nextPages = painter.displayPages.toList()
         val nextFrames = nextPages.map { it.paperRect(doc) }
-        val modeChanged = placement.mode != editor.view.mode
+        val modeChanged = editor.view.let { placement.mode != it.mode || placement.rotation != it.rotation || placement.vertical != it.verticalScroll }
         val structureChanged = placement.pages != nextPages || placement.frames != nextFrames || modeChanged
         if (structureChanged) {
-            val oldWidth = placement.width
+            val oldWidth = placement.fitWidth
             val reading = editor.panels.page
-            placement = PagePlacement(doc, nextPages, editor.view.mode); sizePaper()
-            if (oldWidth != placement.width) {
-                if (editor.textSurface?.target is PageText && fittedWidth > 0.0) {
-                    fitZoom = fittedWidth / placement.width
+            placement = place(nextPages, placement.aspect); sizePaper()
+            if (modeChanged) (superview as? PageStage)?.turn()
+            if (oldWidth != placement.fitWidth || modeChanged) {
+                if (editor.textSurface?.target is PageText && fittedWidth > 0.0 && !modeChanged) {
+                    fitZoom = fittedWidth / placement.fitWidth
                     limitZoom()
                 } else fittedWidth = 0.0
             }
@@ -180,24 +189,57 @@ internal class PagedView(
     /** Zoom about the middle of the clear view, or bring [focus] (in paper space) there. */
     private fun zoomTo(target: Double, focus: Pt? = null) {
         if (closed || fittedWidth == 0.0) return
-        val height = bounds.useContents { size.height }
-        val middle = focus ?: contentOffset.useContents { Pt((x + sidebar + fittedWidth / 2) / zoomScale, (y + height / 2) / zoomScale) }
+        val (width, height) = bounds.useContents { (size.width - sidebar) to size.height }
+        val middle = focus ?: contentOffset.useContents { Pt((x + sidebar + width / 2) / zoomScale, (y + height / 2) / zoomScale) }
         val range = zoomRange()
         minimumZoomScale = range.start; maximumZoomScale = range.endInclusive
         panelFocus = null
         zoomScale = target.coerceIn(range)
         centerPaper()
-        scrollClamped(middle.x * zoomScale - sidebar - fittedWidth / 2, middle.y * zoomScale - height / 2)
+        scrollClamped(middle.x * zoomScale - sidebar - width / 2, middle.y * zoomScale - height / 2)
+        settleRow()
         editor.noteZoom(zoomScale / fitZoom)
         sharpGen++; clearSharpTiles(); sharpDirty = true
         refreshSharpTiles()
     }
 
-    private fun scrollClamped(x: Double, y: Double) {
-        val left = -contentInset.useContents { left }
-        val right = maxOf(left, contentSize.useContents { width } - bounds.useContents { size.width } + contentInset.useContents { right })
-        val bottom = maxOf(0.0, contentSize.useContents { height } - bounds.useContents { size.height } + caretBottomInset)
-        setContentOffset(CGPointMake(x.coerceIn(left, right), y.coerceIn(0.0, bottom)))
+    private fun clamped(x: Double, y: Double): Pt {
+        val (w, h) = bounds.useContents { size.width to size.height }
+        val (cw, ch) = contentSize.useContents { width to height }
+        return contentInset.useContents {
+            Pt(x.coerceIn(-left, maxOf(-left, cw - w + right)), y.coerceIn(-top, maxOf(-top, ch - h + bottom)))
+        }
+    }
+
+    private fun scrollClamped(x: Double, y: Double) = clamped(x, y).let { setContentOffset(CGPointMake(it.x, it.y)) }
+
+    /** The clear part of the window over the paper as read, were the scroll at [at]. */
+    private fun shownWindow(at: Pt = contentOffset.useContents { Pt(x, y) }): Rect = bounds.useContents {
+        placement.toShown(Rect((at.x + sidebar) / zoomScale, at.y / zoomScale, (size.width - sidebar) / zoomScale, size.height / zoomScale))
+    }
+
+    /** The scroll that puts the window's top left, as read, at [x], [y]. */
+    private fun offsetFor(x: Double, y: Double): Pt {
+        val window = shownWindow()
+        val to = placement.toView(Rect(x, y, window.w, window.h))
+        return clamped(to.x * zoomScale - sidebar, to.y * zoomScale)
+    }
+
+    private fun moveTo(x: Double, y: Double) = offsetFor(x, y).let { setContentOffset(CGPointMake(it.x, it.y)) }
+
+    /** A scroll distance as it looks on screen. */
+    private fun asShown(v: Pt) = when (placement.rotation) {
+        90 -> Pt(-v.y, v.x)
+        180 -> Pt(-v.x, -v.y)
+        270 -> Pt(v.y, -v.x)
+        else -> v
+    }
+
+    /** Side by side, the window never rests between two rows. */
+    private fun settleRow(index: Int = doc.pages.indexOf(editor.panels.page)) {
+        if (placement.vertical || index !in places.indices) return
+        val window = shownWindow()
+        moveTo(placement.restX(placement.rowOf(index), window.x, window.w), window.y)
     }
 
     private val port = object : EditorViewport {
@@ -205,14 +247,93 @@ internal class PagedView(
         override fun fitWidth() = fitRow { fitZoom }
         override fun fitHeight() = fitRow(::tall)
         override fun fitAll() = fitRow { row -> minOf(fitZoom, tall(row)) }
-        private fun tall(row: Rect) = bounds.useContents { size.height } / (row.h + 2 * placement.gap)
+        override val middle: Pt? get() = if (fittedWidth == 0.0) null else placement.toView(shownWindow()).center
+        override fun turnPage(delta: Int) {
+            val index = doc.pages.indexOf(editor.panels.page)
+            if (index < 0 || editor.active) return
+            val row = (placement.rowOf(index) + delta).coerceIn(placement.rows.indices)
+            editor.panels.showPage(doc.pages[placement.rows[row].first])
+        }
     }
+
+    private fun tall(row: Rect) = bounds.useContents { if (turned) size.width else size.height } / (row.h + 2 * placement.gap)
 
     private fun fitRow(scale: (Rect) -> Double) {
         val index = doc.pages.indexOf(editor.panels.page)
         if (editor.zoomLocked || editor.active || index !in places.indices) return
-        val row = placement.row(index)
-        zoomTo(scale(row), row.center)
+        val row = placement.shownRow(index)
+        zoomTo(scale(row), placement.toView(row).center)
+    }
+
+    private var dragRow = 0
+    private var pullHint: UILabel? = null
+    private var pullReady = false
+    private val canAddByPull get() = !editor.effectiveReadOnly && !editor.active && caretBottomInset == 0.0 && textInput.target == null
+
+    /** How far the window hangs past the end of the note, in points as read. */
+    private fun pulledPastEnd(): Double {
+        val at = contentOffset.useContents { Pt(x, y) }
+        if (!placement.vertical) {
+            val last = placement.rows.lastIndex
+            if (dragRow != last) return 0.0
+            val window = shownWindow()
+            return (window.x - placement.restX(last, window.x, window.w)) * zoomScale
+        }
+        return asShown(at - clamped(at.x, at.y)).y
+    }
+
+    private val pullNeeded get() = if (placement.vertical) PULL_TO_ADD else maxOf(PULL_TO_ADD, fittedWidth * 0.16)
+
+    private fun followPull() {
+        val pull = if (dragging && canAddByPull && !zooming) pulledPastEnd() else 0.0
+        if (pull < 12.0) {
+            pullHint?.removeFromSuperview(); pullHint = null; pullReady = false
+            return
+        }
+        val ready = pull >= pullNeeded
+        val hint = pullHint ?: UILabel().also {
+            it.font = UIFont.systemFontOfSize(com.xnotes.iosapp.ui.theme.TextSize.body.value.toDouble())
+            it.textColor = UIColor.secondaryLabelColor
+            it.textAlignment = NSTextAlignmentCenter
+            it.transform = CGAffineTransformMakeRotation(-placement.rotation * kotlin.math.PI / 180)
+            addSubview(it); pullHint = it
+        }
+        hint.text = text(if (ready) "release_to_add_page" else "pull_to_add_page")
+        hint.sizeToFit()
+        if (ready != pullReady) {
+            pullReady = ready
+            if (ready) UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleLight).impactOccurred()
+        }
+        val window = shownWindow()
+        val end = placement.shownRow(doc.pages.lastIndex)
+        val at = if (placement.vertical) Rect(window.centerX, end.bottom + (placement.gap + pull / zoomScale) / 2, 0.0, 0.0)
+            else Rect(end.right + placement.gap + pull / zoomScale / 2, window.centerY, 0.0, 0.0)
+        hint.center = placement.toView(at).let { CGPointMake(it.x * zoomScale, it.y * zoomScale) }
+    }
+
+    /** True when the pull past the end was long enough and a page is on its way. */
+    private fun releasePull(): Boolean {
+        if (!canAddByPull || pulledPastEnd() < pullNeeded) return false
+        pullHint?.removeFromSuperview(); pullHint = null; pullReady = false
+        NSOperationQueue.mainQueue.addOperationWithBlock { if (!closed && canAddByPull) editor.panels.add(doc.pages.last()) }
+        return true
+    }
+
+    /** Where a side-by-side drag comes to rest: on its own row, or the next once it was pulled clear. */
+    private fun rowTarget(velocity: Pt, target: Pt): Pt {
+        val window = shownWindow()
+        val pull = (window.x - placement.restX(dragRow, window.x, window.w)) * zoomScale
+        val finger = asShown(velocity) * -1000.0
+        val turns = com.xnotes.canvas.PaginatedFlipPolicy.shouldCommitOnRelease(
+            pull, fittedWidth.roundToInt(), 1.0, finger.x, finger.y, zoomScale / fitZoom,
+        )
+        val next = dragRow + if (!turns) 0 else if (pull > 0) 1 else -1
+        if (next == dragRow || next !in placement.rows.indices) {
+            val rest = shownWindow(target)
+            return offsetFor(placement.restX(dragRow, rest.x, rest.w), rest.y)
+        }
+        val edge = if (next > dragRow) -1e9 else 1e9
+        return offsetFor(placement.restX(next, edge, window.w), placement.shownRow(placement.rows[next].first).y - placement.gap)
     }
 
     private var scroller: platform.QuartzCore.CADisplayLink? = null
@@ -236,16 +357,15 @@ internal class PagedView(
         val seconds = if (scrolledAt == 0.0) 0.0 else (link.timestamp - scrolledAt).coerceIn(0.0, 0.05)
         scrolledAt = link.timestamp
         if (window == null || editor.active || tracking || dragging || decelerating || zooming) return
-        val bottom = contentSize.useContents { height } - bounds.useContents { size.height } + caretBottomInset
-        val y = contentOffset.useContents { y }
-        if (y >= bottom) { editor.autoScroll = false; followAutoScroll(); return }
         owed += AppPreferences.autoScrollSpeed / 10.0 * doc.dpi / 25.4 * zoomScale * seconds
         val pixel = 1.0 / (window?.screen?.scale ?: contentScaleFactor)
         val step = kotlin.math.floor(owed / pixel) * pixel
         if (step <= 0.0) return
         owed -= step
         panelFocus = null
-        setContentOffset(CGPointMake(contentOffset.useContents { x }, minOf(y + step, bottom)))
+        val before = shownWindow()
+        moveTo(before.x, before.y + step / zoomScale)
+        if (shownWindow().y <= before.y) { editor.autoScroll = false; followAutoScroll() }
     }
 
     /** One hairline round each sheet at any zoom: white paper lies on a white desk in light. */
@@ -264,29 +384,49 @@ internal class PagedView(
         centerPaper()
     }
 
+    /** Centres paper smaller than the window, and lets it travel further where the reader asked for that. */
     private fun centerPaper() {
-        val viewW = bounds.useContents { size.width }
-        if (viewW <= 0.0) return
-        val contentW = placement.width * zoomScale
-        val horiz = ((viewW - sidebar - contentW) / 2.0).coerceAtLeast(0.0)
-        val cur = contentInset
-        val same = cur.useContents { left == horiz + sidebar && right == horiz && bottom == caretBottomInset && top == 0.0 }
-        if (!same) contentInset = UIEdgeInsetsMake(0.0, horiz + sidebar, caretBottomInset, horiz)
+        val (viewW, viewH) = bounds.useContents { (size.width - sidebar) to size.height }
+        if (viewW <= 0.0 || viewH <= 0.0) return
+        val spareX = (viewW - placement.width * zoomScale).coerceAtLeast(0.0)
+        val spareY = (viewH - placement.height * zoomScale).coerceAtLeast(0.0)
+        var left = spareX / 2; var right = left; var top = spareY / 2; var bottom = top
+        // A note shorter than the window starts at its top, wherever that lies in a turned view.
+        if (placement.vertical) when (placement.rotation) {
+            90 -> { left = 0.0; right = spareX }
+            180 -> { top = spareY; bottom = 0.0 }
+            270 -> { left = spareX; right = 0.0 }
+            else -> { top = 0.0; bottom = 0.0 }
+        } else if (turned) { top = viewH / 2; bottom = top } else { left = viewW / 2; right = left }
+        if (editor.view.freeMovement) {
+            // Any edge of the paper may reach the middle of the window.
+            val reachX = (viewW / 2 - placement.gap * zoomScale).coerceAtLeast(0.0)
+            val reachY = (viewH / 2 - placement.gap * zoomScale).coerceAtLeast(0.0)
+            if (placement.vertical || turned) { left = maxOf(left, reachX); right = maxOf(right, reachX) }
+            if (placement.vertical || !turned) { top = maxOf(top, reachY); bottom = maxOf(bottom, reachY) }
+        }
+        left += sidebar
+        bottom = maxOf(bottom, caretBottomInset)
+        val same = contentInset.useContents { this.left == left && this.right == right && this.bottom == bottom && this.top == top }
+        if (!same) contentInset = UIEdgeInsetsMake(top, left, bottom, right)
     }
 
     private val jump: (Page) -> Unit = { page ->
         editor.shapeDraw?.finishPolygonDraft()
         panelFocus = page
         layoutIfNeeded()
-        places.getOrNull(doc.pages.indexOf(page))?.let { rect ->
-            val maxY = contentSize.useContents { height } - bounds.useContents { size.height }
-            setContentOffset(CGPointMake(contentOffset.useContents { x }, ((rect.y - placement.gap) * zoomScale).coerceIn(0.0, maxY.coerceAtLeast(0.0))))
+        val index = doc.pages.indexOf(page)
+        placement.shown.getOrNull(index)?.let { rect ->
+            val window = shownWindow()
+            val x = if (placement.vertical) window.x else placement.restX(placement.rowOf(index), -1e9, window.w)
+            moveTo(x, rect.y - placement.gap)
             sharpDirty = true
             refreshSharpTiles()
         }
     }
     private var sidebar = 0.0
     private var fittedWidth = 0.0
+    private var started = false
     private var closed = false
     private val zoomDelegate = object : NSObject(), UIScrollViewDelegateProtocol {
         override fun viewForZoomingInScrollView(scrollView: UIScrollView): UIView = paper
@@ -295,8 +435,10 @@ internal class PagedView(
             visible.values.forEach(::outline)
             if (zooming) editor.showZoom(zoomScale / fitZoom)
         }
+        override fun scrollViewDidScroll(scrollView: UIScrollView) { if (dragging || pullHint != null) followPull() }
         override fun scrollViewWillBeginDragging(scrollView: UIScrollView) {
             panelFocus = null
+            dragRow = placement.rowOf(doc.pages.indexOf(editor.panels.page).coerceAtLeast(0))
             com.xnotes.iosapp.audio.Playback.userMoved(editor.audio)
         }
         override fun scrollViewWillBeginZooming(scrollView: UIScrollView, withView: UIView?) {
@@ -307,13 +449,20 @@ internal class PagedView(
         override fun scrollViewDidEndZooming(scrollView: UIScrollView, withView: UIView?, atScale: Double) {
             editor.showZoom(atScale / fitZoom)
             centerPaper()
+            settleRow()
             sharpDirty = true
             refreshSharpTiles()
         }
         override fun scrollViewWillEndDragging(
             scrollView: UIScrollView, withVelocity: CValue<CGPoint>, targetContentOffset: CPointer<CGPoint>?,
         ) {
-            if (targetContentOffset != null && !AppPreferences.momentum) {
+            if (targetContentOffset == null) return
+            val adding = releasePull()
+            if (!placement.vertical) {
+                val at = rowTarget(withVelocity.useContents { Pt(x, y) }, Pt(targetContentOffset.pointed.x, targetContentOffset.pointed.y))
+                targetContentOffset.pointed.x = at.x
+                targetContentOffset.pointed.y = at.y
+            } else if (!AppPreferences.momentum && !adding) {
                 contentOffset.useContents {
                     targetContentOffset.pointed.x = x
                     targetContentOffset.pointed.y = y
@@ -344,26 +493,25 @@ internal class PagedView(
             override val density get() = window?.screen?.scale ?: contentScaleFactor
             override val zoom get() = zoomScale
             override fun scrollForCaret(delta: Pt, bottomInset: Double) {
-                caretBottomInset = bottomInset
+                // The keyboard covers the foot of the window, which is not the foot of a turned view.
+                caretBottomInset = if (placement.rotation == 0) bottomInset else 0.0
                 centerPaper()
                 if (delta == Pt.ZERO) return
-                val minX = -contentInset.useContents { left }
-                val maxX = (contentSize.useContents { width } - bounds.useContents { size.width } + contentInset.useContents { right }).coerceAtLeast(minX)
-                val maxY = (contentSize.useContents { height } - bounds.useContents { size.height } + bottomInset).coerceAtLeast(0.0)
                 panelFocus = null
-                setContentOffset(contentOffset.useContents { CGPointMake((x + delta.x).coerceIn(minX, maxX), (y + delta.y).coerceIn(0.0, maxY)) })
+                contentOffset.useContents { Pt(x, y) }.let { scrollClamped(it.x + delta.x, it.y + delta.y) }
             }
             override fun paper(page: Int) = places.getOrNull(page)
             override fun hasPage(page: Int) = page in places.indices
             override fun stopMomentum() {
                 if (!decelerating) return
-                val minX = -contentInset.useContents { left }
-                val minY = -contentInset.useContents { top }
-                val maxX = (contentSize.useContents { width } - bounds.useContents { size.width } +
-                    contentInset.useContents { right }).coerceAtLeast(minX)
-                val maxY = (contentSize.useContents { height } - bounds.useContents { size.height } +
-                    contentInset.useContents { bottom }).coerceAtLeast(minY)
-                setContentOffset(contentOffset.useContents { CGPointMake(x.coerceIn(minX, maxX), y.coerceIn(minY, maxY)) }, animated = false)
+                contentOffset.useContents { Pt(x, y) }.let { scrollClamped(it.x, it.y) }
+                settleRow()
+            }
+            override val rotation get() = placement.rotation
+            override fun onScreen(view: Rect): Rect {
+                val stage = superview ?: return view
+                val at = bounds.useContents { CGRectMake(origin.x + view.x, origin.y + view.y, view.w, view.h) }
+                return convertRect(at, toView = stage).useContents { Rect(origin.x, origin.y, size.width, size.height) }
             }
             override fun writable(page: Int) = doc.pages.getOrNull(page)?.layers?.writable == true
             override fun pageAt(content: Pt) = places.indexOfFirst { it.contains(content) }.takeIf { it >= 0 }
@@ -432,6 +580,7 @@ internal class PagedView(
                     val viewH = bounds.useContents { size.height }
                     val viewW = bounds.useContents { size.width }
                     scrollClamped(center.x * zoomScale - sidebar - (viewW - sidebar) / 2.0, center.y * zoomScale - viewH / 2.0)
+                    settleRow(idx)
                 }
             }
         }
@@ -519,38 +668,44 @@ internal class PagedView(
     override fun layoutSubviews() {
         super.layoutSubviews()
         if (closed) return
-        val total = bounds.useContents { size.width }
-        sidebar = editor.sidebarCover(total)
-        val width = total - sidebar
-        if (width <= 0) return
+        val (total, tall) = bounds.useContents { size.width to size.height }
+        sidebar = if (placement.rotation == 0) editor.sidebarCover(total) else 0.0
+        val clear = total - sidebar
+        if (clear <= 0 || tall <= 0) return
+        val width = if (turned) tall else clear
+        val aspect = width / if (turned) clear else tall
+        if (!placement.vertical && placement.aspect != aspect) {
+            placement = place(placement.pages, aspect); sizePaper()
+            visible.values.forEach { it.removeFromSuperview() }; visible.clear(); wetViews.clear(); clearSharpTiles()
+            fittedWidth = 0.0
+        }
         if (fittedWidth != width) {
+            val first = fittedWidth == 0.0
+            val before = shownWindow()
             val previous = fittedWidth
-            val before = contentOffset.useContents { Pt(x, y) } / zoomScale
             fittedWidth = width
-            fitZoom = width / placement.width
+            fitZoom = width / placement.fitWidth
+            val reading = doc.pages.indexOf(editor.panels.page).takeIf { started && it >= 0 } ?: initialPage.coerceIn(places.indices)
+            started = true
             val range = zoomRange()
             minimumZoomScale = range.start; maximumZoomScale = range.endInclusive
-            zoomScale = (if (previous == 0.0) fitZoom else zoomScale * width / previous).coerceIn(range)
+            val opening = if (placement.vertical) fitZoom else minOf(fitZoom, tall(placement.shownRow(reading)))
+            zoomScale = (if (first) opening else zoomScale * width / previous).coerceIn(range)
             centerPaper()
             editor.noteZoom(zoomScale / fitZoom)
-            if (previous == 0.0) setContentOffset(CGPointMake(-contentInset.useContents { left }, 0.0))
-            if (previous > 0.0) {
-                val left = -contentInset.useContents { left }
-                val right = maxOf(left, placement.width * zoomScale - total + contentInset.useContents { right })
-                val bottom = maxOf(0.0, placement.height * zoomScale - bounds.useContents { size.height } + caretBottomInset)
-                setContentOffset(CGPointMake((before.x * zoomScale).coerceIn(left, right), (before.y * zoomScale).coerceIn(0.0, bottom)))
-            } else if (initialPage in places.indices && initialPage > 0) {
-                val rect = places[initialPage]
-                val maxY = (contentSize.useContents { height } - bounds.useContents { size.height }).coerceAtLeast(0.0)
-                setContentOffset(CGPointMake(-contentInset.useContents { left }, ((rect.y - placement.gap) * zoomScale).coerceIn(0.0, maxY)))
+            val window = shownWindow()
+            when {
+                !first -> { moveTo(before.x, before.y); settleRow(reading) }
+                placement.vertical -> moveTo((placement.fitWidth - window.w) / 2, if (reading == 0) 0.0 else placement.shown[reading].y - placement.gap)
+                else -> moveTo(placement.restX(placement.rowOf(reading), -1e9, window.w), placement.shown[reading].y - placement.gap)
             }
-        }
+        } else centerPaper()
         val viewport = convertRect(bounds, toView = paper).useContents { Rect(origin.x, origin.y, size.width, size.height) }
         input.setFrame(bounds)
         if (editor.ruler.visible) editor.ruler.zoom = spaceRef.zoom
         if (doc.bookmarks.isNotEmpty() || editor.selecting || input.shapeDraw.hasOverlay || editor.tool == Tool.INSERT_SPACE || editor.search.open || pdfController.hasVisibleChrome) input.setNeedsDisplay()
         textInput.view.setFrame(bounds); textInput.view.setNeedsDisplay()
-        if (!editor.active) editor.panels.page = panelFocus ?: doc.pages[places.indexOfFirst { it.bottom >= viewport.centerY }.let { if (it in doc.pages.indices) it else doc.pages.lastIndex }]
+        if (!editor.active) editor.panels.page = panelFocus ?: doc.pages[placement.readAt(shownWindow().center).coerceAtMost(doc.pages.lastIndex)]
         val indices = places.indices.filter { places[it].intersects(viewport) }.toSet()
         for (index in visible.keys - indices) {
             visible.remove(index)?.removeFromSuperview(); wetViews.remove(index)
@@ -628,8 +783,20 @@ internal class PagedView(
         showsVerticalScrollIndicator = editor.view.scrollbar
         showsHorizontalScrollIndicator = editor.view.scrollbar
         if (fittedWidth > 0.0 && !zooming) zoomRange().let { if (minimumZoomScale != it.start || maximumZoomScale != it.endInclusive) limitZoom() }
+        if (editor.autoScroll && !placement.vertical) editor.autoScroll = false
         followAutoScroll()
-        if (sidebar != editor.sidebarCover(bounds.useContents { size.width })) setNeedsLayout()
+        decelerationRate = if (placement.vertical) UIScrollViewDecelerationRateNormal else UIScrollViewDecelerationRateFast
+        directionalLockEnabled = !placement.vertical
+        // The end of the note can always be pulled, even when the whole of it fits.
+        alwaysBounceVertical = placement.vertical != turned && !editor.effectiveReadOnly
+        alwaysBounceHorizontal = placement.vertical == turned && !editor.effectiveReadOnly
+        if (freed != editor.view.freeMovement) {
+            freed = editor.view.freeMovement
+            centerPaper()
+            contentOffset.useContents { Pt(x, y) }.let { scrollClamped(it.x, it.y) }
+            settleRow()
+        }
+        if (placement.rotation == 0 && sidebar != editor.sidebarCover(bounds.useContents { size.width })) setNeedsLayout()
         if (editor.ruler.visible) editor.ruler.zoom = spaceRef.zoom
         textInput.configure()
         val lockedPan = if (editor.zoomLocked) AppPreferences.zoomLockPan else "single"
@@ -661,5 +828,29 @@ internal class PagedView(
         editor.audio.visiblePageCenter = null
         editor.audio.followPageItem = null
         editor.captureCurrentPageForAi = null
+    }
+}
+
+/** Holds the pages at the angle they are read at; a turned page leaves the side panel its own room. */
+internal class PageStage(private val editor: InkEditor, val pages: PagedView) : UIView(frame = CGRectZero.readValue()) {
+    init { clipsToBounds = true; backgroundColor = pages.backgroundColor; addSubview(pages) }
+
+    fun turn() { setNeedsLayout(); layoutIfNeeded() }
+
+    fun configure(finger: Boolean) { pages.configure(finger); if (pages.rotation != 0) setNeedsLayout() }
+
+    override fun layoutSubviews() {
+        super.layoutSubviews()
+        val (width, height) = bounds.useContents { size.width to size.height }
+        if (width <= 0 || height <= 0) return
+        val cover = if (pages.rotation == 0) 0.0 else editor.sidebarCover(width)
+        val odd = pages.rotation % 180 != 0
+        val w = if (odd) height else width - cover
+        val h = if (odd) width - cover else height
+        pages.transform = if (pages.rotation == 0) CGAffineTransformIdentity.readValue() else CGAffineTransformMakeRotation(pages.rotation * kotlin.math.PI / 180)
+        // A scroll view's bounds start at its scroll offset.
+        if (pages.bounds.useContents { size.width != w || size.height != h })
+            pages.setBounds(pages.contentOffset.useContents { CGRectMake(x, y, w, h) })
+        pages.center = CGPointMake(cover + (width - cover) / 2, height / 2)
     }
 }

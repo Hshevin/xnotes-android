@@ -85,6 +85,8 @@ internal class DocumentPanels(private val editor: InkEditor) {
         }
     }
 
+    fun toggleLast() { if (shown != null || editor.preparePanelChange()) toggle() }
+
     /** The sidebar button: shut the panel, or bring it back on the tab it was left on. */
     fun toggle() {
         val now = shown

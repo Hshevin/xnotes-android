@@ -278,7 +278,7 @@ private fun ColumnScope.Viewer(
                                     restoreMap = pane.restoreMap,
                                     onFollowMapSource = { _, ref, from -> window.followSource(pane, ref, from) },
                                 ) { renderFailed = true }
-                            } else PagedView(model, dark, activePage) { renderFailed = true }
+                            } else PageStage(model, PagedView(model, dark, activePage) { renderFailed = true })
                         } catch (_: Exception) { model.releaseSurface(); renderFailed = true; UIView() }
                     },
                     modifier = Modifier.fillMaxSize().onGloballyPositioned {
@@ -293,13 +293,13 @@ private fun ColumnScope.Viewer(
                         model.view; model.autoScroll; model.ruler.visible
                         when (view) {
                             is CanvasView -> view.configure(model.finger)
-                            is PagedView -> view.configure(model.finger)
+                            is PageStage -> view.configure(model.finger)
                         }
                     },
                     onRelease = { view ->
                         when (view) {
                             is CanvasView -> { view.close(); model.releaseSurface() }
-                            is PagedView -> { view.close(); model.releaseSurface() }
+                            is PageStage -> { view.pages.close(); model.releaseSurface() }
                         }
                     },
                 )

@@ -26,6 +26,10 @@ internal interface InkSpace : PageSpace {
     fun night(page: Int): Boolean
     fun scrollForCaret(delta: Pt, bottomInset: Double) {}
     fun overlayInk(page: Int) = if (night(page)) white else black
+    /** Degrees clockwise the view is turned on screen. */
+    val rotation get() = 0
+    /** A rect of the view, in points, where it lies on screen. */
+    fun onScreen(view: Rect): Rect = view
 }
 
 internal val fingerTypes = listOf(UITouchTypeDirect)
@@ -84,6 +88,7 @@ internal class InkInput(
     private fun refreshInk() { layered?.update(ink); setNeedsDisplay() }
     private var hover: Pt? = null
     private var detached = false
+    private val fading = FadingInk({ ink != null }, ::setNeedsDisplay)
     private val selection = ItemSelection(editor, space, ::setNeedsDisplay)
     val shapeDraw = ShapeDrawController(editor, space, ::setNeedsDisplay)
     val tapeDraw = TapeDrawController(editor, space, ::setNeedsDisplay)
@@ -113,6 +118,7 @@ internal class InkInput(
     init {
         editor.shapeDraw?.finishPolygonDraft()
         editor.dropSpace = space
+        editor.fading = fading
         editor.selection = selection
         editor.shapeDraw = shapeDraw
         editor.tapeDraw = tapeDraw
@@ -141,6 +147,7 @@ internal class InkInput(
 
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent?) {
         editor.onFocus?.invoke()
+        claimKeyboard()
         if (startRuler(touches)) return
         if (detached || editor.effectiveReadOnly || editor.tool == Tool.TEXT || editor.tool == Tool.TEXT_BOX || editor.tool == Tool.PAN || editor.tool == Tool.IMAGE ||
             (owner?.type == UITouchTypePencil && !specialTracking)) return
@@ -427,6 +434,8 @@ internal class InkInput(
 
     fun close() {
         detached = true; finishRuler(true); finish(emptyList(), true)
+        fading.clear()
+        if (editor.fading === fading) editor.fading = null
         if (editor.dropSpace === space) editor.dropSpace = null
         if (editor.selection === selection) editor.selection = null
         if (editor.shapeDraw === shapeDraw) {
@@ -440,27 +449,25 @@ internal class InkInput(
 
     override fun canBecomeFirstResponder(): Boolean = !detached
 
+    /** Hardware keys reach the page unless a text box or a field has the keyboard. */
+    private fun claimKeyboard() {
+        if (!isFirstResponder() && editor.textSurface?.target == null) becomeFirstResponder()
+    }
+
+    override fun didMoveToWindow() {
+        super.didMoveToWindow()
+        if (window != null) claimKeyboard()
+    }
+
     override fun pressesBegan(presses: Set<*>, withEvent: UIPressesEvent?) {
         val key = presses.filterIsInstance<UIPress>().singleOrNull()?.key
         if (key != null) {
             val shift = key.modifierFlags and UIKeyModifierShift != 0L
-            if (shift && key.modifierFlags and (UIKeyModifierControl or UIKeyModifierCommand) != 0L &&
-                key.charactersIgnoringModifiers.lowercase() == "t" && AppPreferences.tabsEnabled) {
-                editor.onReopenTab?.invoke()
-                return
-            }
-            if (key.modifierFlags and UIKeyModifierCommand != 0L) when (key.charactersIgnoringModifiers.lowercase()) {
-                "z" -> { editor.replay(!shift); return }
-                "f" -> { if (editor.session.note != null) { editor.search.show(); return } }
-            }
-            if (key.charactersIgnoringModifiers == UIKeyInputEscape) {
-                when {
-                    editor.popup != null -> { editor.popup = null; return }
-                    editor.search.open -> { editor.search.close(); return }
-                    editor.readingMode -> { editor.toggleReadingMode(); return }
-                    selection.members.isNotEmpty() -> { selection.clear(); return }
-                }
-            }
+            val command = key.modifierFlags and (UIKeyModifierControl or UIKeyModifierCommand) != 0L
+            val alternate = key.modifierFlags and UIKeyModifierAlternate != 0L
+            val input = key.charactersIgnoringModifiers
+            if (!alternate && editor.pressOnMap(input, command)) return
+            if (EditorKey.of(input, command, shift, alternate, editor.session.canvas != null)?.let(editor::press) == true) return
         }
         super.pressesBegan(presses, withEvent)
     }
@@ -491,7 +498,7 @@ internal class InkInput(
         val hasShape = shapeDraw.hasOverlay
         val hasTape = tapeDraw.tracking
         val hasScreenshot = screenshotCtrl.selectionRect != null
-        if (ink == null && !editor.selecting && !hasPdfChrome && !hasInsertSpace && !hasShape && !hasTape && !hasScreenshot) {
+        if (ink == null && fading.strokes.isEmpty() && !editor.selecting && !hasPdfChrome && !hasInsertSpace && !hasShape && !hasTape && !hasScreenshot) {
             pdf?.place()
             return
         }
@@ -524,11 +531,19 @@ internal class InkInput(
                     }
                 } finally { surface.recycle() }
             }
-        } else if (ink != null || editor.selecting) {
+        } else if (ink != null || editor.selecting || fading.strokes.isNotEmpty()) {
             CGContextSaveGState(context)
             CGContextScaleCTM(context, space.zoom, space.zoom); CGContextTranslateCTM(context, -space.origin.x, -space.origin.y)
             if (editor.selecting) {
                 selection.paint(context, space, editor.tool, viewport, editor.session.note?.pages?.size ?: 0)
+            }
+            if (fading.strokes.isNotEmpty()) {
+                CGContextSaveGState(context)
+                CGContextSetAlpha(context, fading.alpha)
+                CGContextBeginTransparencyLayer(context, null)
+                fading.strokes.forEach { ribbon(context, it.page, it.stroke) }
+                CGContextEndTransparencyLayer(context)
+                CGContextRestoreGState(context)
             }
             ink?.preview { page, stroke -> ribbon(context, page, stroke) }
             CGContextRestoreGState(context)
@@ -543,7 +558,7 @@ internal class InkInput(
     }
 
     private fun ribbon(context: CGContextRef, page: Int, stroke: Stroke) {
-        if (!space.writable(page) || layered?.handles?.invoke(page) == true) return
+        if (!space.writable(page) || !editor.wand && layered?.handles?.invoke(page) == true) return
         CGContextSaveGState(context)
         space.paper(page)?.let { CGContextClipToRect(context, CGRectMake(it.x, it.y, it.w, it.h)) }
         val offset = space.fromPage(page, Pt.ZERO)

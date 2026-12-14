@@ -1371,3 +1371,11 @@
 "caption_crossover" = "慢速阈值";
 "caption_scale" = "随页面缩放";
 "caption_inverse" = "深色页面上提亮";
+"match_case" = "区分大小写";
+"whole_words" = "全字匹配";
+"tool_wand" = "消失墨迹";
+"caption_vertical_scrolling" = "纵向滚动";
+"caption_free_movement" = "页面自由移动";
+"caption_turn_view" = "旋转显示";
+"pull_to_add_page" = "继续拉动可添加页面";
+"release_to_add_page" = "松开添加页面";

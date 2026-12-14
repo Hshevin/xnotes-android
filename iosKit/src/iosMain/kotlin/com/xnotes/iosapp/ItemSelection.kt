@@ -67,7 +67,7 @@ internal class ItemSelection(private val editor: InkEditor, internal val space: 
             chrome != null -> Rect.bounding(chrome.corners() + listOfNotNull(grip))
             else -> destination?.let { Rect(it.x, it.y, 0.0, 0.0) }
         }
-        val next = content?.let { Rect((it.x - space.origin.x) * space.zoom, (it.y - space.origin.y) * space.zoom, it.w * space.zoom, it.h * space.zoom) }
+        val next = content?.let { space.onScreen(Rect((it.x - space.origin.x) * space.zoom, (it.y - space.origin.y) * space.zoom, it.w * space.zoom, it.h * space.zoom)) }
         if (next != anchor) anchor = next
     }
 
@@ -372,6 +372,17 @@ internal class ItemSelection(private val editor: InkEditor, internal val space: 
         }.oneEdit() ?: return
         editor.begin(); commands.redo(); select(copies); editor.end(commands, false)
     }
+
+    /** Pastes as if [at] had been tapped. */
+    fun pasteAt(at: Pt) {
+        if (editor.effectiveReadOnly || editor.active) return
+        clear()
+        destination = at
+        insert(false)
+    }
+
+    /** Everything unlocked on the canvas, or on page [page]. */
+    fun selectAll(page: Int) = select(editable(page).map { Selected(page, it) })
 
     companion object {
         private const val NUDGE = 24.0

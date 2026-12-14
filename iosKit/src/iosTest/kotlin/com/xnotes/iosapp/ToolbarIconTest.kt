@@ -36,6 +36,7 @@ class ToolbarIconTest {
             "tape" to XnotesIcons.tape,
             "shape" to XnotesIcons.shape,
             "ruler" to XnotesIcons.ruler,
+            "tool_wand" to XnotesIcons.magicWand,
             "map" to XnotesIcons.mindMap,
             "text" to XnotesIcons.text,
             "text_box" to XnotesIcons.textBox,

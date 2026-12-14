@@ -309,7 +309,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
 
     fun draw(context: CGContextRef) {
         placeTable()
-        val caret = target?.takeIf { commands.slash != null || commands.emoji != null }?.let { it.caret(it.input.selection.end) }?.let(::screen)
+        val caret = target?.takeIf { commands.slash != null || commands.emoji != null }?.let { it.caret(it.input.selection.end) }?.let(::screen)?.let(space::onScreen)
         if (caret != caretBox) caretBox = caret
         val current = target?.takeIf { it.writable() } ?: return
         val scale = view.window?.screen?.scale ?: 1.0

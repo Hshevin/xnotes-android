@@ -10,5 +10,11 @@ internal interface EditorViewport {
     fun fitHeight() = fitAll()
     fun showCanvasView(place: com.xnotes.core.infinite.Waypoint) = Unit
 
+    /** The middle of the clear view, in content space. */
+    val middle: com.xnotes.core.geometry.Pt? get() = null
+    fun turnPage(delta: Int) = Unit
+    /** Moves an eighth of the view, as the arrow keys do. */
+    fun nudge(dx: Int, dy: Int) = Unit
+
     companion object { const val ZOOM_STEP = 1.25 }
 }

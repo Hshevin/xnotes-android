@@ -1371,3 +1371,11 @@
 "caption_crossover" = "Crossover";
 "caption_scale" = "Scale with zoom";
 "caption_inverse" = "Lighten on dark pages";
+"match_case" = "Match case";
+"whole_words" = "Whole words";
+"tool_wand" = "Disappearing ink";
+"caption_vertical_scrolling" = "Scroll vertically";
+"caption_free_movement" = "Move pages freely";
+"caption_turn_view" = "Turn the view";
+"pull_to_add_page" = "Pull to add a page";
+"release_to_add_page" = "Let go to add a page";

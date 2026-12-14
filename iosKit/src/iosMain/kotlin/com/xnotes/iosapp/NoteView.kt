@@ -29,11 +29,16 @@ internal data class NoteView(
     val sepia: Int = 0,
     val multiply: Rgba = MULTIPLY_OFF,
     val screen: Rgba = SCREEN_OFF,
+    val verticalScroll: Boolean = true,
+    val freeMovement: Boolean = false,
+    /** Degrees clockwise the whole note is turned while it is read. */
+    val rotation: Int = 0,
 ) {
     val pdfFilter get() = IosPdfColorFilter(contrast, invert, brightness, sepia, multiply, screen)
 
     fun fields(): Map<String, String> = mapOf(
-        "mode" to mode.name, "scrollbar" to scrollbar.toString(),
+        "mode" to mode.name, "scrollbar" to scrollbar.toString(), "verticalScroll" to verticalScroll.toString(),
+        "freeMovement" to freeMovement.toString(), "rotation" to "$rotation",
         "contrast" to "$contrast", "invert" to "$invert", "brightness" to "$brightness", "sepia" to "$sepia",
         "multiply" to "${multiply.r} ${multiply.g} ${multiply.b}", "screen" to "${screen.r} ${screen.g} ${screen.b}",
     )
@@ -45,6 +50,9 @@ internal data class NoteView(
         return NoteView(
             mode = ViewingMode.entries.firstOrNull { it.name == fields["mode"] } ?: mode,
             scrollbar = fields["scrollbar"]?.toBooleanStrictOrNull() ?: scrollbar,
+            verticalScroll = fields["verticalScroll"]?.toBooleanStrictOrNull() ?: verticalScroll,
+            freeMovement = fields["freeMovement"]?.toBooleanStrictOrNull() ?: freeMovement,
+            rotation = fields["rotation"]?.toIntOrNull()?.takeIf { it in ROTATIONS } ?: rotation,
             contrast = percent("contrast", contrast, 200), invert = percent("invert", invert, 100),
             brightness = percent("brightness", brightness, 200), sepia = percent("sepia", sepia, 200),
             multiply = color("multiply", multiply), screen = color("screen", screen),
@@ -55,6 +63,7 @@ internal data class NoteView(
         /** White multiplies and black screens to nothing, so each is its blend's "off". */
         val MULTIPLY_OFF = Rgba(255, 255, 255)
         val SCREEN_OFF = Rgba(0, 0, 0)
+        val ROTATIONS = listOf(0, 90, 180, 270)
     }
 }
 

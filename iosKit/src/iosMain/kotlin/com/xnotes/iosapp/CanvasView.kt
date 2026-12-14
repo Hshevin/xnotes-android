@@ -220,6 +220,8 @@ internal class CanvasView(
     }
     private val port = object : EditorViewport {
         override fun zoomBy(factor: Double) { if (!editor.zoomLocked) moveView { view.zoomAroundCenter(view.zoom * factor) } }
+        override val middle get() = if (view.widthPx == 0) null else view.visibleContentRect().center
+        override fun nudge(dx: Int, dy: Int) = moveView { view.panByViewport(-dx * view.widthPx / 8.0, -dy * view.heightPx / 8.0) }
         override fun fitAll() { if (!editor.zoomLocked) moveView(::showEverything) }
         override fun showCanvasView(place: com.xnotes.core.infinite.Waypoint) = moveView { view.apply(place) }
     }

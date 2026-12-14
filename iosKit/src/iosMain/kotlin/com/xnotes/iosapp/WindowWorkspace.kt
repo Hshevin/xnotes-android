@@ -188,6 +188,7 @@ internal class WindowWorkspace(
         editor.onRequestEnablePageIds = { index -> enablePageIds(pane, index) }
         editor.onFocus = { focus(pane) }
         editor.onReopenTab = { reopen() }
+        editor.onPreferences = { tray.preferencesOpen = true }
         editor.onToggleTabs = {
             if (canResize && prefs.tabsEnabled) {
                 colors.cancelPreview()

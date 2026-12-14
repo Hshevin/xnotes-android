@@ -380,9 +380,13 @@ private fun ColumnScope.ViewPage(editor: InkEditor, back: () -> Unit, filters: (
     }
     Spacer(Modifier.height(Space.s12))
     PanelCard(PaddingValues(0.dp)) {
+        PanelSwitch(text("caption_vertical_scrolling"), view.verticalScroll) { editor.changeView(view.copy(verticalScroll = it)) }
+        CardDivider()
+        PanelSwitch(text("caption_free_movement"), view.freeMovement) { editor.changeView(view.copy(freeMovement = it)) }
+        CardDivider()
         PanelSwitch(text("caption_scrollbar"), view.scrollbar) { editor.changeView(view.copy(scrollbar = it)) }
         CardDivider()
-        PanelSwitch(text("caption_autoscroll"), editor.autoScroll) { editor.autoScroll = it }
+        if (view.verticalScroll) PanelSwitch(text("caption_autoscroll"), editor.autoScroll) { editor.autoScroll = it }
         if (editor.autoScroll) Column(Modifier.padding(horizontal = Space.s12)) {
             PanelSlider(text("caption_autoscroll_speed"), AppPreferences.autoScrollSpeed, IosPreferencesState.AUTOSCROLL_RANGE, ::speed, onChange = AppPreferences::updateAutoScrollSpeed)
         }
@@ -391,6 +395,9 @@ private fun ColumnScope.ViewPage(editor: InkEditor, back: () -> Unit, filters: (
             NavRow(text("pdf_color_filter"), filterSummary(view), filters) { Image(XnotesIcons.contrast, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(p.text)) }
         }
     }
+    Spacer(Modifier.height(Space.s12))
+    PanelCaption(text("caption_turn_view"))
+    PanelSegmented(NoteView.ROTATIONS.map { "$it°" }, NoteView.ROTATIONS.indexOf(view.rotation)) { editor.changeView(view.copy(rotation = NoteView.ROTATIONS[it])) }
     val asDefault = view == noteViews.defaults
     // Offered once this note differs from the rest; taking it makes the two agree.
     if (!asDefault) {

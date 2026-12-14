@@ -75,6 +75,7 @@ internal class InkEditor(
     var onFocus: (() -> Unit)? = null
     var onReopenTab: (() -> Unit)? = null
     var onToggleTabs: (() -> Unit)? = null
+    var onPreferences: (() -> Unit)? = null
     val finger: Boolean get() = prefs.fingerDrawing
     val hasPdf: Boolean get() {
         revision
@@ -183,6 +184,38 @@ internal class InkEditor(
             }
         }
         if (changed) invalidate?.invoke()
+    }
+
+    /** The magic wand: while on, pen strokes fade away instead of landing on the page. */
+    var wand by mutableStateOf(false); private set
+    var fading: FadingInk? = null
+
+    fun toggleWand() {
+        if (effectiveReadOnly || active) return
+        wand = !wand
+        if (!wand) fading?.clear()
+        popup = null
+        if (wand && !tool.isStroke) select(tools.penStyle)
+    }
+
+    fun selectAll() {
+        val page = session.note?.pages?.indexOf(panels.page) ?: 0
+        if (page < 0) return
+        if (!tool.selectsItems) select(Tool.SELECT)
+        selection?.selectAll(page)
+        invalidate?.invoke()
+    }
+
+    /** What was copied here, else the picture on the system clipboard, in the middle of the view. */
+    fun pasteAtCentre() {
+        val middle = viewport?.middle ?: return
+        if (selectionClipboard.items.isNotEmpty() || session.canvas != null && com.xnotes.map.ui.MapPasteboard.fragment != null) {
+            if (!tool.selectsItems) select(Tool.SELECT)
+            selection?.pasteAt(middle)
+            return
+        }
+        val image = IosImageInserter.clipboardImagePng() ?: return
+        if (!IosImageInserter.insert(this, image)) showNotice(text("insert_image_failed"))
     }
 
     fun returnToPreviousTool() {
@@ -315,6 +348,7 @@ internal class InkEditor(
         onFocus = null
         onReopenTab = null
         onToggleTabs = null
+        onPreferences = null
         onRequestEnablePageIds = null
         onSaved = null
         cancelPointer?.invoke()
@@ -566,6 +600,8 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     private val config = editor.tools.config(tool, editor.dark)
     private val feed = PencilFeed(pressure)
     private val guide = if (tool.isStroke && editor.ruler.visible) RulerStroke(editor.ruler, space) else null
+    /** The wand's ink never becomes an item, so nothing snaps it, files it or scribbles with it. */
+    private val ephemeral = editor.wand && tool.isStroke
     private var finished = false
     private val capture = PagedStrokeCapture(space)
     private val retired = mutableListOf<PagedStrokeCapture.Segment>()
@@ -600,7 +636,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
 
     fun trySnapShape(): Boolean {
         if (guide?.followed == true) return false
-        if (finished || !editor.tools.canSnap(tool) || mapNodeTarget != null || retired.isNotEmpty()) return false
+        if (finished || ephemeral || !editor.tools.canSnap(tool) || mapNodeTarget != null || retired.isNotEmpty()) return false
         val live = capture.live ?: return false
         val page = capture.page ?: return false
         // Combine committed samples, stabilizer nib tip, and queued actual PencilFeed samples
@@ -660,7 +696,8 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
             notifyErased(hit)
         } else {
             if (page == null) return
-            if (session.canvas != null && tool.isStroke) {
+            if (ephemeral) editor.fading?.rest()
+            if (session.canvas != null && tool.isStroke && !ephemeral) {
                 val target = editor.mapSession?.controller?.inkTarget(point)
                 mapNodeTarget = target
                 mapNodeStart = if (target != null) point else null
@@ -677,7 +714,7 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     }
     fun update(index: Long, force: Double, maxForce: Double) { if (!finished) accept(feed.update(index, force, maxForce)) }
 
-    fun needsLayerComposition(handles: (Int) -> Boolean) = capture.active && (capture.page?.let(handles) == true ||
+    fun needsLayerComposition(handles: (Int) -> Boolean) = !ephemeral && capture.active && (capture.page?.let(handles) == true ||
         retired.any { handles(it.page) } || feed.wetTail().any { space.pageAt(Pt(it.x, it.y))?.let(handles) == true })
 
     fun preview(draw: (Int, Stroke) -> Unit) {
@@ -758,7 +795,10 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         } else {
             accept(feed.end(if (guide == null || !capture.active) last else last.map(guide::apply)), up = true)
             val segments = capture.finish().filter { space.writable(it.page) }
-            if (targetNode != null && editor.mapSession != null) {
+            if (ephemeral) {
+                editor.fading?.hold(segments)
+                null
+            } else if (targetNode != null && editor.mapSession != null) {
                 val mapCtrl = editor.mapSession!!.controller
                 segments.forEach { (stroke, _) ->
                     stroke.trimToSize()

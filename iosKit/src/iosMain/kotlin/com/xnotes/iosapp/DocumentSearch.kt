@@ -17,10 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +65,12 @@ internal class DocumentSearchController(
     var results by mutableStateOf<SearchResults?>(null); private set
     var currentIndex by mutableIntStateOf(0); private set
     var showList by mutableStateOf(false)
+    var matchCase by mutableStateOf(false); private set
+    var wholeWords by mutableStateOf(false); private set
+
+    fun toggleMatchCase() { matchCase = !matchCase; again() }
+    fun toggleWholeWords() { wholeWords = !wholeWords; again() }
+    private fun again() { if (queryText.isNotBlank()) runSearch(queryText, now = true) }
 
     private var session: SearchSession? = null
     private var pdfTextProvider: ((Int) -> PageText?)? = null
@@ -214,7 +222,7 @@ internal class DocumentSearchController(
     }
 
     private fun runSearch(raw: String, now: Boolean) {
-        ensureSession()?.search(SearchQuery(raw), currentPageIndex(), now = now)
+        ensureSession()?.search(SearchQuery(raw, matchCase, wholeWords), currentPageIndex(), now = now)
     }
 
     fun drawHighlights(context: CGContextRef, space: InkSpace) {
@@ -339,6 +347,8 @@ internal fun DocumentSearchBar(
                     BasicText(statusText, style = style.copy(color = palette.secondary, fontSize = TextSize.body))
                 }
             }
+            SearchToggle("Aa", text("match_case"), search.matchCase, palette, search::toggleMatchCase)
+            SearchToggle("W", text("whole_words"), search.wholeWords, palette, search::toggleWholeWords)
             SearchNavButton(XnotesIcons.chevronUp, text("previous"), total > 0, palette) { search.step(-1) }
             SearchNavButton(XnotesIcons.chevronDown, text("next"), total > 0, palette) { search.step(1) }
             SearchNavButton(XnotesIcons.close, text("close"), true, palette) { search.close() }
@@ -378,6 +388,22 @@ internal fun DocumentSearchBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchToggle(mark: String, label: String, on: Boolean, palette: ToolbarPalette, onClick: () -> Unit) {
+    Box(
+        Modifier.size(MinTouchTarget).clickable(role = Role.Switch, onClick = onClick)
+            .semantics { contentDescription = label; selected = on },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(Space.s32).clip(RoundedCornerShape(Space.s8)).background(if (on) palette.selectionBackground else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(mark, style = TextStyle(color = if (on) palette.selectionForeground else palette.secondary, fontSize = TextSize.body, fontWeight = FontWeight.Medium))
         }
     }
 }

@@ -10,7 +10,7 @@ import kotlin.math.max
  *
  * This policy is used only in paginated mode, not continuous vertical scrolling.
  */
-internal object PaginatedFlipPolicy {
+object PaginatedFlipPolicy {
     const val MIN_PULL_DP = 75.0
     const val VIEWPORT_FRACTION = 0.09
     private const val FAST_PULL_FRACTION = 0.55

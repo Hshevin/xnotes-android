@@ -434,13 +434,17 @@ internal class PdfPageController(
         redraw()
     }
 
-    fun copySelection() {
-        val sel = settledSelection ?: return
+    fun copySelection() { copySelectedText() }
+
+    /** False when no PDF text is selected. */
+    fun copySelectedText(): Boolean {
+        val sel = settledSelection ?: return false
         val copied = sel.text(painter::pageText)
         if (copied.isNotEmpty()) UIPasteboard.generalPasteboard.string = copied
         settledSelection = null
         place()
         redraw()
+        return true
     }
 
     fun recolorSelected(color: Rgba) {
@@ -540,7 +544,7 @@ internal class PdfPageController(
             }
             else -> null
         }
-        val next = contentBox?.let { Rect((it.x - space.origin.x) * space.zoom, (it.y - space.origin.y) * space.zoom, it.w * space.zoom, it.h * space.zoom) }
+        val next = contentBox?.let { space.onScreen(Rect((it.x - space.origin.x) * space.zoom, (it.y - space.origin.y) * space.zoom, it.w * space.zoom, it.h * space.zoom)) }
         if (next != anchor) anchor = next
     }
 

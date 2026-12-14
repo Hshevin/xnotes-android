@@ -77,7 +77,7 @@ class EditingViewportTest {
             port.zoomBy(2.0); assertEquals(200, editor.zoomPercent)
             port.fitWidth(); assertEquals(100, editor.zoomPercent)
             port.fitAll()
-            val sheet = PagePlacement(note, mode = ViewingMode.DOUBLE).row(2)
+            val sheet = PagePlacement(note, mode = ViewingMode.DOUBLE).shownRow(2)
             assertTrue(sheet.h * host.zoomScale <= 700.0)
             prefs.updateZoomLimits(null, 150, minMoved = false); host.configure(false)
             port.zoomBy(8.0); assertEquals(150, editor.zoomPercent)
