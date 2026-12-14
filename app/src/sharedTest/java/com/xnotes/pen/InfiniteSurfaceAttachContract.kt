@@ -257,6 +257,7 @@ abstract class InfiniteSurfaceAttachContract {
         old.onThreeFingerTap = { taps += 3 }
         old.onFourFingerTap = { taps += 4 }
         old.onKey = { true }
+        val ready = old.onContextReady
         val oldPad = editor.pad
         oldPad.frontBuffering = false
         oldPad.lightBlackInk = true
@@ -284,7 +285,9 @@ abstract class InfiniteSurfaceAttachContract {
         assertSame(old.genericMotion, next.genericMotion)
         assertSame(old.onInputLost, next.onInputLost)
         assertSame(old.afterLayout, next.afterLayout)
-        assertSame(old.onContextReady, next.onContextReady)
+        assertSame(ready, next.onContextReady)
+        assertNull(old.onContextReady)
+        assertNull(old.scene)
         assertSame(old.crossPaneTouchGate.shouldBlock, next.crossPaneTouchGate.shouldBlock)
         next.onTwoFingerTap!!()
         next.onThreeFingerTap!!()
@@ -293,6 +296,8 @@ abstract class InfiniteSurfaceAttachContract {
         assertTrue(next.onKey!!(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
 
         next.layout(0, 0, 960, 800)
+        old.layout(0, 0, 200, 300)
+        assertFalse(old.onKeyDown(KeyEvent.KEYCODE_A, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
         assertEquals(960, viewport.widthPx)
         assertEquals(800, viewport.heightPx)
         assertEquals(2.0, viewport.zoom, 0.0)
@@ -322,7 +327,7 @@ abstract class InfiniteSurfaceAttachContract {
         val old = editor.view
         val oldRenderer = renderer(old)
         field(GlRenderer::class.java, "contextGen").setInt(oldRenderer, 7)
-        oldRenderer.runAfterFrame { fail("old surface completion must not reach its replacement") }
+        old.publishThen { fail("old surface completion must not reach its replacement") }
         val stroke = Stroke(Tool.PEN, ToolConfig()).apply {
             addSample(Sample(10.0, 20.0, 1.0))
             addSample(Sample(30.0, 40.0, 1.0))
@@ -330,7 +335,7 @@ abstract class InfiniteSurfaceAttachContract {
         field(InfiniteEditor::class.java, "heldItems").set(editor, listOf(stroke))
         editor.document.add(stroke)
         editor.history.push(AddCanvasItem(editor.document, stroke))
-        field(InfiniteEditor::class.java, "awaitingPublish").setBoolean(editor, true)
+        field(InfiniteEditor::class.java, "pendingInkFrame").set(editor, Any())
         val handoff = field(InfiniteEditor::class.java, "handoffGen").getInt(editor)
 
         detach(old)
@@ -339,15 +344,43 @@ abstract class InfiniteSurfaceAttachContract {
         val nextRenderer = renderer(editor.view)
         assertNotSame(oldRenderer, nextRenderer)
         assertEquals(7, nextRenderer.contextGen)
+        assertTrue((field(GlRenderer::class.java, "afterFrame").get(oldRenderer) as Queue<*>).isEmpty())
         assertTrue((field(GlRenderer::class.java, "afterFrame").get(nextRenderer) as Queue<*>).isEmpty())
         assertTrue((field(InfiniteEditor::class.java, "heldItems").get(editor) as List<*>).isEmpty())
-        assertFalse(field(InfiniteEditor::class.java, "awaitingPublish").getBoolean(editor))
+        assertNull(field(InfiniteEditor::class.java, "pendingInkFrame").get(editor))
         assertTrue(field(InfiniteEditor::class.java, "handoffGen").getInt(editor) > handoff)
         assertSame(stroke, editor.document.items.single())
         editor.undo()
         assertTrue(editor.document.isEmpty)
         editor.redo()
         assertSame(stroke, editor.document.items.single())
+    }
+
+    @Test fun onlyTheCurrentHostCanEndTheCurrentDocumentsOpening() = withEditor { editor ->
+        val pending = field(InfiniteEditor::class.java, "openingFrame\$delegate")
+        fun completion() = (pending.get(editor) as androidx.compose.runtime.State<*>).value as Runnable
+        editor.newCanvas()
+        val first = completion()
+        editor.newCanvas()
+        val beforeMove = completion()
+        first.run()
+        assertTrue(editor.opening)
+        detach(editor.view)
+        editor.surfacesForAttach()
+        beforeMove.run()
+        assertTrue(editor.opening)
+        completion().run()
+        assertFalse(editor.opening)
+    }
+
+    @Test fun aFrozenStrokeCannotFollowADocumentSwitchEvenBeforeItsPadShows() = withEditor { editor ->
+        val pad = editor.pad
+        val ink = field(pad.javaClass, "ink").get(pad) as com.xnotes.gl.GlWetPadInk
+        field(pad.javaClass, "showing").setBoolean(pad, false)
+        assertTrue(ink.begin(0.0, 0.0, 1.0, 320, 480, null))
+        ink.end()
+        editor.newCanvas()
+        assertFalse(ink.extend(0.0, 0.0, 1.0, 320, 480, null))
     }
 
     @Test fun liveStrokeFinishesInTheSameContentCoordinatesAfterReattachment() = withEditor { editor ->

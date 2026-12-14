@@ -109,10 +109,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val oldPad = pad
         oldPad.onSurfaceLost = null
         recoverSurfaceInk()
-        // settleHeld may have queued a completion on the retired View. It cannot acknowledge
-        // publication on the replacement, even if its main-thread Runnable arrives late.
-        surfaceAttachGeneration++
-        awaitingPublish = false
+        pendingInkFrame = null
         surfaces.removeView(oldView)
         surfaces.removeView(oldPad)
         view = oldView.replacementForAttach()
@@ -123,7 +120,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         }
         surfaces.addView(view, 0, android.widget.FrameLayout.LayoutParams(-1, -1))
         surfaces.addView(pad, 1, android.widget.FrameLayout.LayoutParams(-1, -1))
-        if(referenceLocatorState.isInitialized()) referenceLocator.bindSurface()
+        if (referenceLocatorState.isInitialized()) referenceLocator.bindSurface()
+        if (opening) beginOpening()
         return surfaces
     }
 
@@ -353,7 +351,6 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         view.crossPaneTouchGate.shouldBlock = { otherPenInContact() }
         view.genericMotion = { beforePenInput(it); proPenInput.motion(it); interaction.onGenericMotion(it) }
         view.onInputLost = { proPenInput.surfaceDetached() }
-        view.onFirstFrame = { opening = false }
         view.hover = { beforePenInput(it); proPenInput.motion(it); interaction.onHover(it) }
         view.afterLayout = { applyInitialView() }
         view.onContextReady = { renderFailure = view.failure }
@@ -1650,9 +1647,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     @Volatile
     private var handoffGen = 0
 
-    private var awaitingPublish = false
-
-    private var surfaceAttachGeneration = 0
+    private var pendingInkFrame: Any? = null
 
     private var wetTail: List<MeshPart> = emptyList()
 
@@ -1722,7 +1717,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         // has to be on the glass first. Being handed over is not that: the scene has the triangles,
         // but the frame carrying them may still be out, and a handover a moment ago is exactly the
         // case where it is.
-        if (heldItems.isNotEmpty() || awaitingPublish) return waitToStartFrontInk(stroke)
+        if (heldItems.isNotEmpty() || pendingInkFrame != null) return waitToStartFrontInk(stroke)
         takePad(stroke)
     }
 
@@ -1785,14 +1780,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         handoverTail = emptyList()
         // One erased while it was held (a scribble over ink still on the pad) must not come back.
         for (item in items) if (document.holds(item)) pushItem(item)
-        // Every handover tracks its own publication, whichever path settled: what the caller does
-        // next is not what says when these triangles reached the glass.
-        awaitingPublish = true
-        val surfaceGeneration = surfaceAttachGeneration
+        val token = Any()
+        pendingInkFrame = token
         view.publishThen {
-            mainHandler.post {
-                if (surfaceGeneration == surfaceAttachGeneration) awaitingPublish = false
-            }
+            mainHandler.post { if (pendingInkFrame === token) pendingInkFrame = null }
         }
         return true
     }
@@ -2234,8 +2225,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             handoverTail = tail
             view.setUnbufferedStylus(false)
             settleHeld()
-            val gen = ++handoffGen
-            view.publishThen { if (gen == handoffGen) pad.release() }
+            releasePadAfterFrame()
             return
         }
         pad.freeze()
@@ -2246,8 +2236,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         if (wandEnabled && stroke.tool.isStroke) {
             holdEphemeral(stroke)
             settleHeld()
-            val gen = handoffGen
-            view.publishThen { if (gen == handoffGen) pad.release() }
+            releasePadAfterFrame()
             return
         }
         // A capture in flight was started for a run this stroke has since grown.
@@ -2283,11 +2272,13 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     }
 
     private fun handOffStroke() {
-        if (!settleHeld()) return
-        // The wait is a frame long, which is long enough for a new stroke to have taken the pad.
-        // Its ink would then be the only copy on screen, and this would wipe it.
+        if (settleHeld()) releasePadAfterFrame()
+    }
+
+    private fun releasePadAfterFrame() {
+        val target = pad
         val gen = handoffGen
-        view.publishThen { if (gen == handoffGen) pad.release() }
+        view.publishThen { if (gen == handoffGen) target.release() }
     }
 
     private class FadingStroke(val stroke: Stroke, val meshed: MeshedItem)
@@ -2543,18 +2534,27 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         replaceDocument(InfiniteDocument())
     }
 
-    var opening by mutableStateOf(false)
-        private set
-    private var openingGeneration = 0
+    private var openingFrame by mutableStateOf<Runnable?>(null)
+    val opening get() = openingFrame != null
 
     private fun beginOpening() {
-        val generation = ++openingGeneration
-        opening = true
-        val end = Runnable { if (generation == openingGeneration) opening = false }
+        openingFrame?.let { mainHandler.removeCallbacks(it) }
+        val host = view
+        val end = object : Runnable {
+            override fun run() {
+                if (openingFrame === this) openingFrame = null
+            }
+        }
+        openingFrame = end
         mainHandler.postDelayed(end, OPENING_HOLD_MS)
-        // A surface that is already up draws the new document without being recreated, so its
-        // first-frame callback will not come; the next swapped frame ends the hold instead.
-        view.publishThen { mainHandler.post(end) }
+        host.publishThen {
+            mainHandler.post {
+                if (!host.detachedFromWindow) {
+                    mainHandler.removeCallbacks(end)
+                    end.run()
+                }
+            }
+        }
     }
 
     fun replaceDocument(next: InfiniteDocument) {
@@ -2577,6 +2577,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         document.listener = null
         document.map.removeListener(mapContentListener)
         map.dispose()
+        handoffGen++
+        heldItems = emptyList()
+        handoverTail = emptyList()
+        pendingInkFrame = null
+        // A pending stroke can still make the pad visible on its own thread.
+        pad.release()
         document = next
         map = newMap(next)
         stackedMapParts = map.parts
@@ -2745,8 +2751,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         if (interaction.mode != CanvasPointerMode.IDLE) return false
         commitText()
         settleHeld()
-        val handoff = handoffGen
-        view.publishThen { if (handoff == handoffGen) pad.release() }
+        releasePadAfterFrame()
         map.settleForHistory()
         return true
     }

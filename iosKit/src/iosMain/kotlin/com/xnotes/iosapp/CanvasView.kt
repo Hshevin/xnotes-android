@@ -237,14 +237,15 @@ internal class CanvasView(
             editor.invalidate = null
             editor.visibleCanvas = null
             editor.centerCanvas = null
+            editor.audio.onCanvasItemChanged = null
+            editor.audio.followCanvasItem = null
+            editor.captureCurrentPageForAi = null
         }
-        editor.audio.onCanvasItemChanged = null
-        editor.audio.followCanvasItem = null
-        editor.captureCurrentPageForAi = null
     }
 
     override fun layoutSubviews() {
         super.layoutSubviews()
+        if (editor.invalidate !== invalidateItems) return
         val width = bounds.useContents { size.width }; val height = bounds.useContents { size.height }
         if (width <= 0 || height <= 0) return
         input.setFrame(bounds)
