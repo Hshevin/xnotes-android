@@ -14,13 +14,10 @@ class ToolbarLayoutTest {
 
     @Test fun defaultMirrorsToolbarGrouping() {
         val d = ToolbarLayout.DEFAULT
-        assertEquals(8, d.sections.size)
+        assertEquals(9, d.sections.size)
         assertEquals(listOf(ToolbarItem.HOME, ToolbarItem.TITLE), d.sections[0].entries.map { it.item })
         assertEquals(
-            listOf(
-                ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
-                ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
-            ),
+            listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
             d.sections[2].entries.map { it.item },
         )
         assertEquals(
@@ -32,6 +29,7 @@ class ToolbarLayoutTest {
             d.sections[4].entries.map { it.item },
         )
         assertEquals(listOf(ToolbarItem.UNDO, ToolbarItem.REDO), d.sections[7].entries.map { it.item })
+        assertEquals(listOf(ToolbarItem.SEARCH), d.sections[8].entries.map { it.item })
     }
 
     @Test fun defaultContainsEveryItemOnce() {
@@ -75,8 +73,6 @@ class ToolbarLayoutTest {
     }
 
     @Test fun missingTextBoxSlotsInAfterText() {
-        // A layout stored before the text box tool existed: it must appear right after
-        // the inline text item, not at the end of the bar.
         val raw = ToolbarLayout.DEFAULT.toRaw()
             .map { s -> s.filterNot { it.first == ToolbarItem.TEXT_BOX.id } }
         val back = ToolbarLayout.fromRaw(raw)
@@ -86,7 +82,6 @@ class ToolbarLayoutTest {
     }
 
     @Test fun missingMarkupSlotsInAfterTextBox() {
-        // A layout stored before the text markup tool existed gains it beside the text box.
         val raw = ToolbarLayout.DEFAULT.toRaw()
             .map { s -> s.filterNot { it.first == ToolbarItem.MARKUP.id } }
         val back = ToolbarLayout.fromRaw(raw)
@@ -97,13 +92,11 @@ class ToolbarLayoutTest {
     }
 
     @Test fun aStoredBarLosesThePageAndViewItems() {
-        // A bar stored before the gear: everything that moved behind it is dropped, nothing else.
         val old = listOf("page_nav", "styles", "margins", "view", "zoom", "fit", "zoom_lock", "fullscreen")
         val raw = ToolbarLayout.DEFAULT.toRaw() + listOf(old.map { it to true })
         val back = ToolbarLayout.fromRaw(raw)
         assertEquals(ToolbarLayout.NOTE_ITEMS, back.items().toSet())
         assertTrue(back.items().none { it.id in old })
-        // The three sections that held only these go too.
         assertEquals(ToolbarLayout.DEFAULT.sections.size, back.sections.size)
     }
 
@@ -119,7 +112,6 @@ class ToolbarLayoutTest {
         val back = ToolbarLayout.fromRaw(raw)
         assertEquals(ToolbarLayout.NOTE_ITEMS, back.items().toSet())
         val last = back.sections.last().entries.map { it.item }
-        // TEXT lands at the end first (enum order), then TEXT_BOX slots in after it.
         assertEquals(last.indexOf(ToolbarItem.TEXT) + 1, last.indexOf(ToolbarItem.TEXT_BOX))
     }
 
@@ -193,12 +185,60 @@ class ToolbarLayoutTest {
         assertEquals(2, l.visibleSections.size)
     }
 
-    // --- the canvas bar, which is its own layout with its own items ---
-
     @Test fun canvasDefaultHoldsEveryCanvasItemOnce() {
         val items = ToolbarLayout.CANVAS_DEFAULT.items()
         assertEquals(ToolbarLayout.CANVAS_ITEMS, items.toSet())
         assertEquals(ToolbarLayout.CANVAS_ITEMS.size, items.size)
+    }
+
+    @Test fun canvasMatchesNoteOrder() {
+        fun common(l: ToolbarLayout, own: Set<ToolbarItem>) = l.sections
+            .map { s -> s.entries.map { if (it.item == ToolbarItem.LAYERS) ToolbarItem.SIDEBAR else it.item }.filter { it !in own } }
+            .filter { it.isNotEmpty() }
+        val noteOnly = ToolbarLayout.NOTE_ITEMS - ToolbarLayout.CANVAS_ITEMS - ToolbarItem.SIDEBAR
+        val canvasOnly = ToolbarLayout.CANVAS_ITEMS - ToolbarLayout.NOTE_ITEMS - ToolbarItem.LAYERS
+        assertEquals(common(ToolbarLayout.DEFAULT, noteOnly), common(ToolbarLayout.CANVAS_DEFAULT, canvasOnly))
+    }
+
+    @Test fun anUntouchedOldCanvasBarTakesTheCurrentOrder() {
+        val old = listOf(
+            listOf("home", "title"),
+            listOf("pen", "dashed", "calligraphy", "speed", "taper", "highlighter", "eraser"),
+            listOf("pan", "select", "lasso"),
+            listOf("wand", "tape", "shape", "map", "text", "text_box", "ruler", "screenshot", "ai"),
+            listOf("image"), listOf("colors"), listOf("undo", "redo"), listOf("layers"),
+        ).map { s -> s.map { it to true } }
+        assertEquals(ToolbarLayout.CANVAS_DEFAULT, ToolbarLayout.canvasFromRaw(old))
+        val arranged = old.map { s -> s.map { (id, _) -> id to (id != "ai") } }
+        assertTrue(ToolbarLayout.canvasFromRaw(arranged).sections.last().entries.single().item == ToolbarItem.LAYERS)
+    }
+
+    @Test fun aBarStoredWithSeparatePensKeepsOneWhereTheFirstShownPenWas() {
+        val stored = listOf(
+            listOf("home" to true, "pen" to false),
+            listOf("highlighter" to true, "taper" to true, "eraser" to true, "dashed" to true),
+            listOf("calligraphy" to false, "speed" to false),
+            listOf("pan" to true),
+        )
+        for ((among, fallback) in listOf(
+            ToolbarLayout.NOTE_ITEMS to ToolbarLayout.DEFAULT,
+            ToolbarLayout.CANVAS_ITEMS to ToolbarLayout.CANVAS_DEFAULT,
+        )) {
+            val back = ToolbarLayout.fromRaw(stored, among, fallback)
+            assertEquals(listOf(ToolbarItem.HOME), back.sections[0].entries.map { it.item }.take(1))
+            assertEquals(listOf(ToolbarItem.HIGHLIGHTER, ToolbarItem.PEN, ToolbarItem.ERASER), back.sections[1].entries.map { it.item })
+            assertTrue(back.sections[1].entries[1].visible)
+            assertEquals(ToolbarItem.PAN, back.sections[2].entries.first().item)
+            assertEquals(among, back.items().toSet())
+            assertEquals(among.size, back.items().size)
+            assertEquals(back, ToolbarLayout.fromRaw(back.toRaw(), among, fallback))
+        }
+    }
+
+    @Test fun aBarStoredWithEveryPenHiddenKeepsThePensHidden() {
+        val stored = listOf(Tool.pens.map { it.id to false } + ("eraser" to true))
+        val pens = ToolbarLayout.fromRaw(stored).sections.flatMap { it.entries }.single { it.item == ToolbarItem.PEN }
+        assertFalse(pens.visible)
     }
 
     @Test fun theTwoBarsDoNotShareTheirOwnItems() {
@@ -230,7 +270,6 @@ class ToolbarLayoutTest {
         )
     }
 
-    /** A stored paged layout handed to the canvas must not put page tools on it. */
     @Test fun aCanvasLayoutDropsWhatBelongsToTheOtherBar() {
         val back = ToolbarLayout.fromRaw(
             ToolbarLayout.DEFAULT.toRaw(),
@@ -256,7 +295,6 @@ class ToolbarLayoutTest {
     }
 
     @Test fun missingTapeSlotsInRightAfterTheWandOnBothBars() {
-        // A layout stored before tape existed, with the wand moved and hidden: tape follows it.
         val note = ToolbarLayout.fromRaw(listOf(listOf("pen" to true, "wand" to false, "shape" to true)))
         val noteItems = note.items()
         assertEquals(noteItems.indexOf(ToolbarItem.WAND) + 1, noteItems.indexOf(ToolbarItem.TAPE))
@@ -300,5 +338,11 @@ class ToolbarLayoutTest {
         val canvasItems = canvas.items()
         assertEquals(canvasItems.indexOf(ToolbarItem.SCREENSHOT) + 1, canvasItems.indexOf(ToolbarItem.AI))
         assertTrue(canvas.sections.flatMap { it.entries }.single { it.item == ToolbarItem.AI }.visible)
+    }
+
+    @Test fun searchJoinsAStoredNoteBarLastInASectionOfItsOwn() {
+        val note = ToolbarLayout.fromRaw(listOf(listOf("pen" to true), listOf("undo" to true, "redo" to true)))
+        assertEquals(listOf(ToolbarItem.SEARCH), note.sections.last().entries.map { it.item })
+        assertTrue(ToolbarItem.SEARCH !in ToolbarLayout.CANVAS_ITEMS)
     }
 }

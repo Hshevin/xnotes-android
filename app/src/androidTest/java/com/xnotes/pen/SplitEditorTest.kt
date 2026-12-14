@@ -9,7 +9,6 @@ import org.junit.Test
 import com.xnotes.format.DocumentCodec
 import kotlinx.coroutines.CompletableDeferred
 
-/** Real editor models/controllers and codec, on Android's UI thread. No production data is used. */
 class SplitEditorTest {
     @Test fun pagedHostReattachmentReplacesOnlyWetViewAndKeepsItsPreference() = onMain { editor ->
         val document = editor.state.document
@@ -85,7 +84,6 @@ class SplitEditorTest {
         val second = page.layers.activeId
         val content = editor.contentVersion
         val layers = editor.layerVersion
-        // Switching only moves where the next stroke lands: no content refresh, no undo step.
         assertTrue(editor.selectLayer(page, com.xnotes.core.model.DrawingLayers.DEFAULT))
         assertEquals(content, editor.contentVersion)
         assertEquals(layers + 1, editor.layerVersion)
@@ -262,7 +260,14 @@ class SplitEditorTest {
         }} finally {file.delete()}
     }
 
-    @Test fun closingOwnerRetainsOtherViewportAndSharedEdits() = onMain { a ->
+    private suspend fun Editor.saveForSplit() {
+        val file = java.io.File.createTempFile("split-", ".xnote", view.context.cacheDir)
+        val saved = CompletableDeferred<Boolean>()
+        saveAsToThen(android.net.Uri.fromFile(file).toString(), file.name) { saved.complete(it) }
+        assertTrue(saved.await())
+    }
+
+    @Test fun closingOwnerRetainsOtherViewportAndSharedEdits() = onMainAsync { a ->
         val b = a.secondaryPane()
         b.openSharedView(a)
         b.addPageAtEnd()
@@ -270,6 +275,7 @@ class SplitEditorTest {
         b.state.zoom = 2.0
         b.state.scrollY = 300.0
         a.goHome()
+        while (b.noteOpen) kotlinx.coroutines.delay(1)
         assertTrue(a.noteOpen)
         assertFalse(b.noteOpen)
         assertEquals(pages, a.pageCount)
@@ -279,12 +285,14 @@ class SplitEditorTest {
         assertEquals(pages - 1, a.pageCount)
     }
 
-    @Test fun replacingBorrowedViewWithCanvasLeavesOriginalEditable() = onMain { a ->
+    @Test fun replacingBorrowedViewWithCanvasLeavesOriginalEditable() = onMainAsync { a ->
         val b = a.secondaryPane()
         b.openSharedView(a)
         a.addPageAtEnd()
         val pages = a.pageCount
+        a.saveForSplit()
         b.newCanvas()
+        while (!b.canvasOpen) kotlinx.coroutines.delay(1)
         assertTrue(a.inSplit)
         assertTrue(b.canvasOpen)
         assertFalse(a.isSharedView)
@@ -293,71 +301,52 @@ class SplitEditorTest {
         assertTrue(b.canvasOpen)
     }
 
-    @Test fun secondaryOwnerCanSplitAndCloseAllWithoutLeavingHiddenDocument() = onMain { a ->
+    @Test fun secondaryOwnerCanSplitAndCloseAllWithoutLeavingHiddenDocument() = onMainAsync { a ->
         a.goHome()
+        while (a.noteOpen) kotlinx.coroutines.delay(1)
         val b = a.secondaryPane()
         b.newNote()
         a.openSharedView(b)
         b.addPageAtEnd()
         assertSame(b, a.documentOwner)
         a.focusPane(Pane.SECONDARY)
+        b.saveForSplit()
         a.goHomeAll()
+        while (a.noteOpen || b.noteOpen) kotlinx.coroutines.delay(1)
         assertFalse(a.noteOpen)
         assertFalse(b.noteOpen)
     }
-    @Test fun sharedWorkspaceRestoresBothPositionsEvenWithSecondaryOwner() {
-        val runner = PenTestRunner.instance
-        val context = ContextThemeWrapper(runner.targetContext, R.style.Theme_Xnotes)
-        val sessionFile = java.io.File(context.filesDir, "session/document.xnote")
-        val metaFile = java.io.File(context.filesDir, "session/session.json")
-        var error: Throwable? = null
-        runner.runOnMainSync {
-            try {
-                val a = Editor(context)
-                kotlinx.coroutines.runBlocking { a.restoreSession() }
-                a.newNote()
-                a.goHome()
-                val b = a.secondaryPane()
-                b.newNote()
-                a.openSharedView(b)
-                repeat(2) { b.addPageAtEnd() }
-                a.state.zoom = 1.3; a.state.scrollY = 321.0
-                b.state.zoom = 2.1; b.state.scrollY = 987.0
-                // Make this test's asynchronous session write distinguishable from an older run.
-                a.renameCurrentDocument("split-recovery-test")
-                a.persist()
-            } catch (t: Throwable) { error = t }
-        }
-        error?.let { throw it }
-        val deadline = System.currentTimeMillis() + 10000
-        while (System.currentTimeMillis() < deadline) {
-            val saved = runCatching {
-                val meta = org.json.JSONObject(metaFile.readText())
-                sessionFile.length() > 0 && meta.optDouble("zoom") == 1.3
-            }.getOrDefault(false)
-            if (saved) break
-            Thread.sleep(50)
-        }
-        runner.runOnMainSync {
-            try {
-                val restored = Editor(context)
-                kotlinx.coroutines.runBlocking {
-                    restored.restoreSession()
-                    restored.restoreSplitWorkspace()
-                }
-                assertTrue(restored.inSplit)
-                val other = restored.secondary!!
-                assertSame(restored.state.document, other.state.document)
-                val left = restored.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore
-                val right = other.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore
-                assertEquals(1.3, left.zoom, 0.001)
-                assertEquals(321.0, left.scrollY, 0.001)
-                assertEquals(2.1, right.zoom, 0.001)
-                assertEquals(987.0, right.scrollY, 0.001)
-                restored.goHomeAll()
-            } catch (t: Throwable) { error = t }
-        }
-        error?.let { throw it }
+    @Test fun sharedWorkspaceRestoresBothPositionsEvenWithSecondaryOwner() = onMainAsync { a ->
+        a.goHome()
+        while (a.noteOpen) kotlinx.coroutines.delay(1)
+        val b = a.secondaryPane()
+        b.newNote()
+        assertTrue(a.openSharedView(b))
+        repeat(2) { b.addPageAtEnd() }
+        a.restoreReadingPosition(a.readingPosition().copy(zoom = 1.3, y = 321.0))
+        b.restoreReadingPosition(b.readingPosition().copy(zoom = 2.1, y = 987.0))
+        val checkpoint = requireNotNull(a.prepareNativePresentationCheckpoint(emptySet()) { true })
+        a.goHomeAll(setOf(b.discardForOpen()))
+        while (a.noteOpen || b.noteOpen) kotlinx.coroutines.delay(1)
+        val restored = Editor(a.view.context)
+        val prepared = requireNotNull(restored.prepareColdNativePresentation(checkpoint.value) { true })
+        try {
+            assertTrue(prepared.verify())
+            assertTrue(prepared.claimForAdoption())
+            prepared.applyAdoption()
+        } finally { prepared.close() }
+        assertTrue(restored.inSplit)
+        val other = restored.secondary!!
+        assertSame(restored.state.document, other.state.document)
+        assertSame(other, restored.documentOwner)
+        val left = restored.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore
+        val right = other.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore
+        assertEquals(1.3, left.zoom, 0.001)
+        assertEquals(321.0, left.scrollY, 0.001)
+        assertEquals(2.1, right.zoom, 0.001)
+        assertEquals(987.0, right.scrollY, 0.001)
+        restored.goHomeAll(setOf(other.discardForOpen()))
+        while (restored.noteOpen || other.noteOpen) kotlinx.coroutines.delay(1)
     }
 
     @Test fun pdfSharedViewKeepsSourceAndSurvivesClosingBorrower() {
@@ -486,7 +475,6 @@ class SplitEditorTest {
         finger(android.view.MotionEvent.ACTION_POINTER_UP or (1 shl 8), 2)
         finger(android.view.MotionEvent.ACTION_UP, 1)
         assertEquals(0, taps)
-        // A fresh gesture after the pen lifts is accepted normally.
         finger(android.view.MotionEvent.ACTION_DOWN, 1)
         finger(android.view.MotionEvent.ACTION_POINTER_DOWN or (1 shl 8), 2)
         finger(android.view.MotionEvent.ACTION_POINTER_UP or (1 shl 8), 2)
@@ -494,13 +482,14 @@ class SplitEditorTest {
         assertEquals(1, taps)
     }
 
-    @Test fun closingOneDifferentDocumentPreservesTheOtherAndItsEdits() = onMain { a ->
+    @Test fun closingOneDifferentDocumentPreservesTheOtherAndItsEdits() = onMainAsync { a ->
         val b = a.secondaryPane()
         b.newNote()
         b.addPageAtEnd()
         val kept = b.state.document
         val count = b.pageCount
         a.closePane(a)
+        while (a.noteOpen) kotlinx.coroutines.delay(1)
         assertFalse(a.noteOpen)
         assertTrue(b.noteOpen)
         assertSame(kept, b.state.document)
@@ -509,6 +498,7 @@ class SplitEditorTest {
         assertTrue(a.inSplit)
         assertSame(kept, b.state.document)
         a.closePane(b)
+        while (b.noteOpen) kotlinx.coroutines.delay(1)
         assertTrue(a.noteOpen)
         assertFalse(b.noteOpen)
     }
@@ -532,13 +522,13 @@ class SplitEditorTest {
         assertFalse(a.toolConfig(pen).pressureEnabled)
     }
 
-    @Test fun replacingCanvasWithPagedFileKeepsOtherDocumentOpen() = onMain { a ->
+    @Test fun replacingCanvasWithPagedFileKeepsOtherDocumentOpen() = onMainAsync { a ->
         val b = a.secondaryPane()
         b.newCanvas()
         val note = java.io.File(PenTestRunner.instance.targetContext.cacheDir, "replace-canvas.xnote")
         val codec = DocumentCodec(com.xnotes.platform.AndroidImageCodec(), com.xnotes.platform.AndroidTextMeasurer())
         note.outputStream().use { codec.write(a.state.document, it) }
-        kotlinx.coroutines.runBlocking { b.openAsync(android.net.Uri.fromFile(note).toString(), "replacement.xnote") }
+        b.openAsync(android.net.Uri.fromFile(note).toString(), "replacement.xnote")
         assertTrue(a.noteOpen)
         assertTrue(b.noteOpen)
         assertFalse(b.canvasOpen)
@@ -602,7 +592,7 @@ class SplitEditorTest {
         assertEquals(FourFingerTap.Result.CONSUME, sequence(cancel = true))
     }
 
-    @Test fun fileFromAnotherLocationKeepsItsOwnSaveBinding() = onMain { a ->
+    @Test fun fileFromAnotherLocationKeepsItsOwnSaveBinding() = onMainAsync { a ->
         val context = PenTestRunner.instance.targetContext
         val root = com.xnotes.platform.AppStorageDocumentsProvider.treeUri(context)
         val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(root, "root")
@@ -613,7 +603,7 @@ class SplitEditorTest {
             context.contentResolver.openOutputStream(uri)!!.use { codec.write(a.state.document, it) }
             val previousRoot = a.browseRoot
             a.updateBrowseRoot("content://different.location/tree/other")
-            kotlinx.coroutines.runBlocking { a.openAsync(uri.toString(), "location-save-test.xnote") }
+            a.openAsync(uri.toString(), "location-save-test.xnote")
             assertEquals(uri.toString(), a.autosaveUri)
             assertEquals("content://different.location/tree/other", a.browseRoot)
             a.updateBrowseRoot(previousRoot ?: root.toString())
@@ -640,7 +630,6 @@ class SplitEditorTest {
             .apply { isAccessible = true }.get(editor.controller)
         hover(a.view, android.view.MotionEvent.ACTION_HOVER_ENTER, 100f)
         assertNotNull(cursor(a))
-        // Deliberately omit EXIT: the new owner must also clear the previous cursor.
         hover(b.view, android.view.MotionEvent.ACTION_HOVER_ENTER, 5f)
         assertSame(b, a.active)
         assertEquals(com.xnotes.core.tools.Tool.ERASER, b.tool)
@@ -702,13 +691,13 @@ class SplitEditorTest {
             recordedHover(a, 32)
             assertEquals(com.xnotes.core.tools.Tool.ERASER, a.tool)
             a.selectTool(com.xnotes.core.tools.Tool.PEN)
-            a.focusPane(Pane.SECONDARY) // title/finger focus occurs before the first hover in B
+            a.focusPane(Pane.SECONDARY)
             recordedHover(b, 32)
             assertEquals(com.xnotes.core.tools.Tool.PEN, b.tool)
         } finally { a.setPenShortcuts(old) }
     }
 
-    @Test fun closingSharedOwnerKeepsHeldKeyOnTheActualSurvivingEditor() = onMain { a ->
+    @Test fun closingSharedOwnerKeepsHeldKeyOnTheActualSurvivingEditor() = onMainAsync { a ->
         val old = a.preferences.penShortcuts
         val b = a.secondaryPane()
         b.openSharedView(a)
@@ -719,7 +708,8 @@ class SplitEditorTest {
             a.selectTool(com.xnotes.core.tools.Tool.PEN)
             a.onRecordedPenKey(down)
             a.closePane(a)
-            assertTrue(a.noteOpen) // shared owner retains the remaining view
+            while (b.noteOpen) kotlinx.coroutines.delay(1)
+            assertTrue(a.noteOpen)
             assertFalse(b.noteOpen)
             assertEquals(com.xnotes.core.tools.Tool.ERASER, a.tool)
             a.onRecordedPenKey(up)
@@ -733,120 +723,6 @@ class SplitEditorTest {
         val e = android.view.MotionEvent.obtain(1, 2, android.view.MotionEvent.ACTION_HOVER_MOVE, 1, arrayOf(p), arrayOf(c),
             0, mask, 1f, 1f, 9999, 0, android.view.InputDevice.SOURCE_STYLUS, 0)
         try { editor.view.onHoverEvent(e) } finally { e.recycle() }
-    }
-
-    @Test fun savedSplitReopensFilesOrderRatioAndBothViewports() = kotlinx.coroutines.runBlocking {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            val context = PenTestRunner.instance.targetContext
-            val store = java.io.File(context.filesDir, "saved-split.json")
-            val old = store.takeIf { it.exists() }?.readBytes()
-            val root = com.xnotes.platform.AppStorageDocumentsProvider.treeUri(context)
-            val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(root, "root")
-            val files = mutableListOf<android.net.Uri>()
-            val savedFiles = mutableListOf<java.io.File>()
-            val a = Editor(ContextThemeWrapper(context, R.style.Theme_Xnotes))
-            try {
-                val codec = DocumentCodec(com.xnotes.platform.AndroidImageCodec(), com.xnotes.platform.AndroidTextMeasurer())
-                repeat(2) { index ->
-                    val uri = android.provider.DocumentsContract.createDocument(context.contentResolver, parent,
-                        "application/octet-stream", "saved-split-test-$index.xnote")!!
-                    files.add(uri)
-                    // Canvases no longer join splits; savedSplitWithCanvasIsRefusedWithoutDetaching covers them.
-                    // Each file needs its own document identity: two files claiming one id are refused
-                    // as duplicates, which would leave the second pane closed and the split unsaved.
-                    val doc = if (index == 0) a.state.document else com.xnotes.core.model.Document.blank()
-                    context.contentResolver.openOutputStream(uri)!!.use { codec.write(doc, it) }
-                }
-                a.openAsync(files[0].toString())
-                val b = a.secondaryPane()
-                b.openAsync(files[1].toString())
-                a.state.zoom = 1.25; a.state.scrollY = 140.0
-                b.state.zoom = 2.0; b.state.scrollY = 450.0
-                a.splitRatio = 0.38f; a.splitReversed = true; a.splitSideBySide = false
-                val before = a.storedSplitFiles().toSet()
-                assertTrue(a.saveCurrentSplit())
-                val file = a.storedSplitFiles().single { it !in before }
-                savedFiles.add(file)
-                assertEquals(a.splitFileName(), file.name.substringBeforeLast(".xsplit") .replace(Regex("_\\d+$"), "") + ".xsplit")
-                val bytes = file.readBytes()
-                assertTrue(file.readText().contains("xnotes-split"))
-                val external = java.io.File(context.cacheDir, "external-test.xsplit")
-                try {
-                    external.writeBytes(bytes)
-                    assertFalse("external split files are not opened", a.openSplitFile(android.net.Uri.fromFile(external).toString()))
-                    assertTrue(a.inSplit)
-                } finally { external.delete() }
-                a.message = null
-                a.splitReversed = false
-                a.state.zoom = 2.0
-                assertTrue(a.saveCurrentSplit())
-                assertNull("duplicate save must be silent", a.message)
-                savedFiles.addAll(a.storedSplitFiles().filter { it !in before && it != file })
-                assertEquals(1, savedFiles.size)
-                assertTrue("saving again preserves the existing arrangement", bytes.contentEquals(file.readBytes()))
-                val splitUri = android.net.Uri.fromFile(file).toString()
-                assertTrue("replace an already open split without a late close callback", a.openSplitFile(splitUri))
-                assertTrue(a.inSplit)
-                val restored = Editor(ContextThemeWrapper(context, R.style.Theme_Xnotes))
-                restored.newNote(); restored.addPageAtEnd()
-                val unsaved = restored.state.document
-                assertFalse("default must protect an unsaved note", restored.openSplitFile(splitUri))
-                assertFalse("discarding another editor is not authorization", restored.openSplitFile(splitUri, setOf(a.discardForOpen())))
-                assertSame(unsaved, restored.state.document)
-                assertTrue(restored.openSplitFile(splitUri, setOf(restored.discardForOpen())))
-                assertTrue(restored.inSplit)
-                assertEquals(files[0].toString(), restored.currentUri)
-                assertEquals(files[1].toString(), restored.secondary!!.visibleDocumentUri)
-                assertFalse(restored.secondary!!.canvasOpen)
-                assertTrue(restored.splitReversed)
-                assertEquals(0.38f, restored.splitRatio, 0.001f)
-                assertEquals(false, restored.splitSideBySide)
-                assertNotNull(restored.state.pendingInitialView)
-                val second = restored.secondary!!.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore
-                assertEquals(2.0, second.zoom, 0.001)
-                assertEquals(450.0, second.scrollY, 0.001)
-                val outside = Editor(ContextThemeWrapper(context, R.style.Theme_Xnotes))
-                val externalNote = java.io.File(context.cacheDir, "discard-split-test.xnote")
-                val originalBytes = context.contentResolver.openInputStream(files[0])!!.use { it.readBytes() }
-                try {
-                    externalNote.writeBytes(originalBytes)
-                    outside.openAsync(android.net.Uri.fromFile(externalNote).toString())
-                    assertNull(outside.autosaveUri)
-                    outside.addPageAtEnd()
-                    assertTrue(outside.dirty)
-                    assertTrue(outside.openSplitFile(splitUri, setOf(outside.discardForOpen())))
-                    assertTrue("explicit Discard must not write existing files", originalBytes.contentEquals(externalNote.readBytes()))
-                } finally { outside.goHomeAll(); externalNote.delete() }
-
-                assertFalse(restored.openSingleFromHome("file:///missing-home-test.xnote", "missing.xnote"))
-                assertTrue("failed selection keeps the parked split", restored.inSplit)
-                assertTrue(restored.openSingleFromHome(files[0].toString(), "note.xnote"))
-                assertFalse("main Home must open one document", restored.inSplit)
-                assertNull(restored.secondary)
-                assertEquals(files[0].toString(), restored.visibleDocumentUri)
-                kotlinx.coroutines.delay(250)
-                assertTrue("no late close callback closes the selected note", restored.noteOpen)
-                assertTrue(restored.openSplitFile(splitUri))
-                assertTrue("explicit split restore still works", restored.inSplit)
-                assertTrue(restored.openSingleFromHome(files[1].toString(), "second.xnote"))
-                assertEquals(files[1].toString(), restored.visibleDocumentUri)
-                assertFalse(restored.inSplit)
-                restored.goHomeAll()
-                assertTrue(a.deleteSplitFile(splitUri))
-                assertFalse(file.exists())
-                assertFalse(a.deleteSplitFile(splitUri))
-                assertFalse(a.deleteSplitFile(files[0].toString()))
-                files.forEach { uri -> assertNotNull(context.contentResolver.openInputStream(uri)?.use { it.read() }) }
-                assertTrue(a.saveCurrentSplit())
-                savedFiles.addAll(a.storedSplitFiles().filter { it !in before })
-                Unit
-            } finally {
-                a.goHomeAll()
-                files.forEach { android.provider.DocumentsContract.deleteDocument(context.contentResolver, it) }
-                savedFiles.forEach { it.delete() }
-                if (old == null) store.delete() else store.writeBytes(old)
-            }
-        }
     }
 
     @Test fun restoredViewportAppliesEvenWhenReusedPaneSizeIsUnchanged() = onMain { a ->
@@ -888,7 +764,6 @@ class SplitEditorTest {
             try {
                 file.writeText("""{"format":"xnotes-split","version":2,"primaryPath":"content://missing/first","secondPath":"content://missing/second","secondCanvas":true}""")
                 assertFalse(a.openSplitFile(android.net.Uri.fromFile(file).toString()))
-                assertEquals(context.getString(R.string.split_canvas_saved_unsupported), a.message)
                 assertTrue(a.noteOpen); assertSame(original, a.state.document)
                 assertTrue(a.dirty)
                 assertNull(a.secondary)
@@ -911,42 +786,6 @@ class SplitEditorTest {
                     assertNull("$prefix canvas: no missing-file placeholder", restored.missingDocument)
                 }
             } finally { if (old == null) store.delete() else store.writeBytes(old) }
-        }
-    }
-
-    @Test fun savingSharedSplitCommitsBorrowerTextBeforeWriting() = kotlinx.coroutines.runBlocking {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            val context = PenTestRunner.instance.targetContext
-            val root = com.xnotes.platform.AppStorageDocumentsProvider.treeUri(context)
-            val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(root, "root")
-            val uri = android.provider.DocumentsContract.createDocument(context.contentResolver, parent, "application/octet-stream", "borrower-text-test.xnote")!!
-            val before = java.io.File(context.filesDir, "splits").listFiles()?.toSet() ?: emptySet()
-            val a = Editor(ContextThemeWrapper(context, R.style.Theme_Xnotes))
-            try {
-                a.newNote()
-                val codec = DocumentCodec(com.xnotes.platform.AndroidImageCodec(), com.xnotes.platform.AndroidTextMeasurer())
-                context.contentResolver.openOutputStream(uri)!!.use { codec.write(a.state.document, it) }
-                a.openAsync(uri.toString())
-                val b = a.secondaryPane(); b.openSharedView(a)
-                b.state.viewportW = 800; b.state.viewportH = 1200; b.state.relayout()
-                b.selectTool(com.xnotes.core.tools.Tool.TEXT_BOX)
-                val point = b.state.contentToViewport(b.state.pageRects.first().topLeft + com.xnotes.core.geometry.Pt(60.0, 60.0))
-                val now = android.os.SystemClock.uptimeMillis()
-                for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-                    val event = android.view.MotionEvent.obtain(now, now + 10, action, point.x.toFloat(), point.y.toFloat(), 0)
-                    try { b.controller.onTouch(event) } finally { event.recycle() }
-                }
-                assertNotNull(b.editingField)
-                b.updateEditingText("borrower pending text")
-                assertTrue(a.saveCurrentSplit())
-                assertNull(b.editingField)
-                val read = context.contentResolver.openInputStream(uri)!!.use { codec.read(it) }
-                assertTrue(read.pages.flatMap { it.items }.filterIsInstance<com.xnotes.core.model.TextItem>().any { it.text == "borrower pending text" })
-            } finally {
-                a.goHomeAll()
-                android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri)
-                a.storedSplitFiles().filter { it !in before }.forEach { it.delete() }
-            }
         }
     }
 

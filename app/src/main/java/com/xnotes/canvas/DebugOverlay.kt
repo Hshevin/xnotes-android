@@ -8,24 +8,12 @@ import com.xnotes.platform.AndroidRenderer
 import com.xnotes.platform.AndroidText
 import com.xnotes.platform.PdfiumDocument
 
-/**
- * A translucent, non-interactive debug HUD pinned to the top-right of the canvas,
- * toggled by a four-finger tap (detected in [CanvasView]). It reports the live frame
- * rate, what the page caches hold and memory use.
- *
- * Frame timing is sampled in [CanvasView.onDraw]; while the HUD is up a low-rate idle ticker keeps
- * repainting it (independent of interaction), so the rate falls to 0 when idle instead of freezing and
- * the memory/autosave readouts stay live. The HUD is drawn as plain pixels on top of the frame and
- * never reads input, so it cannot interfere with stylus/finger drawing underneath it.
- */
 class DebugOverlay {
     var enabled = false
         private set
 
-    /** What the front buffer is doing, when there is one; installed by the host. */
     var frontHud: () -> String? = { null }
 
-    /** Seconds autoscroll needs to reach the end of the note, or null while it is off; installed by the host. */
     var autoScrollHud: () -> Double? = { null }
 
     fun toggle() {
@@ -45,11 +33,6 @@ class DebugOverlay {
     private var nativeMb = 0.0
     private var gfxMb = 0.0
 
-    /**
-     * Record one painted frame. A gap longer than [IDLE_GAP_NS] means the canvas stopped
-     * repainting (the HUD's idle ticker produced this frame), so the rate reads 0 — the EMA
-     * then re-seeds cleanly from the next active frame.
-     */
     fun sampleFrame(nowNs: Long) {
         val last = lastFrameNs
         lastFrameNs = nowNs
@@ -67,11 +50,6 @@ class DebugOverlay {
         frameMs = if (frameMs == 0.0) instMs else frameMs * (1 - SMOOTH) + instMs * SMOOTH
     }
 
-    /**
-     * Re-read total PSS, native-heap and graphics memory from the OS, throttled to [MEM_SAMPLE_NS]
-     * (~1s). These come from [Debug.getMemoryInfo], which walks /proc/self/smaps and is too heavy to
-     * call per frame; the idle ticker keeps [draw] running so the values still refresh while idle.
-     */
     private fun sampleMemory(nowNs: Long) {
         if (lastMemSampleNs != 0L && nowNs - lastMemSampleNs < MEM_SAMPLE_NS) return
         lastMemSampleNs = nowNs
@@ -91,7 +69,6 @@ class DebugOverlay {
     private fun fmtBytes(bytes: Long): String =
         if (bytes < 1024 * 1024) "%.0f KB".format(bytes / 1024.0) else "%.2f MB".format(bytes / MB)
 
-    /** One cached layer: the memory it holds, and the screens of it ready above and below the view. */
     private fun layerRow(name: String, layer: CanvasState.LayerSnapshot): String =
         "%s  %.0f MB \u2191%.1f \u2193%.1f".format(name, layer.bytes / MB, layer.above, layer.below)
 
@@ -145,7 +122,6 @@ class DebugOverlay {
     }
 
     companion object {
-        /** Draw [lines] as the HUD panel at the top right of a view [viewportW] px wide; the canvas's HUD shares it. */
         fun drawPanel(r: AndroidRenderer, lines: List<String>, viewportW: Double) {
             // Measure each row as it will actually be laid out, not as one line: [Renderer.drawText]
             // wraps to the rect's width, so a row too long for the panel used to be drawn over the one
@@ -178,7 +154,7 @@ class DebugOverlay {
         private const val PAD_Y = 12.0
         private const val HINT_GAP = 7.0
 
-        private const val HINT = "four finger tap to dismiss"
+        private const val HINT = "repeat the gesture to dismiss"
         private val FONT = FontSpec(10.0, bold = true)
         private val HINT_FONT = FontSpec(8.0)
         private val PANEL_BG = Rgba(0, 0, 0, 170)

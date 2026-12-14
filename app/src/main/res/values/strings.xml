@@ -39,6 +39,7 @@
     <string name="tool_image">Image</string>
     <string name="toolbar_home">Home</string>
     <string name="toolbar_title">Title</string>
+    <string name="toolbar_pens">Pens</string>
     <string name="toolbar_sidebar">Sidebar</string>
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
@@ -318,6 +319,7 @@
     <string name="increase">Increase</string>
     <string name="caption_fill">Fill</string>
     <string name="caption_perfect">Perfect</string>
+    <string name="caption_from_centre">From centre</string>
     <string name="caption_opacity">Opacity</string>
     <string name="caption_dashed">Dashed</string>
     <string name="default_suffix">"  (default)"</string>
@@ -332,7 +334,20 @@
     <string name="rename_note">Rename note</string>
     <string name="rename">Rename</string>
     <string name="cancel">Cancel</string>
-    <string name="close_pane">Close this pane</string>
+    <string name="exit_split">Exit split screen</string>
+    <string name="tab_close">Close</string>
+    <string name="tab_close_named">Close %1$s</string>
+    <string name="tab_close_others">Close others</string>
+    <string name="tab_close_right">Close to the right</string>
+    <string name="tab_separate">Separate</string>
+    <string name="tab_open_beside">Open beside</string>
+    <string name="tab_show_in_folder">Show in folder</string>
+    <string name="tab_swap_sides">Swap sides</string>
+    <string name="tab_show_here">Show here</string>
+    <string name="tab_current">%1$s, current tab</string>
+    <string name="tab_other_pane">%1$s, in the other pane</string>
+    <string name="tab_paired">%1$s, in a split with %2$s</string>
+    <string name="tab_open_mark">Open in a tab</string>
     <string name="paste_image">Paste image</string>
     <string name="insert_image_ellipsis">Insert image…</string>
     <string name="stickers">Stickers</string>
@@ -421,17 +436,20 @@
     <string name="theme_light">Light</string>
     <string name="pref_accent_colour">Accent colour</string>
     <string name="pref_start_fullscreen">Start in fullscreen</string>
+    <string name="pref_keep_screen_on">Keep the screen on in notes and canvases</string>
+    <string name="pref_open_in_tabs">Open files in tabs</string>
     <string name="pref_input">Input</string>
     <string name="pref_finger_draws">Draw with finger (off = finger pans)</string>
+    <string name="pref_scroll_momentum">Keep scrolling after a flick</string>
     <string name="pref_zoom_lock_pan">Panning while zoom is locked</string>
     <string name="pan_single">Single-finger pan</string>
     <string name="pan_two">Two-finger pan</string>
     <string name="pan_none">No pan</string>
     <string name="pref_detect_shapes">Snap held strokes to shapes (hold the pen still)</string>
-    <string name="pref_pen_button_hold">Stylus/Pen side button (hold)</string>
     <string name="pref_pen_button_hover">Activate during hover (no need to touch the screen)</string>
     <string name="pref_two_finger_tap">Two-finger tap</string>
     <string name="pref_three_finger_tap">Three-finger tap</string>
+    <string name="pref_four_finger_tap">Four-finger tap</string>
     <string name="pref_new_notes">New notes</string>
     <string name="pref_filename_template">Filename template</string>
     <string name="pref_page">Page</string>
@@ -448,6 +466,9 @@
     <string name="pref_pdf_heading_bookmarks">Bookmarks from headings</string>
     <string name="pref_performance">Performance</string>
     <string name="pref_cache_help">More keeps more of a note ready as you scroll. Automatic sizes it to this device.</string>
+    <string name="pref_tab_cache_auto">"Tab cache  Automatic (%1$d MB)"</string>
+    <string name="pref_tab_cache_mb">"Tab cache  %1$d MB"</string>
+    <string name="pref_tab_cache_help">"Preload up to two recent tabs. The limit applies to the uncompressed size of each file. Automatic adjusts to this device. Preloading may be skipped when memory is low."</string>
     <string name="pref_disable_front_buffering">Disable front buffering</string>
     <string name="pref_front_buffering_help">Front buffering paints the pen\'s ink straight into the frame the screen is showing, which is what makes it feel instant. A few panels do not hand that over cleanly, and there the ink can flicker or fall behind the nib. Turn it off on those and every stroke goes through the ordinary canvas.</string>
     <string name="pref_code_highlighting">Code highlighting</string>
@@ -469,11 +490,43 @@
     <string name="toggle_eraser">Toggle eraser</string>
     <string name="toggle_lasso">Toggle lasso</string>
     <string name="toggle_previous">Toggle previous tool</string>
+    <string name="hide_tabs">Hide tabs</string>
+    <string name="tray_add">Add to the bar</string>
+    <string name="tray_timer">Timer</string>
+    <string name="tray_pomodoro">Pomodoro</string>
+    <string name="tray_stopwatch">Stopwatch</string>
+    <string name="tray_clock">Time and battery</string>
+    <string name="tray_hide_toolbar">Hide toolbar</string>
+    <string name="tray_start">Start</string>
+    <string name="tray_pause">Pause</string>
+    <string name="tray_resume">Resume</string>
+    <string name="tray_skip">Skip</string>
+    <string name="tray_add_minute">+1 min</string>
+    <string name="tray_minute_less">One minute less</string>
+    <string name="tray_minute_more">One minute more</string>
+    <string name="tray_min">min</string>
+    <string name="tray_minutes">%1$d min</string>
+    <string name="tray_timer_caption">Timer · %1$d min</string>
+    <string name="tray_focus">Focus</string>
+    <string name="tray_break">Break</string>
+    <string name="tray_long_break">Long break</string>
+    <string name="tray_ready">Ready</string>
+    <string name="tray_round">%1$s · round %2$d of %3$d</string>
+    <string name="tray_break_time">Break %1$s</string>
+    <string name="tray_shorter">Shorter %1$s</string>
+    <string name="tray_longer">Longer %1$s</string>
+    <string name="tray_long_after">The long break comes after round %1$d</string>
+    <string name="tray_show_battery">Show battery</string>
+    <string name="tray_went_off">%1$s is done</string>
+    <string name="tray_cell">%1$s, %2$s</string>
+    <string name="tray_battery">Battery %1$d%%</string>
+    <string name="tray_close_preferences">Close Preferences</string>
+    <string name="show_debug_menu">Show debug menu</string>
     <string name="pref_filename_template_help">YYYY YY MM DD HH mm ss expand to the creation date and time. # becomes the number that keeps the name free in its folder.</string>
     <string name="pref_next_note_named">The next note would be named %1$s</string>
     <string name="pref_side_margin_px">"Page margin  %1$d px"</string>
-    <string name="pref_cache_memory_auto">"Cache memory  Automatic (%1$d MB)"</string>
-    <string name="pref_cache_memory_mb">"Cache memory  %1$d MB"</string>
+    <string name="pref_cache_memory_auto">"Page cache  Automatic (%1$d MB)"</string>
+    <string name="pref_cache_memory_mb">"Page cache  %1$d MB"</string>
     <string name="pref_toolbar_colours_n">"Colours on the toolbar  %1$d"</string>
 
     <!-- Home screen and explorer -->
@@ -525,7 +578,10 @@
     <string name="about">About</string>
     <string name="new_note_menu">New note</string>
     <string name="new_canvas_menu">New canvas</string>
-    <string name="import_pdf">Import PDF</string>
+    <string name="import_pdf">Import PDF or DOCX</string>
+    <string name="importing_docx">Converting DOCX…</string>
+    <string name="err_docx_import">Couldn’t convert this DOCX. Check for damage or password protection, or export it as a PDF from Word and import that instead.</string>
+    <string name="import_partial">Imported %1$d files. Failed to import %2$d.</string>
     <string name="create_new">New</string>
     <string name="choose_folder_hint">Choose a folder to keep and browse your notes in.</string>
     <string name="choose_folder">Choose folder</string>
@@ -693,7 +749,7 @@
     <string name="pdf_alt_drawing">Handwritten notes and drawings</string>
     <string name="pdf_alt_image">Image</string>
     <string name="importing_pdf">Importing PDF…</string>
-    <string name="importing_pdfs">Importing PDFs…</string>
+    <string name="importing_pdfs">Importing files…</string>
     <string name="pasting_pages">Pasting pages…</string>
     <string name="making_note">Making the note…</string>
     <string name="extract_to_new_note">Extract to new note…</string>
@@ -735,17 +791,16 @@
     <string name="drag_to_reorder">Drag to reorder</string>
     <string name="err_paste_pages">Couldn’t paste the pages.</string>
     <string name="importing_markdown">Importing Markdown…</string>
-    <string name="import_progress">%1$d of %2$d imported</string>
+    <string name="import_progress">%1$d of %2$d processed</string>
     <plurals name="import_pdfs_title">
-        <item quantity="one">Import %d PDF</item>
-        <item quantity="other">Import %d PDFs</item>
+        <item quantity="one">Import %d file</item>
+        <item quantity="other">Import %d files</item>
     </plurals>
     <plurals name="imported_pdfs">
-        <item quantity="one">Imported %d PDF</item>
-        <item quantity="other">Imported %d PDFs</item>
+        <item quantity="one">Imported %d file</item>
+        <item quantity="other">Imported %d files</item>
     </plurals>
     <string name="unlock_zoom">Unlock zoom</string>
-    <string name="lock_zoom_fit_width">Lock zoom at fit width</string>
     <string name="lock_zoom">Lock zoom</string>
     <plurals name="saved_images">
         <item quantity="one">Saved %d image.</item>
@@ -821,9 +876,13 @@
     <string name="pref_volume_keys_turn_pages">Volume keys turn pages</string>
     <string name="rename_bookmark">Rename bookmark</string>
     <string name="bookmark_options">Bookmark options</string>
+    <string name="annotations">Annotations</string>
+    <string name="no_annotations">No highlights or other marks yet</string>
+    <string name="close_search">Close search</string>
     <string name="no_bookmarks">— no bookmarks —</string>
     <string name="add">Add</string>
     <string name="page_n">Page %1$d</string>
+    <string name="bookmark_removed">Bookmark removed</string>
     <string name="expand_entry">Expand</string>
     <string name="collapse_entry">Collapse</string>
 
@@ -914,6 +973,7 @@
 
     <!-- Tooltips -->
     <string name="tip_tap_for_settings">Tap for settings</string>
+    <string name="tip_tap_for_pens">Tap to switch pens or adjust settings</string>
     <string name="tip_hold_for_language">Hold to choose the language</string>
 
     <!-- Tables -->
@@ -1166,15 +1226,10 @@
     <string name="material_system_fallback">Uses the default accent on this device.</string>
     <string name="material_custom_colour">Choose a custom colour</string>
     <string name="material_tone">Colour mode</string>
-    <string name="material_single_tone">Single tone</string>
-    <string name="material_dual_tone">Dual tone</string>
     <string name="material_surface_colour">Surface colour</string>
     <string name="material_colour_presets">Colour presets</string>
     <string name="material_custom">Custom</string>
-    <string name="material_indigo">Indigo</string>
-    <string name="material_amber">Amber</string>
     <string name="material_bubblegum">Bubblegum</string>
-    <string name="material_rose">Rose</string>
     <string name="material_lime">Lime</string>
     <string name="material_aqua">Aqua</string>
     <string name="material_morning">Morning</string>
@@ -1198,7 +1253,6 @@
     <string name="toolbar_size_compact">Compact</string>
     <string name="toolbar_size_regular">Regular</string>
     <string name="toolbar_size_comfortable">Comfortable</string>
-    <string name="split_drop_swap">Release to swap</string>
     <string name="pref_new_split_position">New split home position</string>
     <string name="split_position_left">Left</string>
     <string name="split_position_right">Right</string>

@@ -42,6 +42,7 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.core.tools.ToolbarSection
@@ -51,14 +52,6 @@ import com.xnotes.ui.theme.toComposeColor
 import com.xnotes.ui.theme.Space
 import com.xnotes.ui.theme.TextSize
 
-/**
- * The toolbar customizer, rendered inline inside Preferences. Each section is a bordered card whose
- * top strip (the empty space beside the delete X) is the grab area for dragging the whole section;
- * the cards sit side by side in a wrapping [FlowRow], and within a card the tool chips flow like the
- * real bar. Chips tap to show/hide and long-press to drag (within or across cards). The drag ghost
- * and the edge auto-scroll live in the caller (PreferencesPane) so the ghost can float above the
- * scroll; this body only paints, captures bounds, and forwards gesture events up.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToolbarCustomizerBody(
@@ -140,12 +133,6 @@ fun ToolbarCustomizerBody(
     }
 }
 
-/**
- * Resolve the drop slot (sectionIndex, entryIndex) for a finger position in root coordinates. The
- * section is the card the finger is inside, else the nearest card. Within it, the first chip the
- * finger sits "before" (an earlier row, or left of its centre on the same row) wins; an empty card
- * takes slot 0. Returns null only when no card has been measured yet.
- */
 internal fun toolbarDropTarget(
     layout: ToolbarLayout,
     finger: Offset,
@@ -174,7 +161,6 @@ internal fun toolbarDropTarget(
     return sec to entries.size
 }
 
-/** Resolve the section insertion index (0..size) for a finger position in root coordinates. */
 internal fun toolbarSectionDropTarget(
     layout: ToolbarLayout,
     finger: Offset,
@@ -188,11 +174,6 @@ internal fun toolbarSectionDropTarget(
     return layout.sections.size
 }
 
-/**
- * A bordered section box: a header strip (grab area for the section drag) with the delete X at its
- * right, then the tool chips. The header is sized to the chips' width by [SectionCardScaffold] so
- * the strip beside the X fills the whole top edge without forcing the card to the full pane width.
- */
 @Composable
 private fun SectionCard(
     canDelete: Boolean,
@@ -242,7 +223,6 @@ private fun SectionCard(
     )
 }
 
-/** Stacks [header] above [body] and sizes the header to the body's measured width. */
 @Composable
 private fun SectionCardScaffold(
     modifier: Modifier,
@@ -261,7 +241,6 @@ private fun SectionCardScaffold(
     }
 }
 
-/** The transparent top strip beside the X; long-press and drag it to reorder the whole section. */
 @Composable
 private fun SectionDragStrip(
     modifier: Modifier,
@@ -326,8 +305,6 @@ private fun ChipCell(
     )
 }
 
-/** The visual of a tool chip (icon + label, dimmed when hidden); shared by the bar editor and the
- *  section drag ghost so a lifted section looks exactly like its card. */
 @Composable
 private fun ChipFace(item: ToolbarItem, visible: Boolean, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
@@ -346,7 +323,6 @@ private fun ChipFace(item: ToolbarItem, visible: Boolean, modifier: Modifier = M
     }
 }
 
-/** The floating chip that tracks the finger during a chip drag (drawn at the pane root). */
 @Composable
 fun ToolbarDragGhost(item: ToolbarItem) {
     val palette = LocalPalette.current
@@ -365,10 +341,6 @@ fun ToolbarDragGhost(item: ToolbarItem) {
     }
 }
 
-/**
- * A faithful floating copy of a whole section during a section drag, pinned to the dragged card's
- * width ([widthPx], root pixels) so its chips wrap exactly like the card and the shape never changes.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SectionCardGhost(section: ToolbarSection, widthPx: Float) {
@@ -427,7 +399,6 @@ private fun InsertionCaret() {
     Box(Modifier.width(2.dp).height(28.dp).background(LocalPalette.current.accent.toComposeColor()))
 }
 
-/** Taller caret marking where a dragged section will land between cards. */
 @Composable
 private fun SectionCaret() {
     Box(Modifier.width(3.dp).height(56.dp).clip(RoundedCornerShape(2.dp)).background(LocalPalette.current.accent.toComposeColor()))
@@ -439,11 +410,7 @@ internal fun itemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.TITLE -> XnotesIcons.edit
     ToolbarItem.LAYERS -> XnotesIcons.sidebar
     ToolbarItem.SIDEBAR -> XnotesIcons.sidebar
-    ToolbarItem.PEN -> ImageVector.vectorResource(R.drawable.ic_stroke_regular)
-    ToolbarItem.DASHED -> ImageVector.vectorResource(R.drawable.ic_stroke_dashed)
-    ToolbarItem.CALLIGRAPHY -> ImageVector.vectorResource(R.drawable.ic_stroke_calligraphy)
-    ToolbarItem.SPEED -> ImageVector.vectorResource(R.drawable.ic_stroke_speed)
-    ToolbarItem.TAPER -> ImageVector.vectorResource(R.drawable.ic_stroke_taper)
+    ToolbarItem.PEN -> penIcon(Tool.PEN)
     ToolbarItem.HIGHLIGHTER -> ImageVector.vectorResource(R.drawable.ic_stroke_highlighter)
     ToolbarItem.ERASER -> XnotesIcons.eraser
     ToolbarItem.PAN -> XnotesIcons.pan
@@ -451,6 +418,7 @@ internal fun itemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.LASSO -> XnotesIcons.lasso
     ToolbarItem.INSERT_SPACE -> XnotesIcons.insertSpace
     ToolbarItem.MAP -> XnotesIcons.mindMap
+    ToolbarItem.SEARCH -> XnotesIcons.search
     ToolbarItem.SCREENSHOT -> XnotesIcons.scissors
     ToolbarItem.AI -> XnotesIcons.ai
     ToolbarItem.WAND -> XnotesIcons.magicWand

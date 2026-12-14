@@ -31,6 +31,7 @@
     <string name="tool_image">图片</string>
     <string name="toolbar_home">首页</string>
     <string name="toolbar_title">标题</string>
+    <string name="toolbar_pens">画笔</string>
     <string name="toolbar_sidebar">侧边栏</string>
     <string name="undo">撤销</string>
     <string name="redo">重做</string>
@@ -310,6 +311,7 @@
     <string name="count_more">增加</string>
     <string name="caption_fill">填充</string>
     <string name="caption_perfect">规整</string>
+    <string name="caption_from_centre">从中心画</string>
     <string name="caption_opacity">不透明度</string>
     <string name="caption_dashed">虚线</string>
     <string name="default_suffix">"（默认）"</string>
@@ -324,7 +326,7 @@
     <string name="rename_note">重命名笔记</string>
     <string name="rename">重命名</string>
     <string name="cancel">取消</string>
-    <string name="close_pane">关闭此窗格</string>
+    <string name="exit_split">退出分屏</string>
     <string name="paste_image">粘贴图片</string>
     <string name="insert_image_ellipsis">插入图片…</string>
     <string name="take_photo">拍照</string>
@@ -364,10 +366,10 @@
     <string name="pan_two">双指平移</string>
     <string name="pan_none">不平移</string>
     <string name="pref_detect_shapes">长按笔画后转换为形状（保持笔尖不动）</string>
-    <string name="pref_pen_button_hold">手写笔侧键（按住）</string>
     <string name="pref_pen_button_hover">悬停时启用（无需触碰屏幕）</string>
     <string name="pref_two_finger_tap">双指点按</string>
     <string name="pref_three_finger_tap">三指点按</string>
+    <string name="pref_four_finger_tap">四指点按</string>
     <string name="pref_new_notes">新笔记</string>
     <string name="pref_filename_template">文件名模板</string>
     <string name="pref_page">页面</string>
@@ -384,6 +386,9 @@
     <string name="pref_pdf_heading_bookmarks">根据标题生成书签</string>
     <string name="pref_performance">性能</string>
     <string name="pref_cache_help">设置越高，滚动时已准备好的内容越多。“自动”会按此设备调整。</string>
+    <string name="pref_tab_cache_auto">"标签页缓存  自动（%1$d MB）"</string>
+    <string name="pref_tab_cache_mb">"标签页缓存  %1$d MB"</string>
+    <string name="pref_tab_cache_help">"最多预读最近切走的两个标签。上限按每个文件解压后的大小计算。“自动”会按设备内存调整。内存不足时会跳过预读。"</string>
     <string name="pref_disable_front_buffering">禁用前缓冲绘制</string>
     <string name="pref_front_buffering_help">前缓冲绘制可降低笔迹延迟。部分屏幕可能出现笔迹闪烁或跟笔延迟，遇到这些问题时可关闭此功能，使用常规画布绘制。</string>
     <string name="pref_code_highlighting">代码高亮</string>
@@ -404,11 +409,13 @@
     <string name="toggle_pan">切换平移</string>
     <string name="toggle_eraser">切换橡皮擦</string>
     <string name="toggle_previous">切换上一个工具</string>
+    <string name="hide_tabs">隐藏标签页</string>
+    <string name="show_debug_menu">显示调试菜单</string>
     <string name="pref_filename_template_help">YYYY YY MM DD HH mm ss 会展开为创建日期和时间。# 会变为序号以确保文件夹中的名称不重复。</string>
     <string name="pref_next_note_named">下一篇笔记将命名为 %1$s</string>
     <string name="pref_side_margin_px">"页边距  %1$d px"</string>
-    <string name="pref_cache_memory_auto">"缓存内存  自动（%1$d MB）"</string>
-    <string name="pref_cache_memory_mb">"缓存内存  %1$d MB"</string>
+    <string name="pref_cache_memory_auto">"页面缓存  自动（%1$d MB）"</string>
+    <string name="pref_cache_memory_mb">"页面缓存  %1$d MB"</string>
     <string name="pref_toolbar_colours_n">"工具栏颜色  %1$d"</string>
 
     <!-- Home screen and explorer -->
@@ -419,7 +426,10 @@
     <string name="about">关于</string>
     <string name="new_note_menu">新建笔记</string>
     <string name="new_canvas_menu">新建画布</string>
-    <string name="import_pdf">导入 PDF</string>
+    <string name="import_pdf">导入 PDF 或 DOCX</string>
+    <string name="importing_docx">正在转换 DOCX…</string>
+    <string name="err_docx_import">无法转换此 DOCX。请检查文件是否损坏或受密码保护，也可以先用 Word 导出为 PDF 再导入。</string>
+    <string name="import_partial">已导入 %1$d 个文件，%2$d 个失败。</string>
     <string name="create_new">新建</string>
     <string name="choose_folder_hint">选择一个用于保存和浏览笔记的文件夹。</string>
     <string name="choose_folder">选择文件夹</string>
@@ -611,7 +621,6 @@
     <string name="err_crop">无法裁剪图片。</string>
     <string name="drag_to_reorder">拖动以调整顺序</string>
     <string name="unlock_zoom">解锁缩放</string>
-    <string name="lock_zoom_fit_width">在适应宽度时锁定缩放</string>
     <string name="lock_zoom">锁定缩放</string>
     <plurals name="saved_images">
         <item quantity="other">已保存 %d 张图片。</item>
@@ -745,6 +754,7 @@
 
     <!-- Tooltips -->
     <string name="tip_tap_for_settings">点按打开设置</string>
+    <string name="tip_tap_for_pens">再点一下换笔或调设置</string>
     <string name="tip_hold_for_language">长按选择语言</string>
 
     <!-- Tables -->
@@ -983,7 +993,6 @@
     <string name="pref_show_folder_counts">在文件夹上显示项目数</string>
     <string name="pref_show_extensions">显示文件扩展名（.xnote、.xcanvas）</string>
     <string name="pref_dates">日期</string>
-    <string name="split_drop_swap">松手交换位置</string>
     <string name="pref_new_split_position">新分屏首页的位置</string>
     <string name="split_position_left">左边</string>
     <string name="split_position_right">右边</string>
@@ -1089,11 +1098,11 @@
     <string name="custom_size_range">每边介于 %1$s 和 %2$s 毫米之间</string>
 
     <!-- Import progress -->
-    <string name="importing_pdfs">正在导入 PDF…</string>
+    <string name="importing_pdfs">正在导入文件…</string>
     <string name="importing_markdown">正在导入 Markdown…</string>
-    <string name="import_progress">已导入 %1$d / %2$d</string>
+    <string name="import_progress">已处理 %1$d / %2$d</string>
     <plurals name="imported_pdfs">
-        <item quantity="other">已导入 %d 个 PDF</item>
+        <item quantity="other">已导入 %d 个文件</item>
     </plurals>
 
     <!-- Images, bookmarks and paging -->
@@ -1127,13 +1136,9 @@
     <string name="material_system_fallback">在此设备上使用默认强调色。</string>
     <string name="material_custom_colour">选择自定义颜色</string>
     <string name="material_tone">颜色模式</string>
-    <string name="material_single_tone">单色调</string>
-    <string name="material_dual_tone">双色调</string>
     <string name="material_surface_colour">界面底色</string>
     <string name="material_colour_presets">颜色预设</string>
     <string name="material_custom">自定义</string>
-    <string name="material_indigo">靛蓝</string>
-    <string name="material_amber">琥珀</string>
     <string name="material_morning">清晨</string>
     <string name="material_evening">黄昏</string>
     <string name="material_sea">海洋</string>
@@ -1187,13 +1192,62 @@
     <string name="eyedropper">从屏幕取色</string>
     <string name="eyedropper_hint">轻触屏幕上的颜色即可取色</string>
     <string name="material_bubblegum">泡泡糖粉</string>
-    <string name="material_rose">玫瑰红</string>
     <string name="material_lime">青柠绿</string>
     <string name="material_aqua">水蓝</string>
     <plurals name="import_pdfs_title">
-        <item quantity="other">导入 %d 个 PDF</item>
+        <item quantity="other">导入 %d 个文件</item>
     </plurals>
     <string name="legacy_map_unsupported">不再支持旧思维导图和导图分屏。</string>
     <string name="map_title">思维导图</string>
     <string name="map_no_documents">暂无思维导图</string>
+    <string name="tab_close">关闭</string>
+    <string name="tab_close_named">关闭 %1$s</string>
+    <string name="tab_close_others">关闭其他标签页</string>
+    <string name="tab_close_right">关闭右侧标签页</string>
+    <string name="tab_separate">拆开分屏</string>
+    <string name="tab_open_beside">分屏打开</string>
+    <string name="tab_show_in_folder">在文件夹中显示</string>
+    <string name="tab_swap_sides">左右互换</string>
+    <string name="tab_show_here">在这边显示</string>
+    <string name="tab_current">%1$s，当前标签页</string>
+    <string name="tab_other_pane">%1$s，在另一侧分屏</string>
+    <string name="tab_paired">%1$s，与 %2$s 分屏</string>
+    <string name="tab_open_mark">已在标签页中打开</string>
+    <string name="pref_keep_screen_on">打开笔记和画布时保持屏幕常亮</string>
+    <string name="pref_open_in_tabs">用标签页打开文件</string>
+    <string name="pref_scroll_momentum">快速滑动后继续滚动</string>
+    <string name="tray_add">添加到顶栏</string>
+    <string name="tray_timer">计时器</string>
+    <string name="tray_pomodoro">番茄钟</string>
+    <string name="tray_stopwatch">秒表</string>
+    <string name="tray_clock">时间和电量</string>
+    <string name="tray_hide_toolbar">隐藏工具栏</string>
+    <string name="tray_start">开始</string>
+    <string name="tray_pause">暂停</string>
+    <string name="tray_resume">继续</string>
+    <string name="tray_skip">跳过</string>
+    <string name="tray_add_minute">+1 分钟</string>
+    <string name="tray_minute_less">减少 1 分钟</string>
+    <string name="tray_minute_more">增加 1 分钟</string>
+    <string name="tray_min">分钟</string>
+    <string name="tray_minutes">%1$d 分钟</string>
+    <string name="tray_timer_caption">计时器 · %1$d 分钟</string>
+    <string name="tray_focus">专注</string>
+    <string name="tray_break">休息</string>
+    <string name="tray_long_break">长休息</string>
+    <string name="tray_ready">待开始</string>
+    <string name="tray_round">%1$s · 第 %2$d 轮，共 %3$d 轮</string>
+    <string name="tray_break_time">休息 %1$s</string>
+    <string name="tray_shorter">减少%1$s时长</string>
+    <string name="tray_longer">增加%1$s时长</string>
+    <string name="tray_long_after">第 %1$d 轮后长休息</string>
+    <string name="tray_show_battery">显示电量</string>
+    <string name="tray_went_off">%1$s时间到了</string>
+    <string name="tray_cell">%1$s，%2$s</string>
+    <string name="tray_battery">电量 %1$d%%</string>
+    <string name="tray_close_preferences">关闭设置</string>
+    <string name="annotations">批注</string>
+    <string name="no_annotations">还没有高亮或其他标记</string>
+    <string name="close_search">关闭搜索</string>
+    <string name="bookmark_removed">已移除书签</string>
 </resources>

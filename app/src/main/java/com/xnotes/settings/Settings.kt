@@ -28,61 +28,41 @@ import com.xnotes.explorer.ExplorerView
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A folder pinned to the home sidebar: its tree document uri and the name to show. */
 data class PinnedFolder(val uri: String, val name: String)
 
-/** All persistent non-document state (spec 09 §2). */
 data class Settings(
-    /** View-menu defaults while the app is light, and while it is dark or OLED; only their PDF filters differ. */
     val viewDefaultsLight: com.xnotes.canvas.ViewSettings = com.xnotes.canvas.ViewSettings.factory(dark = false),
     val viewDefaultsDark: com.xnotes.canvas.ViewSettings = com.xnotes.canvas.ViewSettings.factory(dark = true),
     val tools: Map<Tool, ToolConfig> = emptyMap(),
     val shapeConfig: ShapeConfig = ShapeConfig(),
-    /** The toolbar swatches while the app is dark, and while it is light; slot for slot partners. */
     val toolbarColorsDark: List<Rgba> = InkPalette.dark,
     val toolbarColorsLight: List<Rgba> = InkPalette.light,
     val toolbarColorCount: Int = 5,
     val toolbarLayout: ToolbarLayout = ToolbarLayout.DEFAULT,
-    /** The infinite canvas's own bar. A separate layout because the two hold different items. */
     val canvasToolbarLayout: ToolbarLayout = ToolbarLayout.CANVAS_DEFAULT,
+    val canvasMinimap: Boolean = true,
     val activeColor: Int = 0,
-    /** The tool armed when the app was last paused, re-armed on the next launch. */
     val lastTool: Tool = Tool.DEFAULT,
+    val lastPen: Tool = Tool.PEN,
     val recentColors: List<Rgba> = emptyList(),
-    /** The colour circles of each [SwatchRole] the user recoloured; the rest keep their defaults. */
     val swatches: Map<SwatchRole, List<Rgba>> = emptyMap(),
-    /** Persisted SAF tree URI for the in-app file explorer's root folder, or null. */
     val browseRoot: String? = null,
-    /** Whether the next launch opens the home screen (true) or the last-open note (false). */
     val startOnHome: Boolean = true,
     val sidebarVisible: Boolean = false,
-    /** On wide screens, whether the home sidebar is collapsed to its icon rail. */
     val backstageRail: Boolean = false,
-    /** Folders pinned to the home sidebar on this device, in pin order. */
     val pinnedFolders: List<PinnedFolder> = emptyList(),
-    /** How the explorer shows a folder, for every folder or for those without a view of their own. */
     val explorerView: ExplorerView = ExplorerView(),
-    /** Views set in one folder only, keyed by the folder's document key; used when views are per folder. */
     val folderViews: Map<String, ExplorerView> = emptyMap(),
-    /** Notes and canvases opened on this device, newest first. */
     val recentDocs: List<RecentDoc> = emptyList(),
-    /** The explorer folder last shown, so Home can open there again. */
     val lastFolder: String? = null,
     val renderScale: Double = 1.0,
-    /** All Pages style stamped onto every newly created note; empty ⇒ none saved. */
     val newNoteStyle: PageStyle = PageStyle(),
-    /** Flow (text tool) defaults stamped onto every newly created note; null ⇒ none saved (the device's factory). */
     val newNoteFlow: FlowDefaults? = null,
-    /** What a new text box starts as; null is the factory's. */
     val textBox: BoxDefaults? = null,
-    /** Background stamped onto every newly created canvas; null ⇒ none saved. */
     val newCanvasBackground: CanvasBackground? = null,
-    /** Size and look the insert-table dialog starts from ("Default for new tables"). */
     val newTable: TableDefaults = TableDefaults(),
     val prefs: Preferences = Preferences(),
-    /** One-shot flag: the first-run stylus check (which may auto-enable finger-draw) has run. */
     val fingerDrawAutoChecked: Boolean = false,
-    /** One-shot flag: the first edit of a PDF has asked whether its saving may show a notification. */
     val pdfNotificationsAsked: Boolean = false,
 ) {
     fun configFor(tool: Tool): ToolConfig = tools[tool] ?: ToolDefaults.configFor(tool)
@@ -91,12 +71,10 @@ data class Settings(
 
     fun viewDefaults(dark: Boolean): com.xnotes.canvas.ViewSettings = if (dark) viewDefaultsDark else viewDefaultsLight
 
-    /** Save [vs] as the [dark] theme's View defaults; the other theme takes its layout too. */
     fun withViewDefaults(dark: Boolean, vs: com.xnotes.canvas.ViewSettings): Settings =
         if (dark) copy(viewDefaultsDark = vs, viewDefaultsLight = viewDefaultsLight.withLayoutOf(vs))
         else copy(viewDefaultsLight = vs, viewDefaultsDark = viewDefaultsDark.withLayoutOf(vs))
 
-    /** Push a colour to the front of recent colours, de-duped, capped at 24. */
     fun rememberColor(c: Rgba): Settings =
         copy(recentColors = (listOf(c) + recentColors.filter { it != c }).take(24))
 
@@ -121,8 +99,10 @@ data class Settings(
             .put("toolbar_color_count", toolbarColorCount)
             .put("toolbar_layout", toolbarLayoutJson(toolbarLayout))
             .put("canvas_toolbar_layout", toolbarLayoutJson(canvasToolbarLayout))
+            .put("canvas_minimap", canvasMinimap)
             .put("active_color", activeColor)
             .put("last_tool", lastTool.id)
+            .put("last_pen", lastPen.id)
             .put("recent_colors", JSONArray().apply { recentColors.forEach { put(rgbaArr(it)) } })
             .apply {
                 if (swatches.isNotEmpty()) put("swatches", JSONObject().apply {
@@ -174,16 +154,16 @@ data class Settings(
                 toolbarColorsLight = lightColors,
                 toolbarColorCount = o.optInt("toolbar_color_count", 5).coerceIn(1, InkPalette.MAX_SWATCHES),
                 toolbarLayout = toolbarLayout(o.optJSONObject("toolbar_layout")),
-                canvasToolbarLayout = toolbarLayout(
-                    o.optJSONObject("canvas_toolbar_layout"),
-                    ToolbarLayout.CANVAS_ITEMS,
-                    ToolbarLayout.CANVAS_DEFAULT,
-                ),
+                canvasToolbarLayout = toolbarRaw(o.optJSONObject("canvas_toolbar_layout"))
+                    ?.let(ToolbarLayout::canvasFromRaw) ?: ToolbarLayout.CANVAS_DEFAULT,
+                canvasMinimap = o.optBoolean("canvas_minimap", true),
                 activeColor = o.optInt("active_color", 0).coerceIn(0, InkPalette.MAX_SWATCHES - 1),
                 // Only tools the toolbar can arm come back; a transient one (e.g. TEXT_BOX) would
                 // leave the bar showing a tool the user never picked.
                 lastTool = Tool.fromId(o.optString("last_tool", ""))
                     ?.takeIf { it in Tool.wheelOrder } ?: Tool.DEFAULT,
+                lastPen = listOf("last_pen", "last_tool").firstNotNullOfOrNull { key -> Tool.fromId(o.optString(key, ""))?.takeIf { it.isPen } }
+                    ?: Tool.PEN,
                 recentColors = rgbaList(o.optJSONArray("recent_colors")).take(24),
                 swatches = swatches(o.optJSONObject("swatches")),
                 browseRoot = o.optString("browse_root", "").ifEmpty { null },
@@ -210,7 +190,6 @@ data class Settings(
             )
         }
 
-        /** Each saved role padded or cut to [SwatchRole.COUNT], filling gaps from its defaults. */
         private fun swatches(o: JSONObject?): Map<SwatchRole, List<Rgba>> {
             if (o == null) return emptyMap()
             return SwatchRole.entries.mapNotNull { role ->
@@ -237,8 +216,6 @@ data class Settings(
             }
         }
 
-        /** The light and the dark View defaults. Settings from before the split kept one set for
-         *  every theme: unless it held a colour filter, both themes take their factory filters. */
         private fun viewDefaults(o: JSONObject): Pair<com.xnotes.canvas.ViewSettings, com.xnotes.canvas.ViewSettings> {
             val light = com.xnotes.canvas.ViewSettings.factory(dark = false)
             val dark = com.xnotes.canvas.ViewSettings.factory(dark = true)
@@ -251,8 +228,6 @@ data class Settings(
             return if (old.filtersOn) old to old else light.withLayoutOf(old) to dark.withLayoutOf(old)
         }
 
-        /** Settings written before the View menu's Global tab: the old PDF dark-mode
-         *  checkboxes seed the global invert / keep-images defaults. */
         private fun legacyViewDefaults(prefs: JSONObject?): com.xnotes.canvas.ViewSettings {
             if (prefs == null) return com.xnotes.canvas.ViewSettings()
             return com.xnotes.canvas.ViewSettings(
@@ -295,8 +270,6 @@ data class Settings(
             )
         }
 
-        /** Written in full, like the canvas file's own copy: a canvas has no level to inherit
-         *  from, so every field carries a real value. */
         private fun canvasBackgroundJson(b: CanvasBackground) = JSONObject()
             .put("pattern", b.pattern.id)
             .put("pattern_color", rgbaArr(b.patternColor))
@@ -393,7 +366,6 @@ data class Settings(
             )
         }
 
-        /** The dark and light swatches, each filled out to a full set from its presets. */
         private fun toolbarColors(o: JSONObject): Pair<List<Rgba>, List<Rgba>> {
             fun filled(colors: List<Rgba>, presets: List<Rgba>) = (colors + presets.drop(colors.size)).take(InkPalette.MAX_SWATCHES)
             val saved = rgbaList(o.optJSONArray("toolbar_colors"))
@@ -497,6 +469,7 @@ data class Settings(
             .put("dashed", c.dashed).put("dash_length", c.dashLength).put("dash_gap", c.dashGap)
             .put("n", c.n).put("head_start", c.headStart.id).put("head_end", c.headEnd.id)
             .put("perfect", c.perfect)
+            .apply { if (c.fromCentre) put("from_centre", true) }
             .put("shape_page", c.shapePage)
             .put("connector_page", c.connectorPage)
 
@@ -519,6 +492,7 @@ data class Settings(
                 dashGap = o.optDouble("dash_gap", 8.0),
                 n = o.optInt("n", 0),
                 perfect = o.optBoolean("perfect", false),
+                fromCentre = o.optBoolean("from_centre", false),
                 headStart = com.xnotes.core.shapes.Head.fromId(o.optString("head_start", chip.headStart.id)),
                 headEnd = com.xnotes.core.shapes.Head.fromId(o.optString("head_end", chip.headEnd.id)),
                 shapePage = o.optInt("shape_page", com.xnotes.core.shapes.ShapePresets.pageOf(chip)),
@@ -538,13 +512,11 @@ data class Settings(
             return JSONObject().put("sections", secArr)
         }
 
-        private fun toolbarLayout(
-            o: JSONObject?,
-            among: Set<com.xnotes.core.tools.ToolbarItem> = ToolbarLayout.NOTE_ITEMS,
-            fallback: ToolbarLayout = ToolbarLayout.DEFAULT,
-        ): ToolbarLayout {
-            if (o == null) return fallback
-            val secArr = o.optJSONArray("sections") ?: return fallback
+        private fun toolbarLayout(o: JSONObject?): ToolbarLayout =
+            toolbarRaw(o)?.let { ToolbarLayout.fromRaw(it) } ?: ToolbarLayout.DEFAULT
+
+        private fun toolbarRaw(o: JSONObject?): List<List<Pair<String, Boolean>>>? {
+            val secArr = o?.optJSONArray("sections") ?: return null
             val raw = ArrayList<List<Pair<String, Boolean>>>()
             for (i in 0 until secArr.length()) {
                 val entryArr = secArr.optJSONArray(i) ?: continue
@@ -555,7 +527,7 @@ data class Settings(
                 }
                 raw.add(entries)
             }
-            return ToolbarLayout.fromRaw(raw, among, fallback)
+            return raw
         }
     }
 }

@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import com.xnotes.canvas.HandleId
 import com.xnotes.canvas.InteractionController
+import com.xnotes.canvas.PinchGate
 import com.xnotes.canvas.ResizeMath
 import com.xnotes.canvas.ShapeInteraction
 import com.xnotes.canvas.SelectionMath
@@ -38,6 +39,7 @@ import com.xnotes.core.model.TapeMode
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.Scribble
+import com.xnotes.core.stroke.HighlighterShape
 import com.xnotes.core.stroke.ShapeRecognizer
 import com.xnotes.core.stroke.Stabilizer
 import com.xnotes.core.stroke.StrokeSimplify
@@ -49,115 +51,61 @@ import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import kotlin.math.exp
 
-/** What the current gesture is doing. */
 enum class CanvasPointerMode { IDLE, PAN, PINCH, DRAW, ERASE, SHAPE, BAND, LASSO, MOVE, RESIZE, ROTATE, VERTEX, POLYGON, CONNECT, JOINT, SLIDE, TAPE, TEXT_BOX, SCREENSHOT, SHOT_RESIZE, SHOT_MOVE, MAP }
 
-/**
- * The canvas's mind maps, as touch reaches them. Asked first on every press; a press it takes is
- * its until the pointer lifts, and everything else on the canvas leaves it alone. Content points.
- */
 interface CanvasMapInput {
-    /** Whether the map takes this press (see [com.xnotes.map.ui.MapController.press]). */
     fun press(at: Pt, finger: Boolean, eraser: Boolean, tool: Tool, connector: Boolean, fingerDraws: Boolean): Boolean
     fun move(at: Pt)
     fun release(at: Pt)
     fun cancel()
 
-    /** A press the map did not take starts something else at [at] with [tool]: put the map's chrome away unless it writes into a node. */
     fun otherPress(at: Pt, tool: Tool)
 
-    /** A tap on empty canvas that nothing else used; true when the map used it. */
     fun tapBlank(at: Pt, tool: Tool): Boolean
 
-    /** The edges a stroke drawn with [tool] from [at] is cut along while it is drawn: a mind map node's bounds, or none. */
     fun inkCuts(at: Pt, tool: Tool): List<com.xnotes.core.model.CutEdge> = emptyList()
 }
 
-/**
- * Gestures on the infinite canvas.
- *
- * The navigation half is what an infinite canvas needs before anything else, and it is
- * deliberately the paged canvas's feel rather than a second one: the velocity smoothing, fling
- * friction and start/stop thresholds are read from [InteractionController]'s constants rather than
- * copied, so tuning either canvas tunes both.
- *
- * Everything a pinch changes is two numbers on [CanvasViewport], and the renderer takes them as
- * shader uniforms. There is no cache to invalidate, no settle debounce, and no zoom clamp against
- * a page: zoom runs the full configured range and scroll runs forever in all four directions.
- */
 class InfiniteInteraction(
     private val viewport: CanvasViewport,
     private val requestRender: () -> Unit,
-    /** Called whenever the view moved, so the host can refresh a zoom readout or schedule a save. */
     private val onViewChanged: () -> Unit = {},
-    /** True while a gesture or a glide is live, so the renderer can keep drawing every refresh. */
+    private val onPinchEngaged: () -> Unit = {},
     private val setInteractive: (Boolean, Boolean) -> Unit = { _, _ -> },
-    /** The style the armed tool draws with, including the toolbar's active ink colour. */
     private val configFor: (Tool) -> ToolConfig = { ToolConfig() },
-    /** The wet stroke changed: re-tessellate it into the dynamic buffer, or clear it when null. */
     private val onWetStroke: (Stroke?) -> Unit = {},
-    /** Pen up on a finished stroke: add it to the document and push the undo command. */
     private val onCommitStroke: (Stroke) -> Unit = {},
-    /** Pen up on a scribble over ink: take what it touched off, the scribble with it. */
     private val onScribbleErase: (Stroke, List<CanvasItem>) -> Unit = { _, _ -> },
-    /** Begin an eraser drag; the host owns the document and the undo stack. */
     private val onEraseBegin: () -> EraseSession? = { null },
-    /** The eraser drag ended: push its single undo command. */
     private val onEraseEnd: (EraseSession) -> Unit = {},
-    /** An eraser drag lifted, rather than being cut short by a pinch or a cancel. */
     private val onEraseLifted: () -> Unit = {},
-    /** Where the eraser cursor sits in viewport pixels, and how wide, or null to hide it. */
     private val onEraserCursor: (Pt?, Double) -> Unit = { _, _ -> },
-    /** The shape or connector being drawn, re-tessellated as it grows, or null to clear the preview. */
     private val onPendingShape: (CanvasItem?) -> Unit = {},
-    /** A finished shape or connector: add it to the document and push the undo command. */
     private val onCommitShape: (CanvasItem) -> Unit = {},
-    /** The shape tool's style, and the active ink colour it draws in. */
     private val shapeConfig: () -> ShapeConfig = { ShapeConfig() },
     private val inkColor: () -> Rgba = { InkPalette.DEFAULT },
-    /** Whether a held pen stroke may snap to a recognized shape. */
     private val detectShapes: () -> Boolean = { true },
-    /** The selection, owned by the host so the chrome can read it. */
     private val selection: () -> CanvasSelection? = { null },
-    /** Items the selection may be drawn from, culled to a rect. */
     private val itemsIn: (Rect) -> List<CanvasItem> = { emptyList() },
-    /** The selection or its overlay changed: rebuild the chrome geometry. */
     private val onSelectionChanged: () -> Unit = {},
-    /** A finished selection drag: push its single undo command. */
     private val onCommitSelection: (com.xnotes.core.history.Command?) -> Unit = {},
-    /** Draw [items] displaced by the drag so far, rather than moving them. An empty list ends it. */
     private val onLiftSelection: (List<CanvasItem>, LiftTransform) -> Unit = { _, _ -> },
-    /** Content pixels per dp, so the speed pen judges gesture speed independently of zoom. */
     private val devicePxPerDp: () -> Double = { 1.0 },
-    /** A press that landed on the minimap; returns true when it was consumed as navigation. */
     private val onMinimapPress: (Double, Double) -> Boolean = { _, _ -> false },
-    /**
-     * A finger held still: open the paste menu at this viewport and content point, or offer to
-     * release the locked item it landed on, which arrives as the third argument.
-     */
     private val onContextMenu: (Pt, Pt, CanvasItem?) -> Unit = { _, _, _ -> },
-    /** A tool this layer armed by itself, so the chrome can follow: a long-press grab and its end. */
     private val onToolChanged: (Tool) -> Unit = {},
-    /** Two quick taps in one place, at this viewport point, by this pointer type, with what was selected as the first went down. */
     private val onDoubleTap: (Pt, Int, Set<CanvasItem>) -> Unit = { _, _, _ -> },
-    /** Whether a shape's label is open in the text overlay. */
     private val isEditingText: () -> Boolean = { false },
-    /** End that edit, keeping what was typed. */
     private val onCommitText: () -> Unit = {},
-    /** A pan that ended as a tap, at this content point, which an audio pill there may take. */
     private val onAudioTap: (Pt) -> Boolean = { false },
-    /** Peel this tape back, or cover it again: a look, never an edit. */
     private val onPeelTape: (TapeItem) -> Unit = {},
-    /** The view was panned or pinched by hand, as distinct from moved by the app. */
     private val onUserMovedView: () -> Unit = {},
     private val onTextBox: (Rect) -> Unit = {},
     private val onScreenshot: (Rect?) -> Unit = {},
 ) {
 
-    /** Main-thread wake-up only. Hosts must post any writer capture after event dispatch. */
     var onContentTransactionChanged: (() -> Unit)? = null
 
-    /** The host settles selection-style previews while the old selection is still available. */
     var onSelectionWillChange: (() -> Unit)? = null
 
     val hasPendingContentTransaction: Boolean
@@ -172,14 +120,11 @@ class InfiniteInteraction(
     private val choreographer = Choreographer.getInstance()
 
     companion object {
-        /** How near a handle a press has to land to grab it, in device pixels. */
         const val HANDLE_TOUCH_PX = 22.0
         private const val MIN_CAPTURE_PX = 8.0
 
-        /** Least on-screen distance between lasso vertices, so a slow drag stays cheap. */
         const val LASSO_MIN_STEP_PX = 3.0
 
-        /** How far a press may wander and still count as a tap, in device pixels. */
         const val TAP_SLOP_PX = 12.0
 
         /** How far a drawn connector's route keeps clear of what it goes round, in dp. */
@@ -243,7 +188,6 @@ class InfiniteInteraction(
         }
     }
 
-    /** A normal lift supplies the last sample. A cancel or a pinch gives the original frame back. */
     private fun endScreenshotAdjust(up: MotionEvent? = null) {
         if (up == null || InteractionController.isCancelledLift(up)) captureRect = shotStart else adjustScreenshot(up)
         mode = CanvasPointerMode.IDLE
@@ -271,7 +215,6 @@ class InfiniteInteraction(
         else clearCapture()
     }
 
-    /** The armed tool. */
     var tool: Tool = Tool.PEN
         set(value) {
             // Leaving the shape tool ends a polygon placed corner by corner, keeping what is down.
@@ -281,20 +224,19 @@ class InfiniteInteraction(
             onContentTransactionChanged?.invoke()
         }
 
-    /** Whether a finger draws, or pans instead. Mirrors the paged canvas's preference. */
     var fingerDraws: Boolean = false
 
-    /** Tool the stylus side button arms while it is held; null leaves the button alone. */
     var penButtonTool: Tool? = Tool.ERASER
 
-    /** Zoom lock: a pinch pans without changing the zoom, mirroring the paged canvas. */
+    var penButton2Tool: Tool? = Tool.PAN
+
     var zoomLocked: Boolean = false
 
-    /** Disappearing ink is armed, so a held stroke must not become a committed shape. */
     var wandEnabled: Boolean = false
 
-    /** Which pans still move a locked view: "single" (default) | "double" | "none". */
     var zoomLockPan: String = "single"
+
+    var flingEnabled: Boolean = true
 
     private val stylusButtons = StylusButtonLatch()
 
@@ -326,14 +268,11 @@ class InfiniteInteraction(
     private var lastWaypointTap = -1
     private var lastWaypointTapAt = 0L
 
-    /** The connection points lit for the chrome: under a hovering pen, where a connector set off and where it is going. */
     var connectHot: List<Pt> = emptyList()
         private set
 
-    /** True when the shape tool has a connector chip armed, so the points connectors glue to show. */
     val connecting: Boolean get() = tool == Tool.SHAPE && shapeConfig().connector != null
 
-    /** True while the points connectors glue to show: a connector armed, or an end being dragged to glue again. */
     val marking: Boolean
         get() = connecting || jointEdit?.grab.let { it == ConnectorEdit.Grab.START || it == ConnectorEdit.Grab.END }
 
@@ -397,18 +336,17 @@ class InfiniteInteraction(
     // The tool a long-press grab borrowed the canvas from, given back when the selection goes.
     private var longPressPrevTool: Tool? = null
 
-    /** Whether a long-press grab is borrowing the selection tool, which it hands back by itself. */
     val grabbing: Boolean get() = longPressPrevTool != null
 
     // Hold-still-to-snap: a freehand stroke that stops moving becomes the shape it looks like.
     private val handler = Handler(Looper.getMainLooper())
     private var dwellRunnable: Runnable? = null
+    private var shapeAnchor = Pt.ZERO // where the shape being drawn was pressed
     private var dwellEligible = false
     private var dwellAnchor = Pt.ZERO
 
     var canEditLayer: () -> Boolean = { true }
 
-    /** The canvas's mind maps, or null on a surface without them. */
     var mapInput: CanvasMapInput? = null
 
     var mode = CanvasPointerMode.IDLE
@@ -420,7 +358,6 @@ class InfiniteInteraction(
     private var drawingIsStylus = false
     private var strokeStartTimeMs = 0L
 
-    /** The live stroke's stabilization, or null while its pen draws the nib as is. */
     private var steadier: Stabilizer? = null
 
     // Pan and inertial fling, in viewport px and viewport px/s.
@@ -437,6 +374,7 @@ class InfiniteInteraction(
     private var pinchInitDist = 1.0
     private var pinchInitZoom = 1.0
     private var pinchAnchorContent = Pt.ZERO
+    private val pinchGate = PinchGate()
 
     // The view as this touch went down, put back if Android takes the touch back (see takeBackTouch).
     private var downScroll = Pt.ZERO
@@ -496,14 +434,11 @@ class InfiniteInteraction(
         else -> false
     }
 
-    /** The host may switch tools and clear the selection as soon as this command is recorded. */
     private fun publishSelectionCommit(command: com.xnotes.core.history.Command?) {
         mode = CanvasPointerMode.IDLE
         onCommitSelection(command)
     }
 
-    /** Android took this touch back, as its palm rejection does with a resting hand: drop the
-     *  gesture, and put back a view it scrolled or zoomed, as the paged canvas does. */
     private fun takeBackTouch() {
         tapCandidate = false
         val movedView = movingView()
@@ -528,7 +463,6 @@ class InfiniteInteraction(
     private var tapDownSelected: Set<CanvasItem> = emptySet()
     private var lastTapSelected: Set<CanvasItem> = emptySet()
 
-    /** A tap that follows another close by and soon after is a double tap. */
     private fun tapUp(e: MotionEvent) {
         val at = Pt(e.x.toDouble(), e.y.toDouble())
         val tap = tapCandidate && e.eventTime - tapDownTime < InteractionController.LONG_PRESS_MS
@@ -550,12 +484,6 @@ class InfiniteInteraction(
         lastTapSelected = tapDownSelected
     }
 
-    /**
-     * The topmost unlocked shape at viewport [vp] that takes a label, for a double tap with the
-     * Shape or Select tool or a finger that pans: on its outline, fill or label, or anywhere inside.
-     * None when that shape was in [selectedBefore], the selection as the first tap went down: on a
-     * selected shape a double tap is a vertex's, whatever its kind.
-     */
     fun labelTargetAt(vp: Pt, toolType: Int, selectedBefore: Set<CanvasItem>): Labelled? {
         val fingerPans = toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool.fingerPansWhenOff
         if (tool != Tool.SHAPE && tool != Tool.SELECT && tool != Tool.TEXT_BOX && tool != Tool.TEXT && !fingerPans) return null
@@ -573,20 +501,14 @@ class InfiniteInteraction(
         return target?.takeUnless { it in selectedBefore }
     }
 
-    /**
-     * Latch a side button reported only on the hovering generic-motion stream, which is the only
-     * place some pens put it.
-     */
     fun onGenericMotion(e: MotionEvent) {
         stylusButtons.onGenericMotion(e)
         onContentTransactionChanged?.invoke()
     }
 
-    /** Latch a side button delivered as a key event, which is all Bluetooth and USI pens send. */
     fun onStylusButtonKey(keyCode: Int, down: Boolean): Boolean =
         try { stylusButtons.onKey(keyCode, down) } finally { onContentTransactionChanged?.invoke() }
 
-    /** Drop any in-flight gesture and stop a glide, so a document swap cannot bleed into the next. */
     fun resetGestureState() {
         // Selection may already refer to the next model. Discard controller-owned state only;
         // abort/end would instead restore or commit it through that new owner.
@@ -644,8 +566,6 @@ class InfiniteInteraction(
         onContentTransactionChanged?.invoke()
     }
 
-    // --- pointer handling ---
-
     private fun handleDown(e: MotionEvent) {
         stopFling() // a new touch halts any in-progress glide
         panMayCommit = false
@@ -690,7 +610,13 @@ class InfiniteInteraction(
         // both override the armed tool, and a finger pans unless finger-draw is on. This mirrors
         // the paged canvas so a pen behaves the same on either surface.
         val toolType = e.getToolType(0)
-        val buttonHeld = stylusButtons.heldFor(e)
+        val button = stylusButtons.buttonFor(e)
+        val buttonHeld = button != 0
+        val buttonTool = when (button) {
+            StylusButtonLatch.BUTTON_1 -> penButtonTool
+            StylusButtonLatch.BUTTON_2 -> penButton2Tool
+            else -> null
+        }
         val at = viewport.viewportToContent(Pt(vx, vy))
         val drawing = (tool.isStroke || tool == Tool.SHAPE || tool == Tool.TAPE) && toolType != MotionEvent.TOOL_TYPE_FINGER
         // Taken before a draft is finished below, since that selects its polygon.
@@ -708,7 +634,7 @@ class InfiniteInteraction(
         val onSelection = if (drawing) drawingGrabsSelection(at) else hitsSelection(at)
         val effective: Tool = when {
             toolType == MotionEvent.TOOL_TYPE_ERASER -> Tool.ERASER
-            buttonHeld && penButtonTool != null -> penButtonTool!!
+            buttonTool != null -> buttonTool
             // While something is selected, a press on it grabs it rather than inking through it,
             // and a finger may grab it even with finger-draw off. Both are the paged canvas's
             // rules; without them a selection could only be handled by a stylus.
@@ -751,19 +677,10 @@ class InfiniteInteraction(
             effective == Tool.TAPE -> beginTape(vx, vy)
             effective == Tool.TEXT_BOX || effective == Tool.TEXT -> beginCapture(at, true)
             effective == Tool.SCREENSHOT -> beginScreenshotGesture(at)
-            else -> beginPan(vx, vy, fromPenButton = buttonHeld && penButtonTool == Tool.PAN)
+            else -> beginPan(vx, vy, fromPenButton = buttonTool == Tool.PAN)
         }
     }
 
-    // --- long press: grab an item, or the paste menu on empty canvas ---
-
-    /**
-     * Arm what a finger held still does: pick up the item under it, or open the canvas menu when
-     * there is nothing there.
-     *
-     * Finger only, like the paged canvas: the stylus always draws, so resting it never grabs or pops
-     * a menu. A press on the live selection is left alone, because that already means something.
-     */
     private fun armLongPress(at: Pt, onSelection: Boolean, isFinger: Boolean) {
         cancelLongPress()
         if (!isFinger || onSelection) return
@@ -819,11 +736,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /**
-     * Hand the held item to the selection tool and start moving it, so a long press picks something
-     * up whatever tool is armed. The borrowed tool comes back when the selection is put away, and
-     * the handles arrive with the chrome the moment the finger lifts.
-     */
     private fun grabItem(item: CanvasItem) {
         val sel = selection() ?: return
         if (tool != Tool.SELECT) {
@@ -925,7 +837,7 @@ class InfiniteInteraction(
     private fun handleUp(e: MotionEvent) {
         cancelLongPress()
         val wasMoving = (mode == CanvasPointerMode.PAN && singleFingerPanAllowed() && !panFromPenButton) ||
-            (mode == CanvasPointerMode.PINCH && pinchPanAllowed())
+            (mode == CanvasPointerMode.PINCH && pinchGate.engaged && pinchPanAllowed())
         // A pan that never moved is a tap, and a tap on a pill plays it, as a finger opens links on a note.
         val panTap = mode == CanvasPointerMode.PAN && !panFromPenButton && panWasTap(e.getX(0).toDouble(), e.getY(0).toDouble())
         // A tape lies over whatever else the tap could reach, so it takes the tap first.
@@ -1023,8 +935,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    // --- drawing ---
-
     private fun beginDraw(vx: Double, vy: Double, drawTool: Tool, e: MotionEvent) {
         rulerController.beginStroke()
         val base = configFor(drawTool)
@@ -1063,8 +973,8 @@ class InfiniteInteraction(
         steadier?.start(p.x, p.y, 0.0)
         liveStroke = stroke
         mode = CanvasPointerMode.DRAW
-        // Only solid pens arm the snap: a highlighter or a straight-line drag never becomes a shape.
-        dwellEligible = detectShapes() && drawTool.isStroke && drawTool != Tool.HIGHLIGHTER &&
+        // Pens and the highlighter arm the snap; a straight-line drag never becomes a shape.
+        dwellEligible = detectShapes() && drawTool.isStroke &&
             !straight && !wandEnabled && !rulerController.ruler.visible
         if (dwellEligible) armDwell(Pt(vx, vy))
         onWetStroke(stroke)
@@ -1161,7 +1071,6 @@ class InfiniteInteraction(
         onCommitStroke(stroke)
     }
 
-    /** Scribble to erase: when [stroke] reads as a scribble over ink, erase that instead of committing it. */
     private fun scribbleErase(stroke: Stroke): Boolean {
         val eraser = configFor(Tool.ERASER)
         if (!eraser.scribbleErase || wandEnabled || !stroke.tool.isStroke || stroke.tool == Tool.HIGHLIGHTER) return false
@@ -1178,19 +1087,11 @@ class InfiniteInteraction(
         return true
     }
 
-    // --- selection ---
-
     fun hasSelection(): Boolean = selection()?.isEmpty == false
 
-    /** False while a move or a handle drag is in flight, when the shader carries the ink and dots would lag. */
     val showsEditDots: Boolean
         get() = mode != CanvasPointerMode.MOVE && mode != CanvasPointerMode.RESIZE && mode != CanvasPointerMode.ROTATE
 
-    /**
-     * Whether [at] grabs the settled selection: its rotate grip, one of its handles, or its body.
-     * A press that does is routed to the selection whatever tool is armed and whatever is touching,
-     * which is what lets a finger drag a selection while finger-draw is off.
-     */
     private fun hitsSelection(at: Pt): Boolean {
         val sel = selection() ?: return false
         if (sel.isEmpty) return false
@@ -1206,11 +1107,6 @@ class InfiniteInteraction(
         return sel.contains(at, margin)
     }
 
-    /**
-     * Whether a drawing tool's press at [at] grabs the selection instead of drawing: a lone shape
-     * by its handles, dots, outline or fill only, so a pen can write inside an unfilled one; any
-     * other selection anywhere in its box. The paged canvas's rule.
-     */
     private fun drawingGrabsSelection(at: Pt): Boolean {
         val sel = selection() ?: return false
         sel.loneConnector?.let { return grabsConnector(it, at) }
@@ -1224,15 +1120,12 @@ class InfiniteInteraction(
             shape.touches(at, InteractionController.OUTLINE_GRAB / viewport.zoom)
     }
 
-    /** Whether [at] lands on lone connector [c]: one of its handles, or its line or label. */
     private fun grabsConnector(c: ConnectorItem, at: Pt): Boolean =
         ConnectorEdit.grab(c, at, OverlayTessellator.DOT_TOUCH_PX / viewport.zoom) != null ||
             c.touches(at, InteractionController.OUTLINE_GRAB / viewport.zoom)
 
-    /** The on-screen gap a lone shape's chrome keeps from its outline, in content pixels. */
     private fun frameMargin(): Double = OverlayTessellator.FRAME_MARGIN_PX / viewport.zoom
 
-    /** Clear the selection and its chrome, for a tool change or a document swap. */
     fun clearSelection() = try { clearSelectedContent() } finally { onContentTransactionChanged?.invoke() }
 
     private fun clearSelectedContent() {
@@ -1252,10 +1145,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /**
-     * A press on the settled selection grabs it: the grip rotates, a handle resizes, inside the box
-     * moves. Shared by the select and lasso tools so both grab the same way, whatever is pressing.
-     */
     private fun tryGrabSelection(sel: CanvasSelection, at: Pt): Boolean {
         if (sel.isEmpty) return false
         sel.loneConnector?.let { c ->
@@ -1362,7 +1251,6 @@ class InfiniteInteraction(
         onSelectionChanged()
     }
 
-    /** Start dragging the selection from [at], the tail of every press that grabs one. */
     private fun beginMoveAt(sel: CanvasSelection, at: Pt) {
         // A lone connector dragged by its line lets go of what it joined; anything else keeps it.
         sel.beginTransform(rigid = true, pin = sel.loneConnector == null)
@@ -1372,13 +1260,8 @@ class InfiniteInteraction(
         onLiftSelection(liftedOf(sel), LiftTransform.NONE)
     }
 
-    /** What a move hands the renderer to offset: everything that moves whole, not what bends to stay joined. */
     private fun liftedOf(sel: CanvasSelection): List<CanvasItem> = sel.items.filter { !sel.follow.places(it) }
 
-    /**
-     * The topmost item under [content], or null. The index is queried with a slop-sized rect, but
-     * whether the press really landed on something is the item's own answer.
-     */
     private fun itemAt(content: Pt): CanvasItem? {
         val reach = SelectionMath.PICK_REACH_DP * devicePxPerDp() / viewport.zoom
         val pad = maxOf(TAP_SLOP_PX / viewport.zoom, reach)
@@ -1387,7 +1270,6 @@ class InfiniteInteraction(
         return SelectionMath.pick(itemsIn(near), content, reach)
     }
 
-    /** [itemAt] but skipping anything pinned, which is what a tap or a drag may actually grab. */
     private fun grabbableAt(content: Pt): CanvasItem? = itemAt(content)?.takeUnless { it.locked }
 
     private fun extendBand(vx: Double, vy: Double) {
@@ -1442,11 +1324,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /**
-     * A drag in progress. The model is left exactly where it was and the renderer is told to draw
-     * the selection offset, so a drag costs one uniform however much is selected. The box follows
-     * so the chrome tracks the finger.
-     */
     private fun extendMove(vx: Double, vy: Double) {
         val sel = selection() ?: return
         val at = viewport.viewportToContent(Pt(vx, vy))
@@ -1459,7 +1336,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** Finger up: apply the whole move to the model once, then hand the drawing back to it. */
     private fun endMove() {
         val sel = selection() ?: return
         sel.moveLive(movedBy.x, movedBy.y)
@@ -1470,14 +1346,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /**
-     * Arm a handle or grip drag to be drawn by the renderer rather than baked by the model, when
-     * everything selected maps faithfully. Ink and shapes do: their geometry is mapped through the
-     * transform, which is exactly what the shader does. A placed SVG does too, since it is drawn
-     * from triangles rather than from a texture, and it has the most to gain: baking would re-mesh
-     * the whole drawing on every pointer sample. A photo or a text box is rebuilt instead of mapped,
-     * so those keep the slow path and stay honest. A resize bakes the shapes alone, see [bakedInLift].
-     */
     private fun beginLiftedTransform(sel: CanvasSelection, at: Pt, resize: Boolean) {
         transformPointer = at
         liftedTransform = sel.items.all { it is Stroke || it is ShapeItem || isVectorImage(it) }
@@ -1496,10 +1364,6 @@ class InfiniteInteraction(
     private fun isVectorImage(item: CanvasItem): Boolean =
         item is ImageItem && com.xnotes.platform.ImageDecoder.isVector(item.image.file.path)
 
-    /**
-     * A resize in progress. The model is left alone and the renderer is handed the map, so a handle
-     * drag costs a few uniforms however much is selected.
-     */
     private fun extendResize(vx: Double, vy: Double) {
         val sel = selection() ?: return
         val handle = grabHandle ?: return
@@ -1516,7 +1380,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** A turn in progress, drawn the same way a resize is. */
     private fun extendRotate(vx: Double, vy: Double) {
         val sel = selection() ?: return
         val at = viewport.viewportToContent(Pt(vx, vy))
@@ -1559,12 +1422,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    // --- point editing ---
-
-    /**
-     * A press on one of a lone shape's dots: a vertex dot starts a drag of that point, an edge dot
-     * splits its edge and drags the new point. Dots sit inside the box, so they are tried first.
-     */
     private fun tryGrabDot(sel: CanvasSelection, at: Pt): Boolean {
         val shape = sel.items.singleOrNull() as? ShapeItem ?: return false
         val dot = ShapeDot.grab(shape, at, OverlayTessellator.DOT_TOUCH_PX / viewport.zoom, OverlayTessellator.EDGE_DOT_MIN_PX / viewport.zoom) ?: return false
@@ -1594,7 +1451,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** Finger up on a point drag: an edit is one undo step; a tap changes nothing, and a second one deletes. */
     private fun endVertex(eventTime: Long) {
         val shape = vertexShape ?: return
         val sel = selection()
@@ -1637,8 +1493,6 @@ class InfiniteInteraction(
         vertexMoved = false
     }
 
-    // --- a lone connector's own handles ---
-
     private fun beginJoint(edit: ConnectorEdit, at: Pt) {
         jointEdit = edit
         jointFollow = selection()?.followOf(listOf(edit.connector), rigid = false, pin = false) ?: GlueFollow.NONE
@@ -1669,7 +1523,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** Finger up: a drag is one undo step; a tap changes nothing, and a second on a waypoint removes it. */
     private fun endJoint(eventTime: Long) {
         val edit = jointEdit ?: return
         val c = edit.connector
@@ -1712,7 +1565,6 @@ class InfiniteInteraction(
         onSelectionChanged()
     }
 
-    /** The lone connector's chrome for the overlay: its ends (glued or not), middle segments, waypoints and stretch middles. */
     fun connectorChrome(): ConnectorChrome? {
         val sel = selection() ?: return null
         val c = sel.loneConnector ?: return null
@@ -1725,11 +1577,8 @@ class InfiniteInteraction(
         )
     }
 
-    // --- free polygon ---
-
     private var polygonDraft: com.xnotes.core.shapes.PolygonDraft? = null
 
-    /** A press with the Free polygon chip: the first starts a draft, each one puts down a corner on release. */
     private fun beginPolygonTap(vx: Double, vy: Double) {
         cancelLongPress()
         if (polygonDraft == null) polygonDraft = com.xnotes.core.shapes.PolygonDraft()
@@ -1737,13 +1586,12 @@ class InfiniteInteraction(
         showPolygonDraft(viewport.viewportToContent(Pt(vx, vy)))
     }
 
-    /** Show the draft as a line through its corners, with a band out to [at] while pressed. */
     private fun showPolygonDraft(at: Pt?) {
         val draft = polygonDraft ?: return
         val cfg = shapeConfig()
         val pts = draft.preview(at)
         pendingShape = if (pts.size >= 2) {
-            cfg.copy(fill = false).placedShape(pts, false, inkColor(), cfg.strokeWidth * InteractionController.SHAPE_PEN_PARITY)
+            cfg.copy(fill = false).placedShape(pts, false, inkColor(), cfg.strokeWidth)
         } else {
             null
         }
@@ -1768,7 +1616,7 @@ class InfiniteInteraction(
         onPendingShape(null)
         if (draft.points.size >= (if (closed) 3 else 2)) {
             val cfg = shapeConfig()
-            val shape = cfg.placedShape(draft.points, closed, inkColor(), cfg.strokeWidth * InteractionController.SHAPE_PEN_PARITY)
+            val shape = cfg.placedShape(draft.points, closed, inkColor(), cfg.strokeWidth)
             onCommitShape(shape)
             selection()?.select(listOf(shape))
             onSelectionChanged()
@@ -1776,14 +1624,10 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** End a draft something else interrupts: two corners or more stay, as an open line. */
     fun finishPolygonDraft() {
         if (polygonDraft != null) commitPolygon(closed = false)
     }
 
-    // --- shapes ---
-
-    /** A Shape tool press while something is selected only puts it away; the next press draws. */
     private fun dismissFirst(at: Pt) {
         clearSelection()
         mode = CanvasPointerMode.IDLE
@@ -1794,7 +1638,8 @@ class InfiniteInteraction(
     private fun beginShape(vx: Double, vy: Double) {
         val cfg = shapeConfig()
         val at = viewport.viewportToContent(Pt(vx, vy))
-        pendingShape = cfg.startShape(at, inkColor(), cfg.strokeWidth * InteractionController.SHAPE_PEN_PARITY)
+        pendingShape = cfg.startShape(at, inkColor(), cfg.strokeWidth)
+        shapeAnchor = at
         mode = CanvasPointerMode.SHAPE
         setInteractive(false, false)
         onPendingShape(pendingShape)
@@ -1804,7 +1649,9 @@ class InfiniteInteraction(
     private fun extendShape(vx: Double, vy: Double) {
         val shape = pendingShape ?: return
         val cfg = shapeConfig()
-        shape.end = ResizeMath.drawnEnd(shape, viewport.viewportToContent(Pt(vx, vy)), cfg.perfect)
+        val (start, end) = ResizeMath.drawnFrame(shape, shapeAnchor, viewport.viewportToContent(Pt(vx, vy)), cfg.perfect, cfg.fromCentre)
+        shape.start = start
+        shape.end = end
         cfg.followDrag(shape)
         onPendingShape(shape)
         requestRender()
@@ -1821,17 +1668,14 @@ class InfiniteInteraction(
             selection()?.select(listOf(shape))
             onSelectionChanged()
         } else if (shape != null) {
-            shapeTap(shape.start)
+            shapeTap(shapeAnchor)
         }
         requestRender()
     }
 
-    /** A tap with the shape tool peels a tape lying on top there, or else picks up the shape under it. */
     private fun shapeTap(at: Pt) {
         if (tapeOnTopAt(at)) peelTapeAt(at) else selectShapeAt(at)
     }
-
-    // --- tape ---
 
     private fun beginTape(vx: Double, vy: Double) {
         val at = viewport.viewportToContent(Pt(vx, vy))
@@ -1882,14 +1726,12 @@ class InfiniteInteraction(
         onPendingShape(null)
     }
 
-    /** The topmost tape at [at], within a fingertip of its edge, or null. */
     private fun tapeAt(at: Pt): TapeItem? {
         val reach = InteractionController.TAPE_TAP_REACH * devicePxPerDp() / viewport.zoom
         return itemsIn(Rect(at.x - reach, at.y - reach, 2 * reach, 2 * reach))
             .lastOrNull { it is TapeItem && it.under(at, reach) } as? TapeItem
     }
 
-    /** Whether the tape at [at] lies over every shape a shape-tool tap there would pick. */
     private fun tapeOnTopAt(at: Pt): Boolean {
         val tape = tapeAt(at) ?: return false
         val reach = InteractionController.OUTLINE_GRAB / viewport.zoom
@@ -1898,14 +1740,12 @@ class InfiniteInteraction(
         return ShapeInteraction.pick(above, at, reach) == null
     }
 
-    /** Peel back the tape at [at], or cover it again; false when there is none. */
     private fun peelTapeAt(at: Pt): Boolean {
         val tape = tapeAt(at) ?: return false
         onPeelTape(tape)
         return true
     }
 
-    /** Select the topmost shape whose outline or fill is under [at], if any. */
     private fun selectShapeAt(at: Pt) {
         val reach = InteractionController.OUTLINE_GRAB / viewport.zoom
         val near = Rect(at.x - reach, at.y - reach, 2 * reach, 2 * reach)
@@ -1919,25 +1759,16 @@ class InfiniteInteraction(
         onPendingShape(null)
     }
 
-    // --- connectors ---
-
-    /** The glue targets near [at], for a pen within [reach] of their points. */
     private fun glueTargetsNear(at: Pt, reach: Double): List<CanvasItem> =
         itemsIn(Rect(at.x - reach, at.y - reach, 2 * reach, 2 * reach))
 
-    /** The connection point within reach of [at], if a connector would glue there. */
     private fun glueHitAt(at: Pt): Glue.Hit? {
         val reach = OverlayTessellator.DOT_TOUCH_PX / viewport.zoom
         return Glue.nearest(glueTargetsNear(at, reach), at, reach)
     }
 
-    /** How far a route keeps clear of what it goes round: a fixed distance on screen. */
     private fun routeMargin(): Double = ROUTE_MARGIN_DP * devicePxPerDp() / viewport.zoom
 
-    /**
-     * Every connection point on screen, for the chrome to mark while a connector is armed. A canvas
-     * so dense that it would mark more than [MAX_MARKS] marks none.
-     */
     fun connectionMarks(): List<Pt> {
         if (!marking) return emptyList()
         val out = ArrayList<Pt>()
@@ -1950,7 +1781,6 @@ class InfiniteInteraction(
         return out
     }
 
-    /** A hovering pen lights the connection point under it while a connector is armed. */
     fun clearHover() {
         onEraserCursor(null, 0.0)
         if (connectHot.isNotEmpty()) { connectHot = emptyList(); onSelectionChanged() }
@@ -1970,12 +1800,11 @@ class InfiniteInteraction(
         return hovering || erasing
     }
 
-    /** A press with a connector chip: the connector sets off, glued to the point under the pen if there is one. */
     private fun beginConnector(vx: Double, vy: Double) {
         val cfg = shapeConfig()
         val at = viewport.viewportToContent(Pt(vx, vy))
         val reach = OverlayTessellator.DOT_TOUCH_PX / viewport.zoom
-        val width = cfg.strokeWidth * InteractionController.SHAPE_PEN_PARITY
+        val width = cfg.strokeWidth
         val draft = ConnectorDraft.startAt(at, glueTargetsNear(at, reach), reach) { cfg.startConnector(it, inkColor(), width) } ?: return
         connectorDraft = draft
         mode = CanvasPointerMode.CONNECT
@@ -1985,7 +1814,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** The far end follows the pen, gluing near a point, and the route is planned afresh round what is in the way. */
     private fun extendConnector(vx: Double, vy: Double) {
         val draft = connectorDraft ?: return
         val at = viewport.viewportToContent(Pt(vx, vy))
@@ -1998,7 +1826,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** Pen up: a connector worth keeping goes in and stays selected; a tap picks up what is under it. */
     private fun endConnector() {
         val draft = connectorDraft ?: return
         connectorDraft = null
@@ -2021,8 +1848,6 @@ class InfiniteInteraction(
         onSelectionChanged()
     }
 
-    // --- hold still to snap a freehand stroke into a shape ---
-
     private fun armDwell(at: Pt) {
         cancelDwell()
         dwellAnchor = at
@@ -2036,7 +1861,6 @@ class InfiniteInteraction(
         dwellRunnable = null
     }
 
-    /** The pen has held still: if what it drew reads as a shape, swap the stroke for that shape. */
     private fun onDwellElapsed() {
         dwellRunnable = null
         if (!dwellEligible) return
@@ -2045,10 +1869,11 @@ class InfiniteInteraction(
         val path = stroke.tip?.let { stroke.samples + it } ?: stroke.samples
         if (path.size < InteractionController.SHAPE_MIN_SAMPLES) return
         val rec = ShapeRecognizer.recognize(path) ?: return
-        val width = stroke.config.baseWidth * InteractionController.SHAPE_PEN_PARITY
+        val width = InteractionController.snappedShapeWidth(stroke)
         val color = stroke.config.rgba // the as-drawn colour, not the alpha-scaled render one
         val dashed = stroke.tool == Tool.DASHED // a dashed pen snaps to a dashed shape
-        val shape = rec.toShape(
+        val shape: CanvasItem = if (stroke.tool == Tool.HIGHLIGHTER) HighlighterShape.trace(stroke, rec) ?: return
+        else rec.toShape(
             color, width, shapeConfig().fillFor(rec.kind, color), stroke.config.neon, stroke.config.neonStrength,
             dashed, stroke.config.dashLength, stroke.config.dashGap,
         )
@@ -2067,9 +1892,6 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    // --- erasing ---
-
-    /** Eraser radius in content pixels: the tool's width, or a constant on-screen size when off. */
     fun eraserRadius(): Double {
         val cfg = configFor(Tool.ERASER)
         return if (cfg.scale) cfg.baseWidth else cfg.baseWidth / viewport.zoom
@@ -2110,13 +1932,11 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** Drop the wet stroke without committing it, when a second finger turns the gesture into a zoom. */
     private fun abandonStroke() {
         liveStroke = null
         onWetStroke(null)
     }
 
-    /** Shed the samples the ribbon does not need, at the tolerance the draw zoom justifies. */
     private fun simplifyForCommit(stroke: Stroke) {
         stroke.freezeSpeedWidths()
         if (StrokeSimplify.enabled && !stroke.straight) {
@@ -2139,8 +1959,6 @@ class InfiniteInteraction(
     private fun pressureOf(e: MotionEvent, index: Int): Double =
         if (drawingIsStylus) e.getPressure(index).toDouble() else 1.0
 
-    // --- pan ---
-
     private fun beginPan(vx: Double, vy: Double, fromPenButton: Boolean = false) {
         mode = CanvasPointerMode.PAN
         panDownAt = Pt(vx, vy)
@@ -2150,7 +1968,6 @@ class InfiniteInteraction(
         startTrackingVelocity(vx, vy)
     }
 
-    /** True when the pan never really moved, so it reads as a tap rather than a scroll. */
     private fun panWasTap(vx: Double, vy: Double): Boolean =
         Pt(vx, vy).distanceTo(panDownAt) <= TAP_SLOP_PX
 
@@ -2169,8 +1986,6 @@ class InfiniteInteraction(
 
     private fun pinchPanAllowed(): Boolean = !(zoomLocked && zoomLockPan == "none")
 
-    // --- pinch ---
-
     private fun beginPinch(e: MotionEvent) {
         mode = CanvasPointerMode.PINCH
         setInteractive(true, true)
@@ -2180,17 +1995,30 @@ class InfiniteInteraction(
         pinchInitDist = a.distanceTo(b).coerceAtLeast(1.0)
         pinchInitZoom = viewport.zoom
         pinchAnchorContent = viewport.viewportToContent(mid)
+        pinchGate.start(a, b)
         startTrackingVelocity(mid.x, mid.y)
+    }
+
+    private fun engagePinch(dist: Double, mid: Pt) {
+        pinchInitDist = dist
+        pinchInitZoom = viewport.zoom
+        pinchAnchorContent = viewport.viewportToContent(mid)
+        startTrackingVelocity(mid.x, mid.y)
+        onPinchEngaged()
     }
 
     private fun updatePinch(e: MotionEvent) {
         if (e.pointerCount < 2) return
-        onUserMovedView()
         val a = Pt(e.getX(0).toDouble(), e.getY(0).toDouble())
         val b = Pt(e.getX(1).toDouble(), e.getY(1).toDouble())
         val dist = a.distanceTo(b)
         if (dist < 1e-3) return
         val mid = (a + b) * 0.5
+        if (!pinchGate.engaged) {
+            if (!pinchGate.passes(a, b)) return
+            engagePinch(dist, mid)
+        }
+        onUserMovedView()
         trackVelocity(mid.x, mid.y)
         // Zoom about the pinch's own midpoint, and let that midpoint drag the canvas at the same
         // time: the content under the fingers stays under the fingers whether they spread or slide.
@@ -2204,8 +2032,6 @@ class InfiniteInteraction(
         onViewChanged()
         requestRender()
     }
-
-    // --- velocity and fling ---
 
     private fun startTrackingVelocity(vx: Double, vy: Double) {
         stopFling()
@@ -2224,7 +2050,7 @@ class InfiniteInteraction(
     }
 
     private fun startFling(fingerVel: Pt) {
-        if (fingerVel.length() < InteractionController.FLING_MIN_START) return
+        if (!flingEnabled || fingerVel.length() < InteractionController.FLING_MIN_START) return
         setInteractive(true, true) // the glide is still motion, so the render thread stays up for it
         flingVel = fingerVel
         flinging = true
@@ -2256,5 +2082,4 @@ class InfiniteInteraction(
     }
 }
 
-/** What a lone selected connector shows instead of a box: its ends (glued or not), middle segments, waypoints and stretch middles. */
 class ConnectorChrome(val ends: List<Pair<Pt, Boolean>>, val segments: List<Pt>, val waypoints: List<Pt>, val midpoints: List<Pt>)

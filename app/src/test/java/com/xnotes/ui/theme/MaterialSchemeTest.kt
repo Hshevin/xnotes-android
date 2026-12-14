@@ -30,17 +30,46 @@ class MaterialSchemeTest {
     }
 
     @Test fun fidelityMoodExamplesKeepTheirContainers() {
-        val expected = listOf(
-            Triple(0x800000, 0x570000, 0xffb4a8),
-            Triple(0xf2b8b5, 0x805351, 0xffdad7),
-            Triple(0xff5733, 0xb72301, 0xffb4a4),
-        )
-        for ((seed, lightPrimary, darkPrimary) in expected) {
-            for (dark in listOf(false, true)) {
-                val m = MaterialColors.seeded(rgb(seed), dark, MaterialStyle.FIDELITY)
-                assertEquals(rgb(if (dark) darkPrimary else lightPrimary), m.primary)
-                assertEquals(rgb(seed), m.primaryContainer)
+        val expected = listOf(0x800000 to 0xffb4a8, 0xf2b8b5 to 0xffdad7, 0xff5733 to 0xffb4a4)
+        for ((seed, darkPrimary) in expected) {
+            val m = MaterialColors.seeded(rgb(seed), true, MaterialStyle.FIDELITY)
+            assertEquals(rgb(darkPrimary), m.primary)
+            assertEquals(rgb(seed), m.primaryContainer)
+        }
+    }
+
+    @Test fun lightIgnoresTheStyle() {
+        for (seed in seeds) for (surface in listOf(null, 0x7a5cff)) {
+            val soft = MaterialColors.seeded(rgb(seed), false, MaterialStyle.TONAL_SPOT, surface?.let(::rgb))
+            for (style in MaterialStyle.entries) {
+                assertEquals("$seed $style", soft, MaterialColors.seeded(rgb(seed), false, style, surface?.let(::rgb)))
             }
+        }
+    }
+
+    @Test fun lightAccentKeepsThePickedColour() {
+        val maroon = rgb(0x800000)
+        for (style in MaterialStyle.entries) {
+            val primary = MaterialColors.seeded(maroon, false, style).primary
+            val close = listOf(primary.r - maroon.r, primary.g - maroon.g, primary.b - maroon.b).all { kotlin.math.abs(it) <= 2 }
+            assertTrue("$style $primary", close)
+        }
+        val pink = MaterialColors.seeded(rgb(0xff6b9a), false)
+        val hct = com.xnotes.vendor.materialcolor.hct.Hct.fromInt(pink.primary.toArgb())
+        assertEquals(48.0, hct.tone, 0.5)
+        assertTrue("chroma ${hct.chroma}", hct.chroma > 55)
+        assertTrue(contrast(pink.onPrimary, pink.primary) >= 4.5)
+    }
+
+    @Test fun lightSurfacesStayNeutralWhateverTheSurfaceColour() {
+        fun neutral(c: Rgba) = c.r == c.g && c.g == c.b
+        for (style in MaterialStyle.entries) for (surface in listOf(0x7a5cff, 0xff0000, 0xf5f0e4, 0x2fa6b3)) {
+            val m = MaterialColors.seeded(rgb(0xff6b9a), false, style, rgb(surface))
+            val roles = listOf(
+                m.background, m.surface, m.surfaceDim, m.surfaceContainerLowest, m.surfaceContainer,
+                m.surfaceContainerHighest, m.onSurface, m.onSurfaceVariant, m.outline, m.outlineVariant,
+            )
+            assertTrue("$style ${surface.toString(16)} $roles", roles.all(::neutral))
         }
     }
 
@@ -81,9 +110,6 @@ class MaterialSchemeTest {
         assertEquals(rgb(0).toComposeColor(), scheme.background)
     }
 
-    // An off switch is an outline-coloured thumb and ring on a surfaceContainerHighest track, so
-    // those two roles have to stay apart or the control reads as a blank bar. palette.border is the
-    // muted hairline and lands within 1.03 of the track; the scheme's own outline clears 3.4.
     @Test fun offSwitchThumbStaysVisibleAgainstItsTrack() {
         for (seed in seeds) for (style in MaterialStyle.entries) for (appearance in listOf("light", "dark", "oled")) {
             val m = MaterialColors.seeded(rgb(seed), appearance != "light", style)
@@ -140,6 +166,15 @@ class MaterialSchemeTest {
         }
     }
 
+    @Test fun greyAccentSeedKeepsAccentsUntinted() {
+        fun neutral(c: Rgba) = c.r == c.g && c.g == c.b
+        for (style in MaterialStyle.entries) for (dark in listOf(false, true)) for (grey in listOf(0x000000, 0x404040, 0x7f7f80, 0x808080, 0xc0c0c0, 0xffffff)) {
+            val m = MaterialColors.seeded(rgb(grey), dark, style)
+            val roles = listOf(m.primary, m.onPrimary, m.primaryContainer, m.onPrimaryContainer, m.secondary, m.secondaryContainer, m.tertiary)
+            assertTrue("$style dark=$dark grey=${grey.toString(16)} $roles", roles.all(::neutral))
+        }
+    }
+
     @Test fun seedAlphaCannotMakeChromeTransparent() {
         assertEquals(MaterialColors.seeded(rgb(0xff5733), false), MaterialColors.seeded(rgb(0xff5733).copy(a = 0), false))
     }
@@ -171,7 +206,7 @@ class MaterialSchemeTest {
             assertEquals(surfaces(blue), surfaces(dual))
             assertEquals(accents(blue), accents(reverse))
             assertEquals(surfaces(red), surfaces(reverse))
-            if (style != MaterialStyle.MONOCHROME && style != MaterialStyle.RAINBOW) {
+            if (dark && style != MaterialStyle.MONOCHROME && style != MaterialStyle.RAINBOW) {
                 assertNotEquals(surfaces(red), surfaces(dual))
             } else {
                 assertEquals(red, dual)

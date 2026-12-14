@@ -1,5 +1,6 @@
 package com.xnotes.ui
 
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -88,6 +90,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xnotes.settings.ToolbarPosition
 import com.xnotes.R
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.Rgba
@@ -103,16 +106,13 @@ import kotlinx.coroutines.launch
 import com.xnotes.ui.theme.Space
 import com.xnotes.ui.theme.TextSize
 
-/** The side panel's tabs. */
-/** In the order the tabs stand, which the glide behind the chosen one reads. */
-enum class SidePanelTab { PAGES, CONTENTS, BOOKMARKS, SEARCH, LAYERS }
+internal val SIDE_PANEL_WIDTH = com.xnotes.ui.theme.LayerSidebarWidth
 
-/**
- * The side panel. The Pages tab shows page thumbnails with a per-page three-dot menu (add / copy /
- * cut / paste / delete / erase / share / save as) and supports multi-select (long-press, then tap
- * more pages) with a bottom action bar. Share/Save-as need the activity's SAF launchers, so they're
- * passed in as callbacks; everything else acts on [editor] directly.
- */
+enum class SidePanelTab { PAGES, CONTENTS, BOOKMARKS, ANNOTATIONS, SEARCH, LAYERS }
+
+private fun shownTabs(editor: Editor): List<SidePanelTab> =
+    listOfNotNull(SidePanelTab.PAGES, SidePanelTab.CONTENTS, SidePanelTab.BOOKMARKS, SidePanelTab.ANNOTATIONS.takeIf { editor.hasPdf }, SidePanelTab.LAYERS)
+
 @Composable
 fun SidePanel(
     editor: Editor,
@@ -122,9 +122,10 @@ fun SidePanel(
     onInsertPdf: (after: Int) -> Unit = {},
     onImportTemplate: () -> Unit = {},
     onTemplateFromImage: (com.xnotes.core.template.TemplateKind) -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
-    val tab = editor.sidePanelTab
+    val tab = editor.sidePanelTab.let { if (it == SidePanelTab.ANNOTATIONS && !editor.hasPdf) SidePanelTab.PAGES else it }
     var pickingCover by remember { mutableStateOf(false) }
     if (pickingCover) {
         NewNoteScreen(
@@ -142,18 +143,25 @@ fun SidePanel(
             },
         )
     }
+    // The panel follows the toolbar: a sheet floating over the page beside a floating bar, a strip
+    // docked along the page's edge beside a docked one. Either lies over the page, so keeps its touches.
+    val sheet = MaterialTheme.shapes.large
+    val frame = if (LocalToolbarLook.current.floating) Modifier.floatingBar(sheet)
+    else Modifier.background(palette.panel.toComposeColor()).dockedEdge(ToolbarPosition.RIGHT)
     Column(
-        Modifier
-            .width(com.xnotes.ui.theme.LayerSidebarWidth)
+        modifier
+            .width(SIDE_PANEL_WIDTH)
             .fillMaxHeight()
-            .background(palette.panel.toComposeColor()),
+            .then(frame)
+            .keepsTouches(),
     ) {
-        PanelTabs(editor)
+        if (tab == SidePanelTab.SEARCH) SearchHeader(editor) else PanelTabs(editor, tab)
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (tab) {
                 SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf) { pickingCover = true }
                 SidePanelTab.CONTENTS -> ContentsTab(editor)
                 SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
+                SidePanelTab.ANNOTATIONS -> AnnotationsTab(editor)
                 SidePanelTab.SEARCH -> SearchTab(editor)
                 SidePanelTab.LAYERS -> LayersSidebar(editor)
             }
@@ -164,12 +172,36 @@ fun SidePanel(
     }
 }
 
-/** The tabs along the panel's top; the chosen one sits in a pill that glides over to each new pick. */
 @Composable
-private fun PanelTabs(editor: Editor) {
+private fun SearchHeader(editor: Editor) {
     val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().height(52.dp).padding(start = Space.s16, end = Space.s4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.search),
+            color = palette.text.toComposeColor(),
+            fontSize = TextSize.title,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        Tooltip(stringResource(R.string.close_search)) {
+            IconButton(onClick = { editor.closeSearch() }, modifier = Modifier.size(40.dp)) {
+                Icon(XnotesIcons.close, stringResource(R.string.close_search), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+}
+
+@Composable
+private fun PanelTabs(editor: Editor, current: SidePanelTab) {
+    val palette = LocalPalette.current
+    val tabs = shownTabs(editor)
     var cell by remember { mutableStateOf(0f) }
-    val glide = rememberGlide(if (cell > 0f) cell * (editor.sidePanelTab.ordinal + 0.5f) else null)
+    val at = tabs.indexOf(current).coerceAtLeast(0)
+    val glide = rememberGlide(if (cell > 0f) cell * (at + 0.5f) else null)
     val shape = MaterialTheme.shapes.small
     val fill = palette.selectionBackground.toComposeColor()
     Row(
@@ -177,13 +209,14 @@ private fun PanelTabs(editor: Editor) {
             .fillMaxWidth()
             .height(52.dp)
             .padding(horizontal = Space.s8)
-            .onSizeChanged { cell = it.width / SidePanelTab.entries.size.toFloat() }
+            .onSizeChanged { cell = it.width / tabs.size.toFloat() }
             .drawBehind {
                 if (glide.visible == 0f) return@drawBehind
                 val w = TAB_PILL_W.toPx().coerceAtMost(cell)
                 val h = TAB_PILL_H.toPx()
+                val faded = fill.copy(alpha = fill.alpha * glide.visible)
                 translate(glide.start(w), (size.height - h) / 2f) {
-                    drawOutline(shape.createOutline(Size(w + glide.stretch, h), layoutDirection, this), fill.copy(alpha = fill.alpha * glide.visible))
+                    drawOutline(shape.createOutline(Size(w + glide.stretch, h), layoutDirection, this), faded)
                 }
             },
         verticalAlignment = Alignment.CenterVertically,
@@ -191,13 +224,12 @@ private fun PanelTabs(editor: Editor) {
         PanelTab(editor, SidePanelTab.PAGES, XnotesIcons.thumbnails, stringResource(R.string.pages))
         PanelTab(editor, SidePanelTab.CONTENTS, XnotesIcons.contents, stringResource(R.string.contents))
         PanelTab(editor, SidePanelTab.BOOKMARKS, XnotesIcons.bookmark, stringResource(R.string.bookmarks))
-        PanelTab(editor, SidePanelTab.SEARCH, XnotesIcons.search, stringResource(R.string.search), Keys.SEARCH)
+        if (SidePanelTab.ANNOTATIONS in tabs) PanelTab(editor, SidePanelTab.ANNOTATIONS, XnotesIcons.markup, stringResource(R.string.annotations))
         PanelTab(editor, SidePanelTab.LAYERS, XnotesIcons.layers, stringResource(R.string.layers_title))
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
 }
 
-/** The pill behind the chosen tab. */
 private val TAB_PILL_W = 52.dp
 private val TAB_PILL_H = 32.dp
 
@@ -403,20 +435,15 @@ private fun PagesTab(
     }
 }
 
-/** The list's inset in the panel, and the room between its rows. */
 private val LIST_PAD = 8.dp
 private val ROW_GAP = 10.dp
 
-/** A thumbnail's width in the panel. */
 private val THUMB_W = 150.dp
 
-/** How much of the list's foot the floating selection bar covers, its margins included. */
 private val SELECTION_BAR_ROOM = 60.dp
 
-/** Selected pages being carried; the one pressed lay at [from] in the panel and shows as [bitmap] at its [aspect]. */
 private class PageDrag(val pages: List<Page>, val from: Offset, val bitmap: ImageBitmap?, val aspect: Float)
 
-/** The accent line across the gap the carried pages would land in, while that gap is in view. */
 @Composable
 private fun BoxScope.DropLine(listState: LazyListState, gap: Int, pad: Float) {
     val density = LocalDensity.current
@@ -438,10 +465,6 @@ private fun BoxScope.DropLine(listState: LazyListState, gap: Int, pad: Float) {
 
 private val DROP_LINE = 3.dp
 
-/**
- * The carried pages lifted off the list: the pressed page small and beside the finger, so the drop
- * line under it stays in sight, with up to two more peeking out behind it and their count.
- */
 @Composable
 private fun DragStack(drag: PageDrag, finger: Offset, room: IntSize) {
     val palette = LocalPalette.current
@@ -487,7 +510,6 @@ private fun DragStack(drag: PageDrag, finger: Offset, room: IntSize) {
     }
 }
 
-/** How small the carried page shrinks once lifted, and how long the lift takes. */
 private const val STACK_SCALE = 0.6f
 private const val LIFT_MS = 150
 
@@ -498,9 +520,7 @@ private fun PageThumb(
     page: Page,
     selecting: Boolean,
     settled: Boolean,
-    /** Lifted in a drag: the row dims while the pages are carried. */
     carried: Boolean,
-    /** The note is read-only: a tap turns to the page and that is all. */
     reading: Boolean,
     rowModifier: Modifier,
     onSharePages: (List<Int>, Boolean) -> Unit,
@@ -587,7 +607,6 @@ private fun PageThumb(
     }
 }
 
-/** A page's corner mark while pages are being picked: a check on a picked page, an empty ring on the rest. */
 @Composable
 private fun SelectMark(checked: Boolean, modifier: Modifier) {
     val palette = LocalPalette.current
@@ -611,13 +630,11 @@ private fun SelectMark(checked: Boolean, modifier: Modifier) {
     }
 }
 
-/** Page sub-pages of the three-dot menu (main / share-format / save-format / rotate). */
 private const val MENU_MAIN = 0
 private const val MENU_SHARE = 1
 private const val MENU_SAVE = 2
 private const val MENU_ROTATE = 3
 
-/** The Rotate sub-page: its back row, then a quarter turn either way and a half turn; [onTurn] gets clockwise quarter turns. */
 @Composable
 private fun RotateRows(onBack: () -> Unit, onTurn: (Int) -> Unit) {
     val palette = LocalPalette.current
@@ -692,7 +709,6 @@ private fun PageContextMenu(
     }
 }
 
-/** Extract or Move to new note: the name the new note gets, the note's own with which pages suggested, then the pages go into it. */
 @Composable
 private fun ExtractDialog(editor: Editor, indices: List<Int>, move: Boolean, onDismiss: () -> Unit) {
     val suggested = remember(indices) { editor.extractName(indices) }
@@ -709,7 +725,6 @@ private fun ExtractDialog(editor: Editor, indices: List<Int>, move: Boolean, onD
     }
 }
 
-/** A Share or Save as sub-page: its back row, then Image (PNG) and PDF; [onPick] says which. */
 @Composable
 private fun PageFormatRows(share: Boolean, onBack: () -> Unit, onPick: (image: Boolean) -> Unit) {
     val palette = LocalPalette.current
@@ -718,11 +733,6 @@ private fun PageFormatRows(share: Boolean, onBack: () -> Unit, onPick: (image: B
     MenuItem("PDF", XnotesIcons.pdfFile, onClick = { onPick(false) })
 }
 
-/**
- * The bar floating over the panel's foot while pages are multi-selected: Select all, Copy and
- * Delete, and a three-dot menu with the rest. A tap anywhere but the pages and this bar lets the
- * selection go.
- */
 @Composable
 private fun PageSelectionBar(
     editor: Editor,
@@ -763,11 +773,9 @@ private fun PageSelectionBar(
     }
 }
 
-/** The current text style with figures of one width, so counts and page numbers line up. */
 @Composable
 private fun tabular(): TextStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
 
-/** The selection bar's three-dot menu: everything else that can be done to the selected pages. */
 @Composable
 private fun PageSelectionMore(
     editor: Editor,
@@ -844,12 +852,6 @@ private class ScrollbarMetrics(
     val totalItems: Int,
 )
 
-/**
- * A draggable scrollbar for [listState], shown only while the list overflows. Square thumb
- * (no rounded corners) that turns the accent colour while pressed/dragged. Item extents are
- * approximated from the visible items (the thumbnails are near-uniform height), which is
- * accurate enough to position the thumb and map a drag back onto a scroll.
- */
 @Composable
 private fun VerticalScrollbar(listState: LazyListState, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
@@ -965,10 +967,8 @@ private fun ContentsTab(editor: Editor) {
     }
 }
 
-/** An outline entry the Contents tab shows: its [index] among the entries, and whether entries nest under it. */
 private class TocRow(val index: Int, val entry: com.xnotes.platform.PdfOutlineEntry, val parent: Boolean)
 
-/** The entries not hidden under a folded one. */
 private fun shownToc(entries: List<com.xnotes.platform.PdfOutlineEntry>, folded: Set<Int>): List<TocRow> {
     val rows = ArrayList<TocRow>()
     var shut = Int.MAX_VALUE
@@ -983,12 +983,10 @@ private fun shownToc(entries: List<com.xnotes.platform.PdfOutlineEntry>, folded:
     return rows
 }
 
-/** How far each level indents, the deepest one indented, and where the first level's guide runs. */
 private val TOC_STEP = 14.dp
 private const val TOC_MAX_DEPTH = 5
 private val TOC_GUIDE = 18.dp
 
-/** One outline row: a fold chevron when entries nest under it, the title, and the page it opens ([target], or -1 for none). */
 @Composable
 private fun TocLine(editor: Editor, row: TocRow, target: Int, marked: Boolean, folded: Boolean, first: Boolean) {
     val palette = LocalPalette.current
@@ -1090,7 +1088,7 @@ private fun BookmarksTab(editor: Editor) {
         } else {
             LazyColumn(Modifier.fillMaxWidth()) {
                 itemsIndexed(bookmarks) { i, bm ->
-                    if (i > 0) Box(Modifier.padding(start = 44.dp, end = Space.s8).fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+                    if (i > 0) Box(Modifier.padding(start = Space.s40, end = Space.s8).fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
                     BookmarkRow(editor, bm, here = bm.page == editor.pageIndex) { renaming = bm }
                 }
             }
@@ -1123,7 +1121,63 @@ private fun BookmarksTab(editor: Editor) {
     }
 }
 
-/** One bookmark: its ribbon, filled when it marks the page in view, its label and page, and its menu. */
+@Composable
+private fun AnnotationsTab(editor: Editor) {
+    val palette = LocalPalette.current
+    val marks = remember(editor.contentVersion) {
+        editor.pagesSnapshot().flatMapIndexed { i, page -> page.markups.map { i to it } }
+    }
+    if (marks.isEmpty()) {
+        EmptyHint(stringResource(R.string.no_annotations))
+        return
+    }
+    LazyColumn(Modifier.fillMaxWidth()) {
+        // Keyed by place: a copied page carries its markups with their ids, so an id can show twice.
+        itemsIndexed(marks) { i, (page, mark) ->
+            if (i > 0) Box(Modifier.padding(start = Space.s24, end = Space.s8).fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+            AnnotationRow(mark, page, here = page == editor.pageIndex) { editor.goToPage(page) }
+        }
+    }
+}
+
+@Composable
+private fun AnnotationRow(mark: com.xnotes.core.model.TextMarkup, page: Int, here: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val accent = palette.accent.toComposeColor()
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable(onClick = onClick).padding(start = Space.s12, end = Space.s12, top = Space.s8, bottom = Space.s8),
+    ) {
+        Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(mark.color.toComposeColor()))
+        Spacer(Modifier.width(Space.s8))
+        Column(Modifier.weight(1f)) {
+            Text(
+                mark.text.replace('\n', ' ').trim(),
+                color = palette.textDim.toComposeColor(),
+                fontSize = TextSize.label,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            mark.note?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    note,
+                    color = palette.text.toComposeColor(),
+                    fontSize = TextSize.body,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = Space.s4),
+                )
+            }
+        }
+        Text(
+            "${page + 1}",
+            color = if (here) accent else palette.textDim.toComposeColor(),
+            fontSize = TextSize.label,
+            style = tabular(),
+            modifier = Modifier.padding(start = Space.s8),
+        )
+    }
+}
+
 @Composable
 private fun BookmarkRow(editor: Editor, mark: com.xnotes.core.model.Bookmark, here: Boolean, onRename: () -> Unit) {
     val palette = LocalPalette.current
@@ -1153,7 +1207,6 @@ private fun BookmarkRow(editor: Editor, mark: com.xnotes.core.model.Bookmark, he
     }
 }
 
-/** A bookmark row's three-dot menu: Rename and Delete. */
 @Composable
 private fun BookmarkMenu(editor: Editor, mark: com.xnotes.core.model.Bookmark, onRename: () -> Unit) {
     val palette = LocalPalette.current

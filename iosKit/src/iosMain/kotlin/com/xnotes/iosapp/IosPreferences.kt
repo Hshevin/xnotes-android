@@ -9,7 +9,6 @@ import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageStyle
 import com.xnotes.core.model.PageSizeChoice
-import com.xnotes.core.tools.ToolbarEntry
 import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.core.tools.ToolbarSection
@@ -199,25 +198,15 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
         val LOCK_PANS = listOf("single", "double", "none")
         val HOME_STARTS = listOf("top", "last", "shelves")
 
-        /** Home, the title and the panel button always lead the bar, and the pen styles live in the pen's own popup. */
-        private val IPAD_ITEMS = ToolbarItem.entries.toSet() - setOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY,
-            ToolbarItem.SPEED, ToolbarItem.TAPER, ToolbarItem.LAYERS)
+        private val IPAD_ITEMS = ToolbarItem.entries.toSet() - setOf(
+            ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR, ToolbarItem.SEARCH, ToolbarItem.LAYERS,
+        )
         val NOTE_BAR: Set<ToolbarItem> = ToolbarLayout.NOTE_ITEMS intersect IPAD_ITEMS
         val CANVAS_BAR: Set<ToolbarItem> = (ToolbarLayout.CANVAS_ITEMS intersect IPAD_ITEMS) - ToolbarItem.TEXT_BOX
 
         val NOTE_BAR_DEFAULT: ToolbarLayout = ToolbarLayout.DEFAULT.on(NOTE_BAR)
-        /** Matches Android's note-aligned canvas bar order so common tools glide together instead of crossing paths. */
-        val CANVAS_BAR_DEFAULT: ToolbarLayout = ToolbarLayout(
-            listOf(
-                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.PEN), ToolbarEntry(ToolbarItem.HIGHLIGHTER), ToolbarEntry(ToolbarItem.ERASER))),
-                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.PAN), ToolbarEntry(ToolbarItem.SELECT), ToolbarEntry(ToolbarItem.LASSO), ToolbarEntry(ToolbarItem.SCREENSHOT), ToolbarEntry(ToolbarItem.AI))),
-                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.WAND), ToolbarEntry(ToolbarItem.TAPE), ToolbarEntry(ToolbarItem.SHAPE), ToolbarEntry(ToolbarItem.MAP), ToolbarEntry(ToolbarItem.RULER), ToolbarEntry(ToolbarItem.TEXT))),
-                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.IMAGE))),
-                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.COLORS))),
-                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.UNDO), ToolbarEntry(ToolbarItem.REDO))),
-            ),
-        )
-        private val CANVAS_BAR_DEFAULT_BEFORE: ToolbarLayout = ToolbarLayout.CANVAS_DEFAULT.on(CANVAS_BAR)
+        val CANVAS_BAR_DEFAULT: ToolbarLayout = ToolbarLayout.CANVAS_DEFAULT.on(CANVAS_BAR)
+        private val CANVAS_BAR_DEFAULT_BEFORE = ToolbarLayout.CANVAS_DEFAULT_BEFORE.on(CANVAS_BAR)
 
         /** This layout with only the [among] items, and no section left empty by it. */
         private fun ToolbarLayout.on(among: Set<ToolbarItem>): ToolbarLayout =

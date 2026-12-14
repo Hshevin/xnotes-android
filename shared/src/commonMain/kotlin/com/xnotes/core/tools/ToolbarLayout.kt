@@ -1,24 +1,11 @@
 package com.xnotes.core.tools
 
-/**
- * User-customisable toolbar layout: ordered [sections], each an ordered list of [ToolbarEntry].
- * Pure model (no Android, no JSON) so the add/remove/move/migration logic is unit-testable on
- * the JVM; the settings layer persists it and the UI renders from it.
- */
-
-/** Every atomic, movable toolbar element. The three block ids each render a fixed multi-control
- *  cluster but move and hide as one unit. [id] is the persistence key (never rename without a
- *  migration); the tool ids match the matching [Tool.id]. */
 enum class ToolbarItem(val id: String) {
     HOME("home"),
     TITLE("title"),
     SIDEBAR("sidebar"),
     LAYERS("layers"),
     PEN("pen"),
-    DASHED("dashed"),
-    CALLIGRAPHY("calligraphy"),
-    SPEED("speed"),
-    TAPER("taper"),
     HIGHLIGHTER("highlighter"),
     ERASER("eraser"),
     PAN("pan"),
@@ -32,19 +19,18 @@ enum class ToolbarItem(val id: String) {
     TEXT("text"),
     TEXT_BOX("text_box"),
 
-    /** The text markup tool; only notes with a PDF show it. */
     MARKUP("markup"),
     IMAGE("image"),
     UNDO("undo"),
     REDO("redo"),
     COLORS("colors"),
 
-    /** Notes only: opens and closes room on a page. Last, so a stored bar missing older items too still gets it right after the lasso. */
     INSERT_SPACE("insert_space"),
 
-    /** Canvas only: the mind map tool. */
     MAP("map"),
-    AI("ai");
+    AI("ai"),
+
+    SEARCH("search");
 
     companion object {
         fun fromId(id: String?): ToolbarItem? = entries.firstOrNull { it.id == id }
@@ -60,15 +46,10 @@ data class ToolbarSection(val entries: List<ToolbarEntry>) {
 
 data class ToolbarLayout(val sections: List<ToolbarSection>) {
 
-    /** Sections that paint on the real bar; a separator goes between consecutive ones. */
     val visibleSections: List<ToolbarSection> get() = sections.filter { it.hasVisible }
 
     fun addSection(): ToolbarLayout = copy(sections = sections + ToolbarSection(emptyList()))
 
-    /**
-     * Remove section [i], merging its entries into the previous section, or the next one when [i]
-     * is the first. Order and visibility are preserved. No-op when only one section remains.
-     */
     fun removeSection(i: Int): ToolbarLayout {
         if (sections.size <= 1 || i !in sections.indices) return this
         val target = if (i == 0) i + 1 else i - 1
@@ -97,10 +78,6 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
         return copy(sections = sections.toMutableList().also { it[sectionIndex] = sec.copy(entries = entries) })
     }
 
-    /**
-     * Move the entry at ([fromSection], [fromIndex]) to ([toSection], [toIndex]), keeping its
-     * visibility. The target index is interpreted against the layout after the source is removed.
-     */
     fun moveItem(fromSection: Int, fromIndex: Int, toSection: Int, toIndex: Int): ToolbarLayout {
         val src = sections.getOrNull(fromSection) ?: return this
         val entry = src.entries.getOrNull(fromIndex) ?: return this
@@ -112,9 +89,6 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
         return copy(sections = mutable.mapIndexed { idx, e -> sections[idx].copy(entries = e) })
     }
 
-    /** Add any of [among] missing from this layout, visible, so the bar never goes stale
-     *  across versions: an item with a designated neighbour ([INSERT_AFTER]) slots in right
-     *  after it; anything else is appended to the last section. */
     fun withMissingItemsAppended(among: Set<ToolbarItem> = NOTE_ITEMS): ToolbarLayout {
         var layout = this
         for (item in ToolbarItem.entries) {
@@ -126,6 +100,7 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
     }
 
     private fun insertMissing(item: ToolbarItem): ToolbarLayout {
+        if (item in OWN_SECTION) return copy(sections = sections + ToolbarSection(listOf(ToolbarEntry(item))))
         val anchor = INSERT_AFTER[item]
         if (anchor != null) {
             sections.forEachIndexed { si, sec ->
@@ -141,7 +116,6 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
     }
 
     companion object {
-        /** Later-added items that belong beside an existing one in stored layouts. */
         private val INSERT_AFTER = mapOf(
             ToolbarItem.TEXT_BOX to ToolbarItem.TEXT,
             ToolbarItem.LAYERS to ToolbarItem.REDO,
@@ -153,46 +127,46 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
             ToolbarItem.AI to ToolbarItem.SCREENSHOT,
         )
 
-        /**
-         * The two bars hold different things, so each has its own set and neither can be handed the
-         * other's: text, the ruler and the page tools mean nothing on an unbounded canvas. An item
-         * outside a layout's set is dropped on load rather than drawn as a dead chip.
-         */
+        private val PEN_IDS = Tool.pens.mapTo(HashSet()) { it.id }
+
+        private val OWN_SECTION = setOf(ToolbarItem.SEARCH)
+
         val CANVAS_ITEMS: Set<ToolbarItem> = setOf(
             ToolbarItem.HOME, ToolbarItem.TITLE,
-            ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
-            ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
+            ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MAP, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.RULER, ToolbarItem.SCREENSHOT,
             ToolbarItem.AI, ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO, ToolbarItem.LAYERS,
         )
 
-        /** Everything the paged bar can hold: the whole enum bar the canvas-only additions. Page, zoom and view settings live
-         *  behind the gear on both bars; paged layers live in the side panel's tab, so a stored paged bar drops its old button on load. */
         val NOTE_ITEMS: Set<ToolbarItem> = ToolbarItem.entries.toSet() - setOf(ToolbarItem.LAYERS, ToolbarItem.MAP)
 
-        /** The note bar as it ships; the gear after it is always on the bar, not part of the layout. */
         val DEFAULT: ToolbarLayout = of(
             listOf(ToolbarItem.HOME, ToolbarItem.TITLE),
             listOf(ToolbarItem.SIDEBAR),
-            listOf(
-                ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
-                ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
-            ),
+            listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
             listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT, ToolbarItem.AI),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
             listOf(ToolbarItem.IMAGE),
             listOf(ToolbarItem.COLORS),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
+            listOf(ToolbarItem.SEARCH),
         )
 
-        /** Mirrors the hardcoded canvas bar (see InfiniteToolbar.kt). */
         val CANVAS_DEFAULT: ToolbarLayout = of(
             listOf(ToolbarItem.HOME, ToolbarItem.TITLE),
-            listOf(
-                ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
-                ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
-            ),
+            listOf(ToolbarItem.LAYERS),
+            listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
+            listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.SCREENSHOT, ToolbarItem.AI),
+            listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MAP, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX),
+            listOf(ToolbarItem.IMAGE),
+            listOf(ToolbarItem.COLORS),
+            listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
+        )
+
+        val CANVAS_DEFAULT_BEFORE: ToolbarLayout = of(
+            listOf(ToolbarItem.HOME, ToolbarItem.TITLE),
+            listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
             listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MAP, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.RULER, ToolbarItem.SCREENSHOT, ToolbarItem.AI),
             listOf(ToolbarItem.IMAGE),
@@ -201,15 +175,12 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
             listOf(ToolbarItem.LAYERS),
         )
 
+        fun canvasFromRaw(rawSections: List<List<Pair<String, Boolean>>>): ToolbarLayout =
+            fromRaw(rawSections, CANVAS_ITEMS, CANVAS_DEFAULT).let { if (it == CANVAS_DEFAULT_BEFORE) CANVAS_DEFAULT else it }
+
         private fun of(vararg groups: List<ToolbarItem>): ToolbarLayout =
             ToolbarLayout(groups.map { g -> ToolbarSection(g.map { ToolbarEntry(it) }) })
 
-        /**
-         * Build from raw (id, visible) pairs per section as read from storage: ids outside [among]
-         * are dropped, duplicates keep their first occurrence, empty input falls back to [fallback],
-         * and any item of [among] not present is appended so the bar never goes stale across
-         * versions.
-         */
         fun fromRaw(
             rawSections: List<List<Pair<String, Boolean>>>,
             among: Set<ToolbarItem> = NOTE_ITEMS,
@@ -217,10 +188,14 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
         ): ToolbarLayout {
             if (rawSections.isEmpty()) return fallback
             val seen = LinkedHashSet<ToolbarItem>()
+            // Bars stored before the pens shared a button hold one entry per pen.
+            val pens = rawSections.flatten().filter { (id, _) -> id in PEN_IDS }
+            val leadPen = pens.firstOrNull { (_, visible) -> visible } ?: pens.firstOrNull()
             val sections = rawSections.map { raw ->
                 ToolbarSection(
                     raw.mapNotNull { (id, visible) ->
-                        val item = ToolbarItem.fromId(id) ?: return@mapNotNull null
+                        if (id in PEN_IDS && id != leadPen?.first) return@mapNotNull null
+                        val item = if (id in PEN_IDS) ToolbarItem.PEN else ToolbarItem.fromId(id) ?: return@mapNotNull null
                         if (item !in among) return@mapNotNull null
                         if (!seen.add(item)) return@mapNotNull null
                         ToolbarEntry(item, visible)
@@ -233,64 +208,4 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
             return ToolbarLayout(kept).withMissingItemsAppended(among)
         }
     }
-}
-
-/** One stable layout for a split; canvas-only extras follow the paged arrangement. */
-fun workspaceToolbarLayout(paged: ToolbarLayout, canvas: ToolbarLayout): ToolbarLayout {
-    // A hidden paged item is still configured there. Importing it from the canvas would unhide it.
-    val present = paged.sections.flatMap { it.entries }.map { it.item }.toSet()
-    val extra = canvas.visibleSections.flatMap { it.visibleEntries }.filter { it.item !in present }.distinctBy { it.item }
-    return ToolbarLayout(paged.visibleSections + if (extra.isEmpty()) emptyList() else listOf(ToolbarSection(extra)))
-}
-
-/** Classify every new button here: the exhaustive when prevents silent placement defaults. */
-enum class ToolbarDocument { NOTE, PDF, CANVAS, MAP }
-private enum class ToolbarScope(val supported: Set<ToolbarDocument>, val perDocument: Boolean) {
-    COMMON(setOf(ToolbarDocument.NOTE, ToolbarDocument.PDF, ToolbarDocument.CANVAS), false),
-    PAGED_TOOL(setOf(ToolbarDocument.NOTE, ToolbarDocument.PDF), false),
-    PDF_TOOL(setOf(ToolbarDocument.PDF), false),
-    CANVAS_TOOL(setOf(ToolbarDocument.CANVAS), false),
-    PAGED_VIEW(setOf(ToolbarDocument.NOTE, ToolbarDocument.PDF), true),
-    CANVAS_VIEW(setOf(ToolbarDocument.CANVAS), true),
-}
-private val ToolbarItem.scope: ToolbarScope get() = when (this) {
-    ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.PEN, ToolbarItem.DASHED,
-    ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED, ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER,
-    ToolbarItem.ERASER, ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO,
-    ToolbarItem.SCREENSHOT, ToolbarItem.AI, ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE,
-    ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.IMAGE,
-    ToolbarItem.UNDO, ToolbarItem.REDO, ToolbarItem.COLORS -> ToolbarScope.COMMON
-    ToolbarItem.INSERT_SPACE -> ToolbarScope.PAGED_TOOL
-    ToolbarItem.MARKUP -> ToolbarScope.PDF_TOOL
-    // Mind maps live on canvases only.
-    ToolbarItem.MAP -> ToolbarScope.CANVAS_TOOL
-    ToolbarItem.SIDEBAR -> ToolbarScope.PAGED_VIEW
-    // Paged documents reach layers through the side panel; only the canvas needs a button.
-    ToolbarItem.LAYERS -> ToolbarScope.CANVAS_VIEW
-}
-
-private val pagedDocuments = setOf(ToolbarDocument.NOTE, ToolbarDocument.PDF)
-
-/** Tools move together based on the workspace, never the currently focused pane. */
-fun ToolbarLayout.forDocumentControls(document: Boolean, documents: Set<ToolbarDocument> = pagedDocuments): ToolbarLayout =
-    ToolbarLayout(sections.map { section ->
-        ToolbarSection(section.visibleEntries.filter { entry ->
-            val scope = entry.item.scope
-            val local = scope.perDocument || documents.isEmpty() || !scope.supported.containsAll(documents)
-            local == document
-        })
-    }.filter { it.hasVisible })
-
-fun documentToolbarLayout(layout: ToolbarLayout, canvas: Boolean, pdf: Boolean,
-    documents: Set<ToolbarDocument> = pagedDocuments): ToolbarLayout {
-    val kind = if (canvas) ToolbarDocument.CANVAS else if (pdf) ToolbarDocument.PDF else ToolbarDocument.NOTE
-    return documentToolbarLayout(layout, kind, documents)
-}
-
-/** Map controls have their own editor; no native tool is implicitly applicable to a map. */
-fun documentToolbarLayout(layout: ToolbarLayout, kind: ToolbarDocument,
-    documents: Set<ToolbarDocument> = pagedDocuments): ToolbarLayout {
-    return ToolbarLayout(layout.forDocumentControls(true, documents).sections.map { section ->
-        ToolbarSection(section.visibleEntries.filter { kind in it.item.scope.supported })
-    }.filter { it.hasVisible })
 }

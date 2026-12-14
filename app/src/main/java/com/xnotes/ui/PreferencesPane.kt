@@ -40,7 +40,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +72,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.canvas.CacheBudget
+import com.xnotes.storage.TabCacheBudget
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
@@ -95,7 +96,6 @@ import kotlinx.coroutines.delay
 import com.xnotes.ui.theme.Space
 import com.xnotes.ui.theme.TextSize
 
-/** One-tap filename templates offered beside the free-text field. */
 private val NAME_TEMPLATE_PRESETS = listOf(
     NameTemplate.DEFAULT,
     "note_YYYY-MM-DD",
@@ -110,13 +110,10 @@ private val tapGestureOptions = listOf(
     "toggle_eraser" to R.string.toggle_eraser,
     "toggle_lasso" to R.string.toggle_lasso,
     "toggle_previous" to R.string.toggle_previous,
+    "hide_tabs" to R.string.hide_tabs,
+    "debug" to R.string.show_debug_menu,
 )
 
-/**
- * Preferences as a backstage pane (spec 10 §8). Edits apply live — each change is
- * pushed straight to the [Editor] (and persisted), so theme/page tweaks are seen
- * immediately, including in the surrounding backstage.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PreferencesPane(
@@ -128,6 +125,7 @@ fun PreferencesPane(
     onImportCodeTheme: () -> Unit = {},
     onImportFont: () -> Unit = {},
     onBackup: (export: Boolean) -> Unit = {},
+    onClose: (() -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     val focusManager = LocalFocusManager.current
@@ -201,7 +199,15 @@ fun PreferencesPane(
         // Leading button inline with the title, at a constant row height so toggling the sidebar never
         // shifts the settings below: a back arrow to Home on compact, else a hamburger when hidden.
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (compact) {
+            if (onClose != null) {
+                val closeLabel = stringResource(R.string.tray_close_preferences)
+                Tooltip(closeLabel) {
+                    IconButton(onClick = onClose) {
+                        Icon(XnotesIcons.close, closeLabel, tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
+                    }
+                }
+                Spacer(Modifier.width(Space.s4))
+            } else if (compact) {
                 Tooltip(stringResource(R.string.back_to_home)) {
                     IconButton(onClick = onBackToHome) {
                         Icon(XnotesIcons.prev, stringResource(R.string.back_to_home), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
@@ -248,6 +254,8 @@ fun PreferencesPane(
                 }
             }
             CheckRow(stringResource(R.string.pref_start_fullscreen), editor.fullscreen) { editor.setFullscreenPref(it) }
+            CheckRow(stringResource(R.string.pref_open_in_tabs), prefs.openInTabs) { update(prefs.copy(openInTabs = it)) }
+            CheckRow(stringResource(R.string.pref_keep_screen_on), prefs.keepScreenOn) { update(prefs.copy(keepScreenOn = it)) }
 
             HorizontalDivider(color = palette.border.toComposeColor())
             SectionTitle(stringResource(R.string.ai_label))
@@ -255,6 +263,7 @@ fun PreferencesPane(
             HorizontalDivider(color = palette.border.toComposeColor())
             SectionTitle(stringResource(R.string.pref_input))
             CheckRow(stringResource(R.string.pref_finger_draws), prefs.fingerDraws) { update(prefs.copy(fingerDraws = it)) }
+            CheckRow(stringResource(R.string.pref_scroll_momentum), prefs.scrollMomentum) { update(prefs.copy(scrollMomentum = it)) }
             FieldLabel(stringResource(R.string.pref_zoom_lock_pan))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Space.s8),
@@ -274,6 +283,8 @@ fun PreferencesPane(
             OptionDropdown(tapOptions, prefs.twoFingerTap) { update(prefs.copy(twoFingerTap = it)) }
             FieldLabel(stringResource(R.string.pref_three_finger_tap))
             OptionDropdown(tapOptions, prefs.threeFingerTap) { update(prefs.copy(threeFingerTap = it)) }
+            FieldLabel(stringResource(R.string.pref_four_finger_tap))
+            OptionDropdown(tapOptions, prefs.fourFingerTap) { update(prefs.copy(fourFingerTap = it)) }
             CheckRow(stringResource(R.string.pref_volume_keys_turn_pages), prefs.volumeKeysTurnPages) { update(prefs.copy(volumeKeysTurnPages = it)) }
 
             HorizontalDivider(color = palette.border.toComposeColor())
@@ -451,31 +462,16 @@ fun PreferencesPane(
 
             HorizontalDivider(color = palette.border.toComposeColor())
             SectionTitle(stringResource(R.string.pref_performance))
-            // The first stop is Automatic; the rest run from the least a user may set to the most this device allows.
-            val cacheMin = com.xnotes.canvas.CacheBudget.MIN_MB
-            val cacheStep = com.xnotes.canvas.CacheBudget.STEP_MB
-            val cacheStops = (editor.maxCacheMemoryMb() - cacheMin) / cacheStep + 1
-            val cacheStop = if (prefs.cacheMemoryMb <= 0) 0 else ((prefs.cacheMemoryMb - cacheMin) / cacheStep + 1).coerceIn(1, cacheStops)
-            FieldLabel(
-                if (cacheStop == 0) stringResource(R.string.pref_cache_memory_auto, (editor.automaticCacheBudget() shr 20).toInt())
-                else stringResource(R.string.pref_cache_memory_mb, cacheMin + (cacheStop - 1) * cacheStep),
-            )
-            Slider(
-                value = cacheStop.toFloat(),
-                onValueChange = {
-                    val stop = Math.round(it)
-                    update(prefs.copy(cacheMemoryMb = if (stop == 0) 0 else cacheMin + (stop - 1) * cacheStep))
-                },
-                valueRange = 0f..cacheStops.toFloat(),
-                steps = (cacheStops - 1).coerceAtLeast(0),
-                colors = NoTicks,
-                modifier = Modifier.width(280.dp),
-            )
-            Text(
-                stringResource(R.string.pref_cache_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = TextSize.label,
-            )
+            CacheSlider(
+                prefs.cacheMemoryMb, CacheBudget.MIN_MB, CacheBudget.STEP_MB, editor.maxCacheMemoryMb(),
+                (editor.automaticCacheBudget() shr 20).toInt(),
+                R.string.pref_cache_memory_auto, R.string.pref_cache_memory_mb, R.string.pref_cache_help,
+            ) { update(prefs.copy(cacheMemoryMb = it)) }
+            CacheSlider(
+                prefs.tabCacheMb, TabCacheBudget.STEP_MB, TabCacheBudget.STEP_MB, TabCacheBudget.maxMb(),
+                TabCacheBudget.automaticMb(),
+                R.string.pref_tab_cache_auto, R.string.pref_tab_cache_mb, R.string.pref_tab_cache_help,
+            ) { update(prefs.copy(tabCacheMb = it)) }
             CheckRow(stringResource(R.string.pref_disable_front_buffering), prefs.disableFrontBuffering) {
                 update(prefs.copy(disableFrontBuffering = it))
             }
@@ -761,7 +757,6 @@ internal fun ColorDot(color: Color, selected: Boolean, enabled: Boolean = true, 
     )
 }
 
-/** A spectrum wheel signals that this dot opens the full picker. */
 private val spectrumBrush = Brush.sweepGradient(
     listOf(
         Color(0xFFFF0000), Color(0xFFFFFF00), Color(0xFF00FF00),
@@ -769,11 +764,6 @@ private val spectrumBrush = Brush.sweepGradient(
     ),
 )
 
-/**
- * A spectrum dot that opens [grid], a popup of colour swatches — shared by the accent and
- * page-colour rows. Until a colour outside the row's presets is chosen the dot shows the
- * spectrum wheel; once one is, it fills with that colour and reads as selected.
- */
 @Composable
 internal fun ColorPickerDot(
     current: Rgba?,
@@ -805,11 +795,6 @@ internal fun ColorPickerDot(
     }
 }
 
-/**
- * "None, or a colour" as one control: [noneLabel] (Off, Default, Auto) beside the colour, each a
- * tap away. A tap on the colour while it is chosen opens [picker]. While none is chosen the colour
- * side shows the one last used here, else [suggested], and a tap brings that back.
- */
 @Composable
 internal fun ColorOrNone(
     noneLabel: String,
@@ -882,17 +867,11 @@ internal fun ColorOrNone(
     }
 }
 
-/** Where each [SwatchRole]'s circles are kept: the settings file, shared by every row of that role. */
 interface SwatchStore {
     fun swatches(role: SwatchRole): List<Rgba>
     fun setSwatch(role: SwatchRole, index: Int, color: Rgba)
 }
 
-/**
- * A role's five colour circles. A tap applies one; a tap on the one already [selected] opens the
- * picker and recolours that circle, as the toolbar's pen swatches do. Emits the circles straight
- * into the caller's row, so a Default chip can sit before them.
- */
 @Composable
 internal fun SwatchCircles(store: SwatchStore, role: SwatchRole, selected: Rgba?, onPick: (Rgba) -> Unit) {
     var swatches by remember(role) { mutableStateOf(store.swatches(role)) }
@@ -909,13 +888,6 @@ internal fun SwatchCircles(store: SwatchStore, role: SwatchRole, selected: Rgba?
     }
 }
 
-/** One tappable colour cell in a picker grid. */
-/**
- * The colour-code picker shown inside a note/folder's overflow menu: a None row to clear the colour,
- * then the picker's full matrix (pale tints through near-black plus the greyscale row). [onPick] is
- * called with null for None. Rendered directly inside the menu's own dropdown column, under a row
- * leading back to the menu's own rows when it has them ([onBack]).
- */
 @Composable
 internal fun ColorCodeMenuContent(onBack: (() -> Unit)? = null, onPick: (Rgba?) -> Unit) {
     val palette = LocalPalette.current
@@ -928,11 +900,6 @@ internal fun ColorCodeMenuContent(onBack: (() -> Unit)? = null, onPick: (Rgba?) 
     Box(Modifier.padding(start = Space.s12, end = Space.s12, top = Space.s4, bottom = Space.s4)) { FullSwatchGrid { onPick(it) } }
 }
 
-/**
- * Page/pattern colour picker: the shared [ColorPickerPopup] (Swatches + Spectrum tabs, full
- * 13×13 range from pale tint to near-black plus a greyscale row, and HEX/RGB fields), so paper-like
- * and muted page backgrounds are reachable, not just the saturated ones. It keeps no recents list.
- */
 @Composable
 internal fun PageColorGridPopup(initial: Rgba?, onDismiss: () -> Unit, onPick: (Rgba) -> Unit) {
     ColorPickerPopup(initial = initial, recents = emptyList(), onDismiss = onDismiss, onPick = onPick)
@@ -947,10 +914,6 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
     }
 }
 
-/**
- * One side of a custom page, in millimetres. The field keeps whatever is typed so a number can be
- * cleared and retyped; only a value that parses inside the settable range reaches the preference.
- */
 @Composable
 private fun MillimetreField(label: String, value: Double, onChange: (Double) -> Unit) {
     var text by remember { mutableStateOf(formatMm(value)) }
@@ -991,4 +954,25 @@ internal fun OptionDropdown(options: List<Pair<String, String>>, selectedId: Str
             }
         }
     }
+}
+
+@Composable
+private fun CacheSlider(
+    mb: Int, min: Int, step: Int, max: Int, automatic: Int,
+    autoLabel: Int, manualLabel: Int, help: Int, onChange: (Int) -> Unit,
+) {
+    val stops = (max - min) / step + 1
+    val current = if (mb <= 0) 0 else ((mb - min) / step + 1).coerceIn(1, stops)
+    fun amount(stop: Int) = if (stop == 0) 0 else min + (stop - 1) * step
+    val label = if (current == 0) stringResource(autoLabel, automatic) else stringResource(manualLabel, amount(current))
+    FieldLabel(label)
+    Slider(
+        value = current.toFloat(),
+        onValueChange = { amount(Math.round(it)).takeIf { value -> value != mb }?.let(onChange) },
+        valueRange = 0f..stops.toFloat(),
+        steps = stops - 1,
+        colors = NoTicks,
+        modifier = Modifier.width(280.dp).semantics { contentDescription = label },
+    )
+    Text(stringResource(help), color = LocalPalette.current.textDim.toComposeColor(), fontSize = TextSize.label)
 }

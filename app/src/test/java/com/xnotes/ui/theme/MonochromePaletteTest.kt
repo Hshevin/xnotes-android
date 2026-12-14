@@ -24,6 +24,16 @@ class MonochromePaletteTest {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
+    @Test fun aSlidersUnfilledTrackStandsApartFromTheFilledPartDayAndNight() {
+        for (p in listOf(monochromePalette(false), monochromePalette(true))) {
+            val scheme = p.composeColorScheme()
+            assertEquals(p.text.toComposeColor(), scheme.primary)
+            assertEquals(p.surfaceHi.toComposeColor(), scheme.secondaryContainer)
+            assertTrue(contrast(p.text, p.surfaceHi) >= 3.0)
+            assertNotEquals(p.menuBg, p.surfaceHi)
+        }
+    }
+
     @Test fun lightAndDarkUseExactOppositeColours() {
         val light = monochromePalette(false)
         val dark = monochromePalette(true)
@@ -55,7 +65,6 @@ class MonochromePaletteTest {
             assertNotEquals(p.text, p.border)
             assertNotEquals(p.paper, p.bg)
             assertNotEquals(p.surface, p.surfaceHi)
-            // Secondary text stays readable; hairlines stay quieter than text yet visible.
             assertTrue(contrast(p.textDim, p.paper) >= 4.5)
             assertTrue(contrast(p.materialColors.outline, p.paper) >= 3.0)
             assertTrue(contrast(p.border, p.paper) < contrast(p.textDim, p.paper))

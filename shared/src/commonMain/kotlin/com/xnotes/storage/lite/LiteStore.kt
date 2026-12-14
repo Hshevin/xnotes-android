@@ -81,14 +81,12 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
     fun create(directory: Path, baseName: String, kind: LiteKind, background: CanvasBackground? = null): LiteOpen =
         create(directory, baseName, kind, pdf = null, background = background)
 
-    /** Snapshot the bundled and current top-level imported templates. Call on an IO thread. */
     fun templates(): TemplateCatalog = TemplateCatalog(bundled + TemplateCatalog.imported(documents))
 
     /** [fill] puts the new note's first content in, before anything is written. */
     fun create(directory: Path, baseName: String, setup: LiteNoteSetup, fill: (Document) -> Unit = {}): LiteOpen =
         create(directory, baseName, LiteKind.NOTE, pdf = null, setup = setup, fill = fill)
 
-    /** Imports the selected PDF into a self-contained, editable note. Call on an IO thread. */
     fun importPdf(directory: Path, baseName: String, pdf: Path): LiteOpen =
         create(directory, baseName, LiteKind.NOTE, pdf)
 
@@ -348,7 +346,6 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
 
     internal fun manages(fileSystem: FileSystem, root: Path) = fs === fileSystem && documents == root
 
-    /** A library rename must see a complete recovery index, stable through the filesystem move. */
     internal fun <T> withRecoveryIndex(action: (List<LiteRecovery>) -> T): T = recoveryLock.locked {
         action(recoveries.pending(requireComplete = true))
     }

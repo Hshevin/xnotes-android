@@ -8,7 +8,7 @@ import org.junit.Test
 
 class MaterialPaletteTest {
 
-    private val seed = Rgba(0, 230, 118) // the default green accent
+    private val seed = Rgba(0, 230, 118)
 
     private fun luminance(c: Rgba): Double =
         (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255.0
@@ -21,19 +21,35 @@ class MaterialPaletteTest {
         assertFalse(Palette.material("light", light).isDark)
     }
 
-    @Test fun seededLightSurfacesStepDownFromWhitePaper() {
-        val m = MaterialColors.seeded(seed, dark = false)
-        assertEquals(Rgba(255, 255, 255, 255), m.surfaceContainerLowest)
-        val p = Palette.materialLight(m)
-        assertEquals(m.surfaceContainerLowest, p.paper)
-        assertTrue(luminance(p.paper) > luminance(p.menuBg))
-        assertTrue(luminance(p.menuBg) > luminance(p.panel))
-        assertTrue(luminance(p.panel) > luminance(p.bg))
-        assertTrue(luminance(p.bg) > luminance(p.surface))
-        assertTrue(luminance(p.surface) > luminance(p.surfaceHi))
-        assertTrue(luminance(p.text) < 0.3)
-        // The backstage background must sit visibly below white paper, not wash out.
-        assertTrue(luminance(p.menuBg) < 0.95)
+    @Test fun seededLightIsWhiteChromeOverAGreyDesk() {
+        val white = Rgba(255, 255, 255, 255)
+        for (surfaceSeed in listOf(null, Rgba(122, 92, 255), Rgba(205, 169, 86))) {
+            val p = Palette.materialLight(MaterialColors.seeded(seed, dark = false, surfaceSeed = surfaceSeed))
+            for (c in listOf(p.paper, p.panel, p.menuBg, p.surface)) assertEquals(white, c)
+            assertTrue(luminance(p.bg) < 0.95)
+            assertTrue(luminance(p.surfaceHi) < luminance(p.menuBg))
+            for (c in listOf(p.bg, p.surfaceHi, p.border, p.paperBorder, p.text, p.textDim)) {
+                assertEquals(c.r, c.g)
+                assertEquals(c.g, c.b)
+            }
+            assertTrue(luminance(p.text) < 0.3)
+            assertTrue(luminance(p.bg) - luminance(p.border) > 0.1)
+        }
+    }
+
+    @Test fun lightSelectionsAreSolidAccentWhileDarkKeepsItsContainers() {
+        val light = Palette.materialLight(MaterialColors.seeded(seed, dark = false))
+        assertEquals(light.accent, light.selectionBackground)
+        assertEquals(light.onAccent, light.selectionForeground)
+        val scheme = light.composeColorScheme()
+        assertEquals(light.accent.toComposeColor(), scheme.primaryContainer)
+        assertEquals(light.surfaceHi.toComposeColor(), scheme.secondaryContainer)
+        val m = MaterialColors.seeded(seed, dark = true)
+        for (dark in listOf(Palette.materialDark(m), Palette.materialOled(m))) {
+            assertEquals(m.primaryContainer, dark.selectionBackground)
+            assertEquals(m.onPrimaryContainer, dark.selectionForeground)
+            assertEquals(dark.surfaceHi.toComposeColor(), dark.composeColorScheme().secondaryContainer)
+        }
     }
 
     @Test fun seededDarkSurfacesStayDarkWithPastelPrimary() {

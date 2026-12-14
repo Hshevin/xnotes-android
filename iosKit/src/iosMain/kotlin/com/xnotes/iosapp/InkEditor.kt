@@ -99,7 +99,6 @@ internal class InkEditor(
         revision++
     }
     var canLeaveProtected by mutableStateOf(false); private set
-    /** A write is running off the main thread; editing carries on and the next save waits for it. */
     var saving by mutableStateOf(false); private set
     private var writingRevision = 0
     var onSaved: (() -> Unit)? = null

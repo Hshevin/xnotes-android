@@ -50,8 +50,25 @@ class KeptPreferencesTest {
     }
 
     @Test
+    fun oldCanvasOrderMigratesWithoutChangingCustomBars() = try {
+        val old = listOf(
+            listOf("+pen", "+highlighter", "+eraser"),
+            listOf("+pan", "+select", "+lasso"),
+            listOf("+wand", "+tape", "+shape", "+map", "+text", "+ruler", "+screenshot", "+ai"),
+            listOf("+image"), listOf("+colors"), listOf("+undo", "+redo"),
+        )
+        defaults.setObject(old, "toolbar.canvas")
+        assertEquals(IosPreferencesState.CANVAS_BAR_DEFAULT, load().canvasToolbar)
+        defaults.setObject(old.reversed(), "toolbar.canvas")
+        assertEquals(ToolbarItem.UNDO, load().canvasToolbar.sections.first().entries.first().item)
+    } finally {
+        defaults.removePersistentDomainForName(suite)
+    }
+
+    @Test
     fun barsHoldOnlyWhatThisAppDraws() {
         val prefs = load()
+        assertTrue(ToolbarItem.SEARCH !in IosPreferencesState.NOTE_BAR)
         assertEquals(IosPreferencesState.NOTE_BAR, prefs.noteToolbar.sections.flatMap { it.entries }.map { it.item }.toSet())
         assertEquals(IosPreferencesState.CANVAS_BAR, prefs.canvasToolbar.sections.flatMap { it.entries }.map { it.item }.toSet())
         assertTrue(ToolbarItem.MAP !in IosPreferencesState.NOTE_BAR && ToolbarItem.MARKUP !in IosPreferencesState.CANVAS_BAR)

@@ -39,7 +39,6 @@ data class TrashItem(
 
 private val libraryLock = CoreLock()
 
-/** Local file operations for one Documents tree. Call on an IO thread. Batch results keep input order. */
 class Library(
     private val fs: FileSystem,
     private val root: Path,
@@ -185,7 +184,6 @@ class Library(
         return dest
     }
 
-    /** Recovery records carry a source stamp and may be held by an existing session with that exact path. */
     private fun moveUnlessProtected(from: Path, to: Path) = store.withRecoveryIndex { recoveries ->
         if (protectedByRecovery(listOf(from, to), recoveries)) refuse(LibraryFailure.PENDING_RECOVERY)
         files.moveNew(from, to)
@@ -300,7 +298,6 @@ class Library(
     }
 }
 
-/** Directory listing needs only the local colour file; it never opens the bundles or the recovery store. */
 internal fun listingColors(fs: FileSystem, dir: Path): Map<String, Rgba> = libraryLock.locked {
     try { LibraryFiles(fs, dir).colors(dir) } catch (_: Exception) { emptyMap() }
 }

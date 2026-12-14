@@ -14,7 +14,6 @@ import java.io.File
 import java.util.zip.ZipFile
 import kotlinx.coroutines.ensureActive
 
-/** On-demand, IO-only registration. Never walks storage on startup or a drawing callback. */
 class NotebookStorage internal constructor(private val context:Context,
                                           private val targetOverride:((String)->Target)?=null) {
     internal interface Target {
@@ -24,27 +23,64 @@ class NotebookStorage internal constructor(private val context:Context,
     val registry = DocumentRegistry(context)
     internal val pdfResources by lazy {PdfResources(context,registry)}
     private val lock = Any()
-    private data class Metadata(val identity: BundleIdentity?, val anchored: Boolean, val embeddedPdf: Boolean)
+    internal class TabVersion(val identity: BundleIdentity, private val directory: com.xnotes.format.ZipTail.Directory,
+                              private val stat: android.system.StructStat) {
+        fun matches(other: TabVersion): Boolean = identity == other.identity &&
+            stat.st_dev == other.stat.st_dev && stat.st_ino == other.stat.st_ino && stat.st_size == other.stat.st_size &&
+            stat.st_mtim == other.stat.st_mtim && stat.st_ctim == other.stat.st_ctim && directory.sameAs(other.directory)
+
+        fun fitsCache(setting: Int): Boolean {
+            val runtime = Runtime.getRuntime()
+            val available = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory()
+            return directory.entries.sumOf { it.size } <= TabCacheBudget.limitBytes(setting, runtime.maxMemory(), available)
+        }
+    }
+
+    private data class Metadata(val identity: BundleIdentity?, val anchored: Boolean, val embeddedPdf: Boolean,
+                                val version: TabVersion? = null)
+
+    private fun version(input: java.io.FileInputStream, identity: BundleIdentity,
+                        directory: com.xnotes.format.ZipTail.Directory): TabVersion? {
+        val stat = android.system.Os.fstat(input.fd)
+        return if (android.system.OsConstants.S_ISREG(stat.st_mode)) TabVersion(identity, directory, stat) else null
+    }
+
+    private fun directory(input: java.io.FileInputStream, captureVersion: Boolean, checkActive: () -> Unit): Metadata? {
+        val channel = input.channel
+        val dir = com.xnotes.format.ZipTail.read(channel, allowComment = true) ?: return null
+        val entry = dir.entries.singleOrNull { it.name == BundleIdentity.ENTRY }
+        require(entry != null || dir.entries.none { it.name == BundleIdentity.ENTRY })
+        val identity = entry?.let { requireNotNull(com.xnotes.format.ZipTail.readEntry(channel, it, BundleIdentity::read)) }
+        checkActive()
+        val embedded = dir.entries.any { it.name == com.xnotes.format.BundlePdf.ENTRY }
+        val version = if (captureVersion && identity != null && !embedded) runCatching {
+            version(input, identity, dir)
+        }.getOrNull() else null
+        return Metadata(identity, dir.entries.any { it.name == com.xnotes.format.AnchorMetadata.ENTRY }, embedded, version)
+    }
+
+    internal fun <T> readTab(uri: String, tabCacheMb: Int = 0, read: (TabVersion, java.io.InputStream) -> T?): T? {
+        if (targetOverride != null) return null
+        val stream = localSource(uri)?.inputStream() ?: ParcelFileDescriptor.AutoCloseInputStream(
+            context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") ?: return null)
+        return stream.use {
+            val stamp = directory(it, true) {}?.version ?: return null
+            if (!stamp.fitsCache(tabCacheMb)) return null
+            it.channel.position(0)
+            read(stamp, it)
+        }
+    }
+
     private fun localSource(uri: String): File? {
         val parsed = Uri.parse(uri)
         return if (parsed.scheme == "file") parsed.path?.let(::File) else ownedFile(uri)
     }
 
-    /** Reading identity alone may stop at the first marker on a pipe. */
     fun identity(uri: String, checkActive: () -> Unit = {}): BundleIdentity? =
         metadata(uri, true, checkActive).identity
 
-    private fun metadata(uri: String, identityOnly: Boolean, checkActive: () -> Unit): Metadata {
+    private fun metadata(uri: String, identityOnly: Boolean, checkActive: () -> Unit, captureVersion: Boolean = false): Metadata {
         checkActive()
-        fun directory(channel: java.nio.channels.FileChannel): Metadata? {
-            val dir = com.xnotes.format.ZipTail.read(channel, allowComment = true) ?: return null
-            val entry = dir.entries.singleOrNull { it.name == BundleIdentity.ENTRY }
-            require(entry != null || dir.entries.none { it.name == BundleIdentity.ENTRY })
-            val identity = entry?.let { requireNotNull(com.xnotes.format.ZipTail.readEntry(channel, it, BundleIdentity::read)) }
-            checkActive()
-            return Metadata(identity, dir.entries.any { it.name == com.xnotes.format.AnchorMetadata.ENTRY },
-                dir.entries.any { it.name == com.xnotes.format.BundlePdf.ENTRY })
-        }
         fun standardDirectory(file: File) = ZipFile(file).use { zip ->
             val identity = zip.getEntry(BundleIdentity.ENTRY)?.let { zip.getInputStream(it).use(BundleIdentity::read) }
             Metadata(identity, zip.getEntry(com.xnotes.format.AnchorMetadata.ENTRY) != null,
@@ -52,13 +88,13 @@ class NotebookStorage internal constructor(private val context:Context,
         }
         if (targetOverride == null) {
             localSource(uri)?.let { file ->
-                file.inputStream().use { directory(it.channel)?.let { info -> return info } }
+                file.inputStream().use { directory(it, captureVersion, checkActive)?.let { info -> return info } }
                 return standardDirectory(file)
             }
             val descriptor = try { context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") }
                 catch (_: UnsupportedOperationException) { null }
             if (descriptor != null) ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                if (descriptor.statSize >= 0) return directory(input.channel) ?: try {
+                if (descriptor.statSize >= 0) return directory(input, captureVersion, checkActive) ?: try {
                     standardDirectory(descriptor.zipFilePath())
                 } catch (_: SecurityException) {
                     input.channel.position(0)
@@ -93,7 +129,6 @@ class NotebookStorage internal constructor(private val context:Context,
         }
         return Metadata(id, anchored, pdf)
     }
-    /** Native bundle publication and recovery must never replace an original PDF. */
     private fun checkBundleName(name: String?) {
         if (name?.endsWith(".pdf", ignoreCase = true) == true)
             error(StorageText.t(StorageMsg.NATIVE_CREATION_TARGET_INVALID))
@@ -110,9 +145,14 @@ class NotebookStorage internal constructor(private val context:Context,
         }
     }
 
-    fun ensure(uri: String, name: String, kind: String,checkActive:()->Unit={}): BundleIdentity = synchronized(lock) {
+    fun ensure(uri: String, name: String, kind: String,checkActive:()->Unit={}): BundleIdentity =
+        ensureForOpen(uri, name, kind, null, checkActive)
+
+    internal fun ensureForOpen(uri: String, name: String, kind: String, version: ((TabVersion?) -> Unit)?,
+                               checkActive: () -> Unit): BundleIdentity = synchronized(lock) {
         checkActive()
-        val info = metadata(uri, false, checkActive)
+        val info = metadata(uri, false, checkActive, version != null)
+        version?.invoke(info.version)
         val existing = info.identity
         registry.expectationAt(uri)?.let { if (it.documentId != existing?.documentId) throw ReferenceContractViolation(StorageMsg.REFERENCE_IDENTITY_MISMATCH) }
         if (existing != null && !info.anchored && registry.expectationForId(existing.documentId).requiresPages)
@@ -126,7 +166,6 @@ class NotebookStorage internal constructor(private val context:Context,
         identity.pdfResource?.let { id -> if(registry.resource(id)!=null) pdfResources.pin("note:${identity.documentId}",pdfResources.references("note:${identity.documentId}")+id) }
         identity
     }
-    /** Pin a verified immutable original before removing its embedded copy. Never re-encode ink. */
     private fun compactPdf(uri: String, identity: BundleIdentity): BundleIdentity {
         val resources = pdfResources
         if (identity.externalPdf) {
@@ -185,7 +224,6 @@ class NotebookStorage internal constructor(private val context:Context,
         } finally { if (local == null) source.delete() }
     }
 
-    /** Consume the completed local candidate or stream it through the provider exactly once. */
     fun writeBundle(uri: String, source: File) {
         val local = ownedFile(uri)
         if (local == null || targetOverride != null) {
@@ -236,7 +274,6 @@ class NotebookStorage internal constructor(private val context:Context,
             } finally { staged.file.delete() }
         } finally { source.delete() }
     }
-    /** Call only on a newly created copy, never the original. */
     fun assignCopy(uri: String) = synchronized(lock) {
         val identity=migrate(uri, copy = true)
         val name=context.contentResolver.query(Uri.parse(uri),arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else "" }.orEmpty()
@@ -244,7 +281,6 @@ class NotebookStorage internal constructor(private val context:Context,
         identity.pdfResource?.let { id -> if(registry.resource(id)!=null) pdfResources.pin("note:${identity.documentId}",setOf(id)) }
         identity
     }
-    /** Explicit user-triggered rediscovery, only inside granted workspace trees, with a bounded scan. */
     suspend fun rediscover(id: String, roots: List<String>): String? {
         require(id.isNotBlank()) { StorageText.t(StorageMsg.SPLIT_MISSING_DOCUMENT_ID) }
         val matches=linkedSetOf<String>()
@@ -302,6 +338,5 @@ class NotebookStorage internal constructor(private val context:Context,
     }
 }
 
-/** ZipFile needs a path to use its ZIP64 central directory reader. Keep the descriptor open. */
 internal fun ParcelFileDescriptor.zipFilePath(): File =
     File(if (File("/proc/self/fd").isDirectory) "/proc/self/fd" else "/dev/fd", fd.toString())

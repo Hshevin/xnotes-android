@@ -25,7 +25,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import com.xnotes.core.tools.forDocumentControls
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -68,6 +67,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,6 +80,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -112,9 +113,12 @@ import com.xnotes.R
 import com.xnotes.canvas.StylusButtonLatch
 import com.xnotes.ui.DialogButton
 import com.xnotes.ui.Editor
+import com.xnotes.ui.PendingImport
+import com.xnotes.ui.ImportFormat
 import com.xnotes.ui.Toolbar
 import com.xnotes.ui.ReadingIslands
 import com.xnotes.ui.ToolbarAround
+import com.xnotes.ui.ZoomPill
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.XnotesTheme
@@ -125,13 +129,10 @@ import kotlinx.coroutines.launch
 import com.xnotes.ui.theme.Space
 import com.xnotes.ui.theme.TextSize
 
-/** How long the maths waits for the font bytes it measures with before going without. */
+private const val MIN_LOADER_MS = 600L
+
 private const val MATH_FONT_WAIT_MS = 1500L
 
-
-/** Whether the display has a camera cutout (notch/hole-punch). False below API 29, which has no
- *  cutout API; such devices fall back to fullscreen by default. Also false for a context with no
- *  display of its own, which cannot answer the question. */
 internal fun deviceHasDisplayCutout(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     val display = runCatching {
@@ -142,7 +143,6 @@ internal fun deviceHasDisplayCutout(context: Context): Boolean {
     return display?.cutout != null
 }
 
-/** The whole screen's shorter side in dp, the same in any orientation, window or split; 0 if unknown. */
 internal fun deviceShortSideDp(context: Context): Double {
     val metrics = runCatching {
         DisplayMetrics().also {
@@ -153,14 +153,12 @@ internal fun deviceShortSideDp(context: Context): Double {
     return minOf(metrics.widthPixels, metrics.heightPixels) / metrics.density.toDouble()
 }
 
-/** The standard touch action an old One UI S-Pen-button code stands in for, or -1 for anything else. */
 private fun standardPenAction(action: Int): Int = when (action) {
     211 -> MotionEvent.ACTION_DOWN
     212 -> MotionEvent.ACTION_UP
     213 -> MotionEvent.ACTION_MOVE
     else -> -1
 }
-
 
 class EditorActivity : ComponentActivity() {
 
@@ -173,7 +171,6 @@ class EditorActivity : ComponentActivity() {
     private data class NativeKeyOwner(val receiver:Editor,val token:Any,val legacy:Boolean)
     private val nativeKeyOwners = mutableMapOf<NativeKey, NativeKeyOwner>()
 
-    /** Captured before pair commit; only this preparation's real input owners may hand off. */
     internal fun prepareNativeKeyHandoffs(handoffs:List<Pair<Editor,Editor>>):()->Unit {
         data class Transfer(val from:Editor,val fromToken:Any,val to:Editor,val toToken:Any)
         val transfers=handoffs.map {(from,to)->Transfer(from,from.penInputOwnerToken,to,to.penInputOwnerToken)}
@@ -201,8 +198,8 @@ class EditorActivity : ComponentActivity() {
     }
     internal val documentEditor:Editor? get()=editor
     internal val presentationBootstrap by lazy { androidx.lifecycle.ViewModelProvider(this)[com.xnotes.ui.ColdPresentationBootstrap::class.java] }
-    // A PDF or markdown file handed to us by another app ("Open with" / Share); consumed once the editor is ready.
-    private var pendingImport by mutableStateOf<Uri?>(null)
+    // A PDF, DOCX or markdown file handed to us by another app ("Open with" / Share); consumed once the editor is ready.
+    private var pendingImport by mutableStateOf<Pair<Uri, String?>?>(null)
     // Whether the editor has composed; the first frame, and with it the system splash, waits for it.
     private var launched = false
 
@@ -241,10 +238,18 @@ class EditorActivity : ComponentActivity() {
                 if(documentPresentation===presentation) documentPresentation=null
             }}
             LaunchedEffect(ed.fullscreen) { applyFullscreen(ed.fullscreen) }
+            LaunchedEffect(ed.palette.desk, ed.palette.isDark) { tintSystemBars(ed.palette.desk.toComposeColor().toArgb(), light = !ed.palette.isDark) }
             var ready by remember { mutableStateOf(false) }
+            // The Classic icon launches on its glitch loader instead of holding the system splash.
+            val glitch = remember { com.xnotes.platform.AppIcons.shows(context, com.xnotes.platform.AppIcon.CLASSIC) }
+            if (glitch) SideEffect { launched = true }
             LaunchedEffect(Unit) {
-                // Heavy load off-thread; the system splash stays up meanwhile.
+                val start = android.os.SystemClock.uptimeMillis()
+                ed.tabs.restore() // the tabs come back by name; the panes reopen what they showed as before
+                // Heavy load off-thread; the system splash or the loader stays up meanwhile.
                 if(pendingImport!=null) presentation.retireIntent() else presentation.bootstrap()
+                val elapsed = android.os.SystemClock.uptimeMillis() - start
+                if (glitch && elapsed < MIN_LOADER_MS) delay(MIN_LOADER_MS - elapsed)
                 ready = true
                 ed.prewarmBackstage() // warm recents/explorer caches so the first backstage open is instant
             }
@@ -260,6 +265,15 @@ class EditorActivity : ComponentActivity() {
                                 onImportConsumed = { pendingImport = null },
                             )
                             SideEffect { launched = true }
+                        }
+                        if (glitch) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !ready,
+                                enter = androidx.compose.animation.EnterTransition.None,
+                                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(280)),
+                            ) {
+                                com.xnotes.ui.XnotesLoader()
+                            }
                         }
                         com.xnotes.ui.EyedropperOverlay()
                     }
@@ -330,6 +344,12 @@ class EditorActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_DOWN) rememberNativeKey(key,receiver)
             return true
         }
+        // Ctrl+Shift+T brings back the tab closed last, wherever the keyboard is.
+        val tabs = editor?.tabs
+        if (tabs != null && tabs.enabled && event.keyCode == KeyEvent.KEYCODE_T && event.isCtrlPressed && event.isShiftPressed) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) tabs.reopenClosed()
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -379,8 +399,8 @@ class EditorActivity : ComponentActivity() {
         importUri(intent)?.let { documentPresentation?.retireIntent();pendingImport = it }
     }
 
-    // The PDF or markdown uri carried by an inbound VIEW ("Open with") or SEND ("Share") intent, else null.
-    private fun importUri(intent: Intent?): Uri? = when (intent?.action) {
+    // The document URI and declared type carried by an inbound VIEW ("Open with") or SEND ("Share") intent, else null.
+    private fun importUri(intent: Intent?): Pair<Uri, String?>? = when (intent?.action) {
         // Only the import filters take VIEW, but a task started by another build's filters keeps its intent.
         Intent.ACTION_VIEW -> intent.data?.takeIf { (intent.type ?: runCatching { contentResolver.getType(it) }.getOrNull()) in IMPORT_TYPES }
         Intent.ACTION_SEND ->
@@ -388,7 +408,7 @@ class EditorActivity : ComponentActivity() {
                 IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else null
         else -> null
-    }
+    }?.let { it to intent?.type }
 
     // uiMode is in configChanges, so a system dark/light flip lands here instead of recreating us.
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -428,8 +448,20 @@ class EditorActivity : ComponentActivity() {
         // The canvas keeps its rendered pages, so PDFium's pages and glyph caches and the decoded
         // images can go while the UI is hidden; they load again when something new is drawn.
         if (level >= TRIM_MEMORY_UI_HIDDEN || level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+            editor?.retainCachedTabs(emptySet())
             com.xnotes.platform.PdfiumDocument.trimAll()
             com.xnotes.platform.ImageDecoder.trim()
+        }
+    }
+
+    private fun tintSystemBars(color: Int, light: Boolean) {
+        @Suppress("DEPRECATION")
+        window.statusBarColor = color
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = color
+        WindowInsetsControllerCompat(window, window.decorView).run {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
         }
     }
 
@@ -450,7 +482,7 @@ private fun EditorScreen(
     editor: Editor,
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
-    importUri: Uri? = null,
+    importUri: Pair<Uri, String?>? = null,
     onImportConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -519,12 +551,12 @@ private fun EditorScreen(
         }
         coldPresentation?.onRestored=restoredPresentation
         onDispose {
+            editor.retainCachedTabs(emptySet())
             if(editor.onPresentationIntent===presentationIntent) editor.onPresentationIntent=null
             if(coldPresentation?.onRestored===restoredPresentation) coldPresentation.onRestored=null
         }
     }
     LaunchedEffect(documentsNow) { if (mainMenu && parkedDocuments!=null && parkedDocuments != documentsNow) mainMenu = false }
-
 
     // A finished PDF render awaiting a SAF "Save as" destination (open-note / file / pages export).
     var pendingExportTemp by remember { mutableStateOf<java.io.File?>(null) }
@@ -586,7 +618,7 @@ private fun EditorScreen(
         }
     }
 
-    // "Import PDF" takes one file or many. One keeps the old flow: remember the pick and show the name
+    // "Import PDF or DOCX" takes one file or many. One keeps the old flow: remember the pick and show the name
     // dialog at once, with the (possibly large) copy happening at Save under the "Importing PDF…" loader.
     // Many skips naming altogether (each note takes its source file's name) and the explorer imports
     // them one at a time, so the picked list never becomes a list of open PDFs.
@@ -595,11 +627,11 @@ private fun EditorScreen(
         val destination = importPdfPane ?: editor
         val embedded = importPdfPane != null
         importPdfPane = null
-        fun stemOf(u: android.net.Uri) = com.xnotes.core.util.Paths.stem(displayNameOf(resolver, u) ?: "Document")
-        when {
-            uris.isEmpty() -> Unit
-            uris.size == 1 -> destination.requestImport(stemOf(uris[0]), uris[0].toString())
-            else -> destination.requestImports(uris.map { com.xnotes.ui.PendingImport(stemOf(it), it.toString()) })
+        val picks = uris.map { pickedImport(resolver, it) }
+        when (picks.size) {
+            0 -> Unit
+            1 -> destination.requestImport(picks.single())
+            else -> destination.requestImports(picks)
         }
         if (uris.isNotEmpty() && !embedded) {
             backstageView = com.xnotes.ui.BackstageView.HOME
@@ -808,7 +840,6 @@ private fun EditorScreen(
         }
     }
 
-    /** Open the "Save as" picker for [target], remembering which pane its result belongs to. */
     fun requestSaveAs(target:Editor,afterSave:(()->Unit)?,onStopped:(NativeActionStop)->Unit,stillCurrent:()->Boolean) {
         if(createPicker.busy) {editor.message=context.getString(R.string.native_save_picker_busy);onStopped(NativeActionStop.FAILED);return}
         val capture=NativeSavePickerCapture(target)
@@ -859,11 +890,10 @@ private fun EditorScreen(
             else->action()
         }
     }
-    fun guarded(target:Editor=editor.active,onDiscard:(Editor.OpenDiscard)->Unit={},action:()->Unit)=
-        guardOne(target,onDiscard,{},null,{true},action)
+    fun guarded(target:Editor=editor.active,onDiscard:(Editor.OpenDiscard)->Unit={},onStopped:(NativeActionStop)->Unit={},action:()->Unit)=
+        guardOne(target,onDiscard,onStopped,null,{true},action)
 
-    /** Run [action] once every open pane has settled its unsaved changes, prompting one at a time. */
-    fun guardedAll(action: (Set<Editor.OpenDiscard>) -> Unit) {
+    fun guardedAll(onStopped: (NativeActionStop) -> Unit = {}, action: (Set<Editor.OpenDiscard>) -> Unit) {
         editor.openPanes.filter { !it.canvasOpen }.forEach { it.commitText(); it.flowText.endSession() }
         val panes = editor.openPanes.map { it.documentOwner }.distinct()
         // This set is local to one guard sequence. Only an actual Discard button click adds an
@@ -871,12 +901,11 @@ private fun EditorScreen(
         val explicitlyDiscarded = mutableSetOf<Editor.OpenDiscard>()
         fun step(i: Int) {
             if (i >= panes.size) action(explicitlyDiscarded.toSet())
-            else guarded(panes[i], onDiscard = { explicitlyDiscarded.add(it) }) { step(i + 1) }
+            else guarded(panes[i], onDiscard = { explicitlyDiscarded.add(it) }, onStopped = onStopped) { step(i + 1) }
         }
         step(0)
     }
 
-    /** Pair preparation calls this only after both first reads, and excludes retained owners. */
     suspend fun guardPairOwners(owners:List<Editor>,tag:Any,current:()->Boolean):Set<Editor.OpenDiscard>? =
         kotlinx.coroutines.suspendCancellableCoroutine {waiter->
             val discards=mutableSetOf<Editor.OpenDiscard>()
@@ -1018,18 +1047,10 @@ private fun EditorScreen(
         }
     }
 
-    /**
-     * The kind of the stored document at [uriStr], read from its file name, falling back to a note
-     * for anything unrecognizable. Every place that has to name a copy of that file goes through
-     * here: spelling an extension at the call site is how an `.xcanvas` ended up shared as `.xnote`.
-     */
     fun kindOf(uriStr: String): com.xnotes.core.util.DocumentKind =
         com.xnotes.core.util.DocumentKind.ofName(displayNameOf(resolver, Uri.parse(uriStr)).orEmpty())
             ?: com.xnotes.core.util.DocumentKind.NOTE
 
-    /** Read the file at [uriStr] into [target]. The extension picks the surface: the two document
-     *  types share the explorer but not much else. Reads off-thread behind the "Opening note…"
-     *  spinner so a big embedded PDF doesn't freeze the UI. */
     suspend fun openInto(requested: Editor, uriStr: String): Editor? {
         if (com.xnotes.core.util.DocumentKind.ofName(displayNameOf(resolver, Uri.parse(uriStr)).orEmpty()) == com.xnotes.core.util.DocumentKind.MIND_MAP) {
             editor.message = resources.getString(R.string.legacy_map_unsupported)
@@ -1043,12 +1064,6 @@ private fun EditorScreen(
         // exchange visual slots so the requested pane still opens the new file in place.
         val target = if (requested.isSharedView && requested.documentOwner === requested)
             requested.sibling ?: requested else requested
-        // A canvas never shares the screen: refuse it while the other pane holds a document or its home.
-        val paired = target.sibling?.takeIf { it.noteOpen || it.pane in paneHomes }
-        if (paired != null && (paired.canvasOpen || kindOf(uriStr) == com.xnotes.core.util.DocumentKind.CANVAS)) {
-            editor.message = context.getString(R.string.split_canvas_unsupported)
-            return null
-        }
         if (target.noteOpen && target.visibleDocumentUri != null && !target.flushSplitDocument()) return null
         if (!target.saveCanvasBeforeReplacement()) return null
         val retainedPosition = if (target !== requested) target.readingPosition() else null
@@ -1121,9 +1136,20 @@ private fun EditorScreen(
             // path when a file is picked; only closing this browser removes the pane itself.
             showPaneHome(pane,onShown=onClosed)
         } else {
-            val close = { editor.closePane(pane);homeFocus = paneHomes.keys.firstOrNull() }
+            val close = { editor.closePane(pane);homeFocus = paneHomes.keys.firstOrNull();onClosed() }
             if (pane.isSharedView) close() else guarded(pane) { close() }
         }
+    }
+
+    fun closeTabPane(pane: Editor, onStopped: (NativeActionStop) -> Unit = {}) {
+        if (editor.openPanes.any { it.stylusInContact }) { onStopped(NativeActionStop.CHANGED); return }
+        val close = { editor.closePane(pane); homeFocus = paneHomes.keys.firstOrNull() }
+        if (pane.isSharedView) close() else guarded(pane, onStopped = onStopped) { close() }
+    }
+
+    fun exitSplit(pane: Editor) {
+        val target = editor.splitExitTarget(pane, paneHomes.keys) ?: return
+        if (target.pane in paneHomes) closePaneHome(target) else closeTabPane(target)
     }
 
     fun openNativeSplit(operation:Any=Any(),capturedHost:(()->Boolean)?=null,prepare:suspend (()->Boolean,
@@ -1184,6 +1210,8 @@ private fun EditorScreen(
             }
         }
     }
+    val tabBar = remember { com.xnotes.ui.TabBarState() }
+
     fun openTreeFile(uriStr: String, explicitlyDiscarded: Set<Editor.OpenDiscard> = emptySet()) {
         if(kindOf(uriStr)==com.xnotes.core.util.DocumentKind.SPLIT) {openArrangement(uriStr);return}
         val hostCurrent=captureNativeHost()
@@ -1196,19 +1224,29 @@ private fun EditorScreen(
         }
     }
 
-    /** Open two picked files together, one per pane, and start the split focused on the first. */
+    fun openPairOneByOne(firstUri: String, secondUri: String) {
+        if (editor.openPanes.any { it.stylusInContact }) return
+        guardedAll {
+            scope.launch {
+                val first = openInto(editor, firstUri) ?: return@launch
+                val second = openInto(editor.secondaryPane(), secondUri) ?: return@launch
+                editor.splitReversed = first.pane == com.xnotes.ui.Pane.SECONDARY
+                editor.splitRatio = 0.5f
+                paneHomes = emptyMap(); paneHomeViews = emptyMap(); homeFocus = null; mainMenu = false
+                editor.focusPane(second.pane)
+            }
+        }
+    }
+
     fun openSplit(firstUri: String, secondUri: String,firstName:String?=null,secondName:String?=null) {
         val names=listOf(firstName ?: displayNameOf(resolver,Uri.parse(firstUri)),
             secondName ?: displayNameOf(resolver,Uri.parse(secondUri)))
         val kinds=names.map {com.xnotes.core.util.DocumentKind.ofName(it.orEmpty())}
-        if (com.xnotes.core.util.DocumentKind.CANVAS in kinds) {
-            editor.message = context.getString(R.string.split_canvas_unsupported)
-            return
-        }
-        if (kinds.any { it != com.xnotes.core.util.DocumentKind.NOTE }) {
+        if (kinds.any { it != com.xnotes.core.util.DocumentKind.NOTE && it != com.xnotes.core.util.DocumentKind.CANVAS }) {
             editor.message = resources.getString(if (com.xnotes.core.util.DocumentKind.MIND_MAP in kinds) R.string.legacy_map_unsupported else R.string.native_split_open_failed)
             return
         }
+        if (com.xnotes.core.util.DocumentKind.CANVAS in kinds) { openPairOneByOne(firstUri, secondUri); return }
         val layout=com.xnotes.ui.NativeSplitOpenLayout(sideBySide=editor.splitSideBySide)
         openNativeSplit {valid,guard->
             editor.prepareNativePairOpen(com.xnotes.ui.NativeSplitSource(firstUri,names[0]),
@@ -1237,7 +1275,6 @@ private fun EditorScreen(
         if (!launched) editor.message = context.getString(R.string.native_save_picker_busy)
     }
 
-    /** What the export dialog counts for the stored document at [uriStr]: a note's pages, a canvas's items. */
     fun countingOf(uriStr: String): String = ExportProgress.countingFor(kindOf(uriStr))
 
     // Render a PDF off the main thread into a temp file behind a cancellable progress dialog;
@@ -1443,20 +1480,17 @@ private fun EditorScreen(
         }
     }
 
-    // A PDF or markdown file opened from another app ("Open with"/Share): set up a pending import
-    // and land on the backstage so its name dialog appears, exactly like the in-app "Import PDF"
+    // A PDF, DOCX or markdown file opened from another app ("Open with"/Share): set up a pending import
+    // and land on the backstage so its name dialog appears, exactly like the in-app "Import PDF or DOCX"
     // button. With no folder chosen yet, fall back to App storage so the explorer renders and the
     // note autosaves. A markdown file becomes a new note whose text it is.
     LaunchedEffect(importUri) {
-        val src = importUri ?: return@LaunchedEffect
-        onImportConsumed() // consume once; the body has no suspend point so it runs to completion
-        val name = displayNameOf(resolver, src)
-        val markdown = runCatching { resolver.getType(src) }.getOrNull() in MARKDOWN_TYPES ||
-            name?.substringAfterLast('.', "")?.lowercase() in MARKDOWN_EXTENSIONS
-        val stem = com.xnotes.core.util.Paths.stem(name ?: "Document")
+        val (src, type) = importUri ?: return@LaunchedEffect
+        onImportConsumed()
+        val pick = pickedImport(resolver, src, type)
         guardedAll { discarded ->
             if (editor.browseRoot == null) editor.useInternalStorage()
-            editor.requestImport(stem, src.toString(), markdown)
+            editor.requestImport(pick)
             backstageView = com.xnotes.ui.BackstageView.HOME
             editor.goHomeAll(discarded)
         }
@@ -1485,6 +1519,13 @@ private fun EditorScreen(
         }}},
         contentWindowInsets = contentInsets,
     ) { inner ->
+        // Preferences reach these from Home and from the tray's sheet over a note.
+        val importCodeTheme = { importCodeThemeLauncher.launch(arrayOf("*/*")) }
+        val importFont = { importFontLauncher.launch(arrayOf("*/*")) }
+        val backup = { export: Boolean ->
+            if (export) exportSettingsLauncher.launch("xnotes-settings-${java.time.LocalDate.now()}.zip")
+            else importSettingsLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+        }
         Box(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
             // BASE LAYER: backstage is the root of the stack — always present underneath.
             val home: @Composable (Editor?) -> Unit = { target ->
@@ -1507,7 +1548,7 @@ private fun EditorScreen(
                     if (export) exportSettingsLauncher.launch("xnotes-settings-${java.time.LocalDate.now()}.zip")
                     else importSettingsLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                 },
-                onImportPdf = { importPdfPane = target; importPdfLauncher.launch(arrayOf("application/pdf")) },
+                onImportPdf = { importPdfPane = target; importPdfLauncher.launch(arrayOf("application/pdf", DOCX_TYPE)) },
                 onOpenFile = { uri ->
                     val kind=kindOf(uri)
                     if(kind==com.xnotes.core.util.DocumentKind.SPLIT) openArrangement(uri)
@@ -1553,9 +1594,9 @@ private fun EditorScreen(
                 },
                 onShareFiles = { uris -> shareFiles(uris) },
                 onOpenBeside = { uri ->
-                    editor.currentUri?.takeIf {
-                        target == null && !editor.canvasOpen && !editor.isSameDocument(it, uri) &&
-                            kindOf(uri) == com.xnotes.core.util.DocumentKind.NOTE
+                    editor.visibleDocumentUri?.takeIf {
+                        target == null && !editor.isSameDocument(it, uri) &&
+                            kindOf(uri).let { k -> k == com.xnotes.core.util.DocumentKind.NOTE || k == com.xnotes.core.util.DocumentKind.CANVAS }
                     }?.let { first -> {
                         openSplit(first, uri)
                     } }
@@ -1585,7 +1626,7 @@ private fun EditorScreen(
                 BackHandler(enabled = focused.editingField != null) { focused.commitText() }
                 // A live flow caret session ends first (flushing its typing burst).
                 BackHandler(enabled = focused.flowEditingActive) { focused.flowText.endSession() }
-                // Otherwise Back closes that pane (guarded for unsaved edits); the other one stays.
+                // Otherwise Back closes that pane (guarded for unsaved edits); the other one stays, and so do the tabs.
                 BackHandler(enabled = focused.editingField == null && !focused.flowEditingActive) {
                     closeEditorPane(focused)
                 }
@@ -1618,21 +1659,15 @@ private fun EditorScreen(
                         }
                     }
                 },
-                onSaveSplit = {
-                    if (paneHomes.isNotEmpty() || editor.openPanes.any { it.visibleDocumentUri == null }) editor.message = resources.getString(R.string.split_save_files_first)
-                    else scope.launch { editor.saveCurrentSplit() }
-                },
                 onOpenBackstage = { pane ->
                     closeEditorPane(pane)
                 },
                 onClosePane = { pane ->
-                    closeEditorPane(pane)
+                    if (editor.tabs.enabled) editor.tabs.closePane(pane) else closeEditorPane(pane)
                 },
-                onPickDocument = { pane ->
-                    showPaneHome(pane) {if(editor.browseRoot==null) editor.useInternalStorage()}
-                },
+                onExitSplit = ::exitSplit,
                 onSplitDocument = { pane ->
-                    if (!editor.inSplit && !pane.canvasOpen && !pane.stylusInContact) {
+                    if (!editor.inSplit && !pane.stylusInContact) {
                         if (editor.browseRoot == null) editor.useInternalStorage()
                         val slot = if (pane === editor) com.xnotes.ui.Pane.SECONDARY else com.xnotes.ui.Pane.PRIMARY
                         editor.secondaryPane()
@@ -1718,20 +1753,53 @@ private fun EditorScreen(
                     insertPdfLauncher.launch(arrayOf("application/pdf"))
                 },
             )
-            // A canvas being opened stays hidden until its first GL frame is on screen, so the menu
-            // underneath stays in view rather than an empty surface flashing black. Only while that
-            // menu is actually composed below; otherwise the canvas's own paper cover takes over.
+            SideEffect {
+                editor.tabs.host = object : com.xnotes.ui.OpenTabs.Host {
+                    override fun openOnly(uri: String) = guardedAll(onStopped = { editor.tabs.closeStopped() }) { discarded -> openTreeFile(uri, discarded) }
+                    override fun openPair(first: String, second: String) = openSplit(first, second)
+                    override fun closePane(pane: Editor) = closeTabPane(pane) { editor.tabs.closeStopped() }
+                    override fun showHome() = actions.onMainMenu()
+                }
+            }
+            val second = editor.secondary
+            LaunchedEffect(
+                editor.noteOpen, editor.canvasOpen, editor.title, editor.presentationVersion,
+                second?.noteOpen, second?.canvasOpen, second?.title, second?.presentationVersion,
+                editor.splitReversed, editor.focusedPane, editor.prefsVersion,
+            ) { editor.tabs.sync() }
+            // A canvas opened from Home stays hidden until its first GL frame is on screen, so Home
+            // stays in view rather than an empty surface flashing black. One opened in place of a
+            // document (a tab switched to, a pane's file replaced) keeps the bars on screen and
+            // covers only its own area with paper meanwhile (see the canvas pane).
             val canvasOpening = paneHomes.isEmpty() &&
                 editor.openPanes.any { it.canvasOpen && it.infinite.opening }
-            if (!mainMenu) Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer(alpha = if (canvasOpening) 0f else 1f)
-                    .then(if (canvasOpening) Modifier.pointerInput(Unit) {
+            var openedFromMenu by remember { mutableStateOf(mainMenu) }
+            if (!canvasOpening) SideEffect { openedFromMenu = mainMenu }
+            val menuStays = canvasOpening && openedFromMenu
+            // Preferences can hold the screen awake while a note or canvas is on it.
+            val keepAwake = remember(editor.prefsVersion) { editor.preferences.keepScreenOn } &&
+                !mainMenu && editor.openPanes.isNotEmpty()
+            val screen = androidx.compose.ui.platform.LocalView.current
+            DisposableEffect(keepAwake) {
+                screen.keepScreenOn = keepAwake
+                onDispose { screen.keepScreenOn = false }
+            }
+            val tabs = editor.tabs
+            val stripUp = !mainMenu && com.xnotes.ui.stripShown(tabs, editor.tray)
+            if (!mainMenu) Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+            if (stripUp) com.xnotes.ui.TabBar(editor, tabBar, onClose = { tabs.close(it) })
+            Box(
+                Modifier.weight(1f).fillMaxWidth()
+                    .graphicsLayer(alpha = if (menuStays) 0f else 1f)
+                    .then(if (menuStays) Modifier.pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                                 .changes.forEach { it.consume() }
                         }
                     } else Modifier),
+            ) { CompositionLocalProvider(
+                com.xnotes.ui.LocalTabStripShown provides stripUp,
             ) { SplitHost(editor, actions, paneHomes.keys, onDocumentFocus = { homeFocus = null },
                 nativeFocusGeneration=nativeFocusGeneration) { pane ->
                 BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(com.xnotes.ui.theme.LocalPalette.current.bg.toComposeColor())) {
@@ -1759,7 +1827,19 @@ private fun EditorScreen(
                         }
                     }
                 }
-            } }
+            } } }
+            }
+            if (stripUp) com.xnotes.ui.TabDragLayer(editor, tabBar)
+            if (editor.tray.preferencesOpen) {
+                com.xnotes.ui.PreferencesSheet(
+                    editor,
+                    top = if (stripUp) com.xnotes.ui.STRIP_H else 0.dp,
+                    onImportCodeTheme = importCodeTheme,
+                    onImportFont = importFont,
+                    onBackup = backup,
+                )
+            }
+            }
 
         }
     }
@@ -1852,7 +1932,11 @@ private fun EditorScreen(
         val batch = importer.importProgress
         if (batch != null) PdfImportBatchDialog(batch.done, batch.total) { importer.cancelImportInProgress() }
         else PdfImportDialog(
-            label = importer.busyWith ?: if (importer.pendingImport?.markdown == true) R.string.importing_markdown else R.string.importing_pdf,
+            label = importer.busyWith ?: when (importer.pendingImport?.format) {
+                ImportFormat.MARKDOWN -> R.string.importing_markdown
+                ImportFormat.DOCX -> R.string.importing_docx
+                else -> R.string.importing_pdf
+            },
             onCancel = { importer.cancelImportInProgress() }, // the stream-copy stops at its next buffer
         )
     }
@@ -1888,37 +1972,21 @@ private fun EditorScreen(
         .map { it.visibleDocumentId.ifBlank { it.visibleDocumentUri ?: if (it.canvasOpen) it.infinite.document.title else it.state.document.title } }.toSet())
 }
 
-
-/** A picked image on its way into [editor], at [at] when a long-press chose the spot. */
 private class PendingInsert(val editor: Editor, val at: com.xnotes.core.geometry.Pt?)
 
-/** Side-panel pages of [editor] waiting on a SAF "Save as" destination. */
 private class PendingPages(val editor: Editor, val pages: List<Int>)
 
-/** A side-panel "Insert PDF" waiting on the picker: the pane, and the page its pages go after. */
 private class PendingPdfInsert(val editor: Editor, val after: Int)
 
-/** Explorer picks waiting on the file their PDFs go to; [onStarted] runs once one is chosen. */
 private class PendingPdfs(val picked: List<com.xnotes.ui.BrowseEntry>, val onStarted: () -> Unit)
 
-/**
- * A running PDF export's progress: [done] of [total], and what those are. [counting] exists because
- * a canvas has no pages to count — it exports as one, and reports the items it is drawing instead —
- * so the dialog cannot assume the unit. `total < 0` marks the final write phase, where [done] is a
- * 0..1000 permille of the output bytes.
- */
 private class ExportProgress(val done: Int, val total: Int, val counting: String) {
     companion object {
-        /** What a document of [kind] counts on its way out. */
         fun countingFor(kind: com.xnotes.core.util.DocumentKind): String =
             if (kind == com.xnotes.core.util.DocumentKind.CANVAS) "item" else "page"
     }
 }
 
-/**
- * A tap here, or any pen stroke, lets the side panel's page selection go; a finger that scrolls or
- * pinches keeps it. Watched on the way in and never consumed, so whatever is under it still acts.
- */
 private fun Modifier.endsPageSelection(editor: Editor): Modifier = pointerInput(editor) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -1940,34 +2008,23 @@ private fun Modifier.endsPageSelection(editor: Editor): Modifier = pointerInput(
     }
 }
 
-/**
- * What a pane can ask the screen around it to do: open a SAF picker, run an export, or change the
- * window. Each callback takes the pane it is acting for, because in a split there are two of them
- * and a picker's result has to come back to the one that opened it.
- */
 internal class PaneActions(
     val fullscreen: Boolean,
     val onToggleFullscreen: () -> Unit,
     val onMainMenu: () -> Unit,
-    val onSaveSplit: () -> Unit,
-    /** Leave for the backstage, closing every open pane. */
     val onOpenBackstage: (Editor) -> Unit,
-    /** Close just this pane, leaving the other one to fill the window. */
     val onClosePane: (Editor) -> Unit,
+    val onExitSplit: (Editor) -> Unit,
     val onSplitDocument: (Editor) -> Unit,
-    val onPickDocument: (Editor) -> Unit,
     val onInsertImage: (Editor, com.xnotes.core.geometry.Pt?) -> Unit,
     val onInsertCanvasImage: (Editor, com.xnotes.core.geometry.Pt?) -> Unit,
-    /** Take a photo with the camera app and place it like an inserted picture, on the canvas when [Editor.canvasOpen]. */
     val onTakePhoto: (Editor) -> Unit,
     val onAddStickers: () -> Unit,
     val onInsertAudio: (Editor) -> Unit,
     val onRecordAudio: (Editor) -> Unit,
     val onSaveAudio: (Editor, com.xnotes.core.model.AudioItem) -> Unit,
     val onShareAudio: (Editor, com.xnotes.core.model.AudioItem) -> Unit,
-    /** Hand a PNG the pane rendered (a selection or a capture) to the share sheet. */
     val onShareImage: (java.io.File) -> Unit,
-    /** Open a stored note in [Editor]'s pane, as a tap on it in the explorer would. */
     val onOpenFile: (Editor, String) -> Unit,
     val onImportTemplate: () -> Unit,
     val onTemplateFromImage: (com.xnotes.core.template.TemplateKind) -> Unit,
@@ -1977,13 +2034,11 @@ internal class PaneActions(
     val onInsertPdf: (Editor, Int) -> Unit,
 )
 
-/** A recording's file name when it leaves the app: its name, made safe for any folder, and its format. */
 private fun audioFileName(item: com.xnotes.core.model.AudioItem): String {
     val stem = item.name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().ifEmpty { "recording" }.take(96)
     return "$stem.${item.audio.ext}"
 }
 
-/** The type another app is told a recording's file is. */
 private fun audioMime(ext: String): String = when (ext.lowercase()) {
     "m4a", "mp4" -> "audio/mp4"
     "aac" -> "audio/aac"
@@ -1998,52 +2053,38 @@ private fun audioMime(ext: String): String = when (ext.lowercase()) {
     else -> "audio/*"
 }
 
-/** Neither pane of a split may be squeezed below this share of the split axis. */
+internal fun Editor.splitExitTarget(toolbar: Editor, homes: Set<com.xnotes.ui.Pane>): Editor? {
+    val other = (if (toolbar === this) secondary else this) ?: return null
+    return when {
+        other.pane in homes -> other
+        inSplit -> active
+        else -> null
+    }
+}
+
 private const val MIN_PANE_RATIO = 0.18f
 
-/** How wide the divider is to a finger. Mostly empty around the line, so it is easy to catch. */
 private val DIVIDER = 32.dp
 
-/** The accent line drawn down the middle of the divider, the same weight as a pane's focus line. */
 private val DIVIDER_LINE = 2.dp
 
-/**
- * Makes the open panes opaque to touch. Compose stops hit-testing lower siblings once a higher one
- * is hit, so this node — hit anywhere over the panes — keeps a tap that no child handled from
- * reaching the backstage composed underneath. It never consumes, so children still see every event.
- */
+private val FOCUS_LINE = 2.dp
+
 private val SwallowTouches = Modifier.pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) awaitPointerEvent(PointerEventPass.Initial)
     }
 }
 
-/**
- * Lays the open panes over the backstage. Both open is a split: side by side in landscape, stacked
- * in portrait, with a draggable divider between them. One open is that pane full-screen, and none
- * leaves the backstage showing.
- *
- * The panes are placed by offset and size inside one Box rather than by a Row that becomes a Column,
- * so normal layout changes retain each logical pane's host. A pane switching between its file home
- * and its editor, a change of document kind in a pane, and the main-menu round trip still dispose
- * and remount the native View, so the `surfacesForAttach()` replacement stays required. Surface/EGL
- * recreation is still managed by Android; keeping the View attached does not guarantee that its
- * GPU context survives.
- */
-private data class SplitTitleDrag(val source: Editor, val origin: Offset, val point: Offset, val returning: Boolean = false)
-
-private fun Editor.toolbarDocuments(): Set<com.xnotes.core.tools.ToolbarDocument> = openPanes.map {
-    when {
-        it.canvasOpen -> com.xnotes.core.tools.ToolbarDocument.CANVAS
-        it.hasPdf -> com.xnotes.core.tools.ToolbarDocument.PDF
-        else -> com.xnotes.core.tools.ToolbarDocument.NOTE
-    }
-}.toSet()
-
 @Composable
 internal fun SplitHost(editor: Editor, actions: PaneActions, homes: Set<com.xnotes.ui.Pane>, onDocumentFocus: () -> Unit,
     nativeFocusGeneration:Long=0, home: @Composable (Editor) -> Unit) {
     val shownHomes=homes
+    // Where the bar buttons stood, kept above the early return so a moment with nothing open keeps it.
+    val sharedGlide = remember { com.xnotes.ui.BarGlide() }
+    // Each pane's own bar memory outlives the pane being rebuilt for a note or a canvas, so switching
+    // tabs between the two glides the buttons as the split's shared bar does.
+    val paneGlides = remember { HashMap<com.xnotes.ui.Pane, com.xnotes.ui.BarGlide>() }
     val second = editor.secondary
     val primaryVisible = editor.noteOpen || com.xnotes.ui.Pane.PRIMARY in shownHomes
     val secondVisible = second != null && (second.noteOpen || com.xnotes.ui.Pane.SECONDARY in shownHomes)
@@ -2060,39 +2101,23 @@ internal fun SplitHost(editor: Editor, actions: PaneActions, homes: Set<com.xnot
     val ratio = editor.splitRatio.coerceIn(MIN_PANE_RATIO, 1f - MIN_PANE_RATIO)
     val reversed=editor.splitReversed
     fun inputIdle()=editor.openPanes.none {it.stylusInContact}
-    fun swapPositions() {
-        if(!inputIdle()) return
-        editor.splitReversed=!editor.splitReversed
-    }
     var swapAnimating by remember(editor, sideBySide, split) { mutableStateOf(false) }
-    var titleDrag by remember(editor, sideBySide, split) { mutableStateOf<SplitTitleDrag?>(null) }
+    // Side by side, one bar across the window holds the focused pane's tools, docked along the top
+    // or the bottom as the toolbar is set; stacked, or with a pane on its file list, each keeps its own.
+    val sharedBar = split && sideBySide && shownHomes.isEmpty()
+    val look = com.xnotes.ui.LocalToolbarLook.current
+    val barAtBottom = look.position == com.xnotes.settings.ToolbarPosition.BOTTOM
+    val active = editor.active
+    // A read-only note shows its islands instead; the tray's Hide toolbar puts the bar away too.
+    val barShown = sharedBar && !(active.readOnly && !active.canvasOpen) && !com.xnotes.ui.toolbarAway(editor)
+    @Composable fun sharedToolbar() {
+        if (barShown) CompositionLocalProvider(com.xnotes.ui.LocalToolbarLook provides look.copy(
+            position = if (barAtBottom) com.xnotes.settings.ToolbarPosition.BOTTOM else com.xnotes.settings.ToolbarPosition.TOP, floating = false,
+        ), com.xnotes.ui.LocalBarGlide provides sharedGlide) { androidx.compose.runtime.key(active) { EditorToolbar(active, editor, actions) } }
+    }
     Column(Modifier.fillMaxSize().then(SwallowTouches).imePadding()) {
-        if (split) {
-            val look = com.xnotes.ui.LocalToolbarLook.current
-            CompositionLocalProvider(com.xnotes.ui.LocalToolbarLook provides look.copy(
-                position = com.xnotes.settings.ToolbarPosition.TOP, floating = false,
-            )) {
-                val layout = com.xnotes.core.tools.workspaceToolbarLayout(editor.toolbarLayout, editor.canvasToolbarLayout)
-                com.xnotes.ui.ToolbarFrame(armed = if (editor.active.canvasOpen) editor.active.infinite.toolbarTool else editor.active.toolbarTool, leading = {
-                    com.xnotes.ui.ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home), onClick = actions.onMainMenu)
-                }, trailing = {
-                    com.xnotes.ui.ToolbarIcon(XnotesIcons.save, stringResource(R.string.split_save), onClick = actions.onSaveSplit)
-                    com.xnotes.ui.ToolbarIcon(XnotesIcons.split, stringResource(R.string.split_change_direction)) {
-                        if(inputIdle()) {
-                            editor.splitSideBySide = !sideBySide
-                        }
-                    }
-                }) {
-                    CompositionLocalProvider(com.xnotes.ui.LocalEmbeddedToolbar provides true,
-                        com.xnotes.ui.LocalWorkspaceCommonBar provides true,
-                        com.xnotes.ui.LocalWorkspaceToolbarLayout provides layout.forDocumentControls(false, editor.toolbarDocuments())) {
-                        if (homes.size < 2) EditorToolbar(editor.active, editor, actions, shared = true)
-                    }
-                }
-            }
-        }
-        var hostOrigin by remember { mutableStateOf(Offset.Zero) }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { hostOrigin = it.positionInRoot() }) {
+        if (!barAtBottom) sharedToolbar()
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
         val fullW = maxWidth
         val fullH = maxHeight
         val full = if (sideBySide) fullW else fullH
@@ -2102,41 +2127,17 @@ internal fun SplitHost(editor: Editor, actions: PaneActions, homes: Set<com.xnot
         val firstExtent = if (split) full * ratio else full
         val secondExtent = if (split) full - firstExtent else full
 
-        /** Sizes a pane to [extent] along the split axis and the whole window across it. */
         fun paneSize(extent: Dp) = Modifier.size(
             if (sideBySide) extent else fullW,
             if (sideBySide) fullH else extent,
         )
 
-        /** Offsets a pane [along] the split axis from the top-left of the editor area. */
         fun paneOffset(along: Dp) = Modifier.offset(
             x = if (sideBySide) along else 0.dp,
             y = if (sideBySide) 0.dp else along,
         )
 
         val density = LocalDensity.current
-        val extentPx = with(density) { full.toPx() }
-        val crossPx = with(density) { (if (sideBySide) fullH else fullW).toPx() }
-        fun isDropTarget(drag: SplitTitleDrag): Boolean {
-            val local = drag.point - hostOrigin
-            val axis = if (sideBySide) local.x else local.y
-            val cross = if (sideBySide) local.y else local.x
-            val sourceFirst = (drag.source === editor) != reversed
-            return split && !drag.returning && com.xnotes.core.util.isOppositeSplitPane(
-                sourceFirst, axis, cross, extentPx, crossPx, ratio)
-        }
-        val onTitleDrag: (Editor, Offset, Offset) -> Unit = { source, origin, point ->
-            titleDrag = SplitTitleDrag(source, origin, point)
-        }
-        val onTitleDrop: (Boolean) -> Unit = { cancelled ->
-            titleDrag?.let { drag ->
-                if (!cancelled && isDropTarget(drag) && inputIdle()) {
-                    swapAnimating = true
-                    swapPositions()
-                    titleDrag = null
-                } else titleDrag = drag.copy(point = drag.origin, returning = true)
-            }
-        }
         // Recreate on size/ratio changes so resizing stays immediate; animate only reordering.
         val primaryPosition = remember(firstExtent, sideBySide, split) {
             androidx.compose.animation.core.Animatable(if (split && reversed) with(density) { firstExtent.toPx() } else 0f)
@@ -2145,10 +2146,13 @@ internal fun SplitHost(editor: Editor, actions: PaneActions, homes: Set<com.xnot
             androidx.compose.animation.core.Animatable(if (split && !reversed) with(density) { firstExtent.toPx() } else 0f)
         }
         LaunchedEffect(reversed, primaryPosition, secondaryPosition) {
-            val primaryMotion = launch { primaryPosition.animateTo(if (split && reversed) with(density) { firstExtent.toPx() } else 0f,
-                androidx.compose.animation.core.tween(240)) }
-            secondaryPosition.animateTo(if (split && !reversed) with(density) { firstExtent.toPx() } else 0f,
-                androidx.compose.animation.core.tween(240))
+            val offset = with(density) { firstExtent.toPx() }
+            val primaryTarget = if (split && reversed) offset else 0f
+            val secondaryTarget = if (split && !reversed) offset else 0f
+            swapAnimating = primaryPosition.value != primaryTarget || secondaryPosition.value != secondaryTarget
+            if (!swapAnimating) return@LaunchedEffect
+            val primaryMotion = launch { primaryPosition.animateTo(primaryTarget, androidx.compose.animation.core.tween(240)) }
+            secondaryPosition.animateTo(secondaryTarget, androidx.compose.animation.core.tween(240))
             primaryMotion.join()
             swapAnimating = false
         }
@@ -2159,8 +2163,9 @@ internal fun SplitHost(editor: Editor, actions: PaneActions, homes: Set<com.xnot
         @Composable fun paneContent(pane:Editor, modifier:Modifier) {
             if(pane.pane in shownHomes) Box(modifier.clipToBounds()) {home(pane)}
             else androidx.compose.runtime.key(pane,pane.canvasOpen) {EditorPane(
-                editor=pane,app=editor,actions=actions,closable=split,
-                onTitleDrag=onTitleDrag,onTitleDrop=onTitleDrop,onDocumentFocus=onDocumentFocus,
+                editor=pane,app=editor,actions=actions,closable=split,ownBar=!sharedBar,
+                glide=paneGlides.getOrPut(pane.pane) { com.xnotes.ui.BarGlide() },
+                onDocumentFocus=onDocumentFocus,
                 focusGeneration=nativeFocusGeneration,
                 modifier=modifier,
             )}
@@ -2185,34 +2190,13 @@ internal fun SplitHost(editor: Editor, actions: PaneActions, homes: Set<com.xnot
         if (swapAnimating) Box(Modifier.fillMaxSize().pointerInput(Unit) {
             awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
         })
-        titleDrag?.let { drag ->
-            val palette = LocalPalette.current
-            if (isDropTarget(drag)) {
-                val sourceFirst = (drag.source === editor) != reversed
-                Box(paneOffset(if (sourceFirst) firstExtent else 0.dp)
-                    .then(paneSize(if (sourceFirst) secondExtent else firstExtent))
-                    .border(3.dp, palette.text.toComposeColor())) {
-                    Text(stringResource(R.string.split_drop_swap), Modifier.align(Alignment.Center)
-                        .background(palette.bg.toComposeColor()).border(1.dp, palette.text.toComposeColor()).padding(Space.s12),
-                        color = palette.text.toComposeColor())
-                }
-            }
-            val ghost by androidx.compose.animation.core.animateOffsetAsState(drag.point - hostOrigin,
-                animationSpec = if (drag.returning) androidx.compose.animation.core.tween(180) else androidx.compose.animation.core.snap(), label = "file drag")
-            LaunchedEffect(drag.returning) {
-                if (drag.returning) { delay(200); if (titleDrag === drag) titleDrag = null }
-            }
-            Text(if (drag.source.canvasOpen) drag.source.infinite.title else drag.source.title,
-                Modifier.offset { androidx.compose.ui.unit.IntOffset(ghost.x.roundToInt(), ghost.y.roundToInt()) }
-                    .width(140.dp).background(palette.bg.toComposeColor()).border(2.dp, palette.text.toComposeColor()).padding(Space.s12),
-                color = palette.text.toComposeColor(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
-        }
+        if (barAtBottom) sharedToolbar()
     }
 }
 
 @Composable
-private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, shared: Boolean = false) {
+private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, closable: Boolean = app.inSplit) {
     val aiSessions = com.xnotes.ai.AiSessions.get(LocalContext.current)
     val aiActive = aiSessions.isFloatingOpen
     val onToggleAi: () -> Unit = {
@@ -2242,12 +2226,14 @@ private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, sha
             currentPdf = currentPdf,
         )
     }
+    val idle = { app.openPanes.none { it.stylusInContact } }
     val toggleDirection: (() -> Unit)? = if (app.inSplit) ({
         val automatic = editor.view.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        app.splitSideBySide = !(app.splitSideBySide ?: automatic)
+        if (idle()) app.splitSideBySide = !(app.splitSideBySide ?: automatic)
     }) else null
-    // Canvases are for sketching on their own; only paged documents start a split.
-    val split: (() -> Unit)? = if (!app.inSplit && !shared && !editor.canvasOpen) ({ actions.onSplitDocument(editor) }) else null
+    val split: (() -> Unit)? = if (!app.inSplit) ({ actions.onSplitDocument(editor) }) else null
+    val swapSides: (() -> Unit)? = if (app.inSplit) ({ if (idle()) app.splitReversed = !app.splitReversed }) else null
+    val exitSplit: (() -> Unit)? = if (closable) ({ actions.onExitSplit(editor) }) else null
     if (editor.canvasOpen) {
         val renameFailed = stringResource(R.string.err_rename_note)
         com.xnotes.ui.InfiniteToolbar(
@@ -2257,9 +2243,10 @@ private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, sha
             onRename = { name -> if (!editor.renameCurrentCanvas(name)) editor.message = renameFailed },
             onOpenBackstage = { actions.onOpenBackstage(editor) },
             onInsertImage = { actions.onInsertCanvasImage(editor, null) },
+            onExitSplit = exitSplit,
             onSplitDocument = split,
             onToggleSplitDirection = toggleDirection,
-            shared = shared,
+            onSwapSides = swapSides,
             onInsertAudio = { actions.onInsertAudio(editor) },
             onRecordAudio = { actions.onRecordAudio(editor) },
             onTakePhoto = { actions.onTakePhoto(editor) },
@@ -2273,9 +2260,10 @@ private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, sha
             onOpenBackstage = { actions.onOpenBackstage(editor) },
             onInsertImage = { actions.onInsertImage(editor, null) },
             onAddStickers = actions.onAddStickers,
+            onExitSplit = exitSplit,
             onSplitDocument = split,
             onToggleSplitDirection = toggleDirection,
-            shared = shared,
+            onSwapSides = swapSides,
             onImportTemplate = actions.onImportTemplate,
             onInsertAudio = { actions.onInsertAudio(editor) },
             onRecordAudio = { actions.onRecordAudio(editor) },
@@ -2295,32 +2283,24 @@ private fun androidx.compose.foundation.layout.ColumnScope.PaneToolbarAround(
     strip: @Composable () -> Unit = {},
     reading: Boolean = false,
     islands: @Composable BoxScope.() -> Unit = {},
+    hidden: Boolean = false,
     content: @Composable (floatingBar: @Composable BoxScope.() -> Unit) -> Unit,
 ) {
-    ToolbarAround(bar, onCover, showToolbar = show, onPlace = onPlace, strip = strip, reading = reading, islands = islands, content = content)
+    ToolbarAround(bar, onCover, showToolbar = show, onPlace = onPlace, strip = strip, reading = reading, islands = islands, hidden = hidden, content = content)
 }
 
-/**
- * One pane: its toolbar over its canvas, with the menus and overlays that belong to that document.
- * A paged note and an infinite canvas get different chrome, since the paged toolbar is mostly pages,
- * viewing modes and text, none of which mean anything on a canvas.
- *
- * [app] is the primary editor, which owns the split; [editor] is this pane's own. Touching anywhere
- * in the pane gives it the focus, so the keyboard and the file actions follow the pen.
- */
 @Composable
 private fun EditorPane(
     editor: Editor,
     app: Editor,
     actions: PaneActions,
     closable: Boolean,
-    onTitleDrag: (Editor, Offset, Offset) -> Unit,
-    onTitleDrop: (Boolean) -> Unit,
+    ownBar: Boolean = true,
+    glide: com.xnotes.ui.BarGlide,
     onDocumentFocus: () -> Unit,
     focusGeneration:Long=0,
     paneFocused:Boolean?=null,
     onPaneFocus:((Editor)->Unit)?=null,
-    toolbarDocuments:Set<com.xnotes.core.tools.ToolbarDocument>?=null,
     modifier: Modifier = Modifier,
 ) {
     editor.missingDocument?.let { missing ->
@@ -2350,36 +2330,11 @@ private fun EditorPane(
     val focused = paneFocused ?: (app.active === editor)
     fun focusPane() {onDocumentFocus();if(onPaneFocus!=null) onPaneFocus(editor) else app.focusPane(editor.pane)}
     val chrome = remember(editor) { com.xnotes.ui.ReadingChrome() }
+    val barAway = com.xnotes.ui.toolbarAway(app)
     SideEffect { editor.openInPane = { uri -> actions.onOpenFile(editor, uri) } }
     // This pane owns the keyboard while it is the focused one; (re)grab it as that changes.
     LaunchedEffect(focused, editor.noteOpen,focusGeneration) {
         if (focused && editor.noteOpen) runCatching { focusRequester.requestFocus() }
-    }
-    var titleOrigin by remember(editor) { mutableStateOf(Offset.Zero) }
-    val currentDrag by rememberUpdatedState(onTitleDrag)
-    val currentDrop by rememberUpdatedState(onTitleDrop)
-    val dragTitle = Modifier.onGloballyPositioned { titleOrigin = it.positionInRoot() }
-        .pointerInput(app, editor, closable) {
-        var dragging = false
-        var origin = Offset.Zero
-        var point = Offset.Zero
-        detectDragGesturesAfterLongPress(
-            onDragStart = { start ->
-                dragging = closable && app.openPanes.none { it.stylusInContact }
-                origin = titleOrigin
-                point = origin + start
-                if (dragging) currentDrag(editor, origin, point)
-            },
-            onDragCancel = { if (dragging) currentDrop(true); dragging = false },
-            onDragEnd = { if (dragging) currentDrop(false); dragging = false },
-            onDrag = { change, delta ->
-                if (dragging) {
-                    change.consume()
-                    point += delta
-                    currentDrag(editor, origin, point)
-                }
-            },
-        )
     }
     val takeFocus = Modifier.pointerInput(editor) {
         awaitPointerEventScope {
@@ -2390,13 +2345,11 @@ private fun EditorPane(
             }
         }
     }
-    // Keep the title touchable even in a narrow split, without wasting wide-screen toolbar space.
-    BoxWithConstraints(modifier) {
-        val titleWidth = ((maxWidth - 80.dp) * 0.23f).coerceIn(64.dp, 140.dp)
+    Box(modifier) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(palette.bg.toComposeColor())
+                .background(palette.desk.toComposeColor())
                 .then(takeFocus)
                 .focusRequester(focusRequester)
                 .focusable()
@@ -2405,41 +2358,19 @@ private fun EditorPane(
                 },
         ) {
             if (closable) {
-                Row(Modifier.fillMaxWidth().height(56.dp).background(palette.panel.toComposeColor()).border(1.dp, palette.border.toComposeColor()),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (editor.canvasOpen) editor.infinite.title else editor.title,
-                        Modifier.width(titleWidth).fillMaxHeight().then(dragTitle)
-                            .clickable { focusPane() }.padding(horizontal = Space.s12, vertical = Space.s8)
-                            .wrapContentHeight(Alignment.CenterVertically),
-                        color = palette.text.toComposeColor(), maxLines = 1,
-                        textDecoration = if (focused) androidx.compose.ui.text.style.TextDecoration.Underline else androidx.compose.ui.text.style.TextDecoration.None,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    Box(Modifier.weight(1f)) {
-                        val look = com.xnotes.ui.LocalToolbarLook.current
-                        val layout = com.xnotes.core.tools.documentToolbarLayout(
-                            com.xnotes.core.tools.workspaceToolbarLayout(app.toolbarLayout, app.canvasToolbarLayout), editor.canvasOpen, editor.hasPdf, toolbarDocuments ?: app.toolbarDocuments())
-                        CompositionLocalProvider(com.xnotes.ui.LocalToolbarLook provides look.copy(position = com.xnotes.settings.ToolbarPosition.TOP, floating = false),
-                            com.xnotes.ui.LocalWorkspaceToolbarLayout provides layout,
-                            com.xnotes.ui.LocalToolbarFocused provides focused) {
-                            com.xnotes.ui.ToolbarFrame(armed = if (editor.canvasOpen) editor.infinite.toolbarTool else editor.toolbarTool) {
-                                CompositionLocalProvider(com.xnotes.ui.LocalEmbeddedToolbar provides true) {
-                                    EditorToolbar(editor, app, actions, shared = true)
-                                }
-                            }
-                        }
-                    }
-                    androidx.compose.material3.IconButton(onClick = { actions.onPickDocument(editor) }, modifier = Modifier.size(com.xnotes.ui.theme.MinTouchTarget)) {
-                        Icon(XnotesIcons.folder, stringResource(R.string.split_replace_document), tint = palette.textDim.toComposeColor())
-                    }
-                    androidx.compose.material3.IconButton(onClick = { actions.onClosePane(editor) }, modifier = Modifier.size(com.xnotes.ui.theme.MinTouchTarget)) {
-                        Icon(XnotesIcons.close, stringResource(R.string.split_close_document), tint = palette.textDim.toComposeColor())
-                    }
-                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(FOCUS_LINE)
+                        .background((if (focused) palette.accent else palette.border).toComposeColor()),
+                )
+            }
+            val bar: @Composable () -> Unit = {
+                CompositionLocalProvider(com.xnotes.ui.LocalBarGlide provides glide) { EditorToolbar(editor, app, actions, closable) }
             }
             if (editor.canvasOpen) {
                 val canvas = editor.infinite
-                val bar: @Composable () -> Unit = { EditorToolbar(editor, app, actions) }
-                PaneToolbarAround(!closable, bar, onCover = canvas::setToolbarCover, onPlace = app::placeToolbar) { floatingBar ->
+                PaneToolbarAround(ownBar, bar, onCover = canvas::setToolbarCover, onPlace = app::placeToolbar, hidden = barAway) { floatingBar ->
                     // The layers sidebar lies over the canvas instead of narrowing it. Resizing the
                     // canvas's two surfaces on every toggle is what flashed black: the window opens
                     // the new area before the GL thread has a frame of the new size for it.
@@ -2457,6 +2388,12 @@ private fun EditorPane(
                             modifier = Modifier.fillMaxSize(),
                             update = { canvas.view.publish() },
                         )
+                        // Until its first frame, a canvas opened in place shows its paper, not an empty surface.
+                        androidx.compose.animation.AnimatedVisibility(canvas.opening,
+                            enter = androidx.compose.animation.EnterTransition.None,
+                            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180))) {
+                            Box(Modifier.fillMaxSize().background(canvas.view.paperColor.toComposeColor()))
+                        }
                         canvas.editingField?.let { field ->
                             com.xnotes.ui.TextEditorOverlay(canvas, field)
                         }
@@ -2485,11 +2422,11 @@ private fun EditorPane(
                         com.xnotes.ui.CropOverlay(canvas)
                         com.xnotes.ui.TextStyleBar(canvas)
                         com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) })
+                        ZoomPill(canvas)
                         com.xnotes.ui.CanvasDebugOverlay(canvas)
                     }
                 }
             } else {
-                val bar: @Composable () -> Unit = { EditorToolbar(editor, app, actions) }
                 // The format bar runs along the bottom of the resized column, so right over the soft keyboard.
                 val strip: @Composable () -> Unit = { com.xnotes.ui.TextFormatBar(editor) }
                 val islands: @Composable BoxScope.() -> Unit = {
@@ -2500,25 +2437,26 @@ private fun EditorPane(
                         onToggleFullscreen = actions.onToggleFullscreen,
                         onImportTemplate = actions.onImportTemplate,
                         onHome = { actions.onOpenBackstage(editor) },
-                        onClose = if (closable) ({ actions.onClosePane(editor) }) else null,
+                        onExitSplit = if (closable) ({ actions.onExitSplit(editor) }) else null,
                         refocus = { runCatching { focusRequester.requestFocus() } },
                     )
                 }
-                PaneToolbarAround(!closable, bar, onCover = editor::setToolbarCover, onPlace = app::placeToolbar,
-                    strip = strip, reading = editor.readOnly, islands = islands) { floatingBar ->
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (editor.sidebarVisible) {
-                            com.xnotes.ui.SidePanel(
-                                editor,
-                                onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
-                                onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
-                                onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
-                                onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
-                                onImportTemplate = actions.onImportTemplate,
-                                onTemplateFromImage = actions.onTemplateFromImage,
-                            )
-                        }
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds().endsPageSelection(editor)) {
+                PaneToolbarAround(ownBar, bar, onCover = editor::setToolbarCover, onPlace = app::placeToolbar,
+                    strip = strip, reading = editor.readOnly, islands = islands, hidden = barAway) { floatingBar ->
+                    val panel: @Composable (Modifier) -> Unit = { m ->
+                        com.xnotes.ui.SidePanel(
+                            editor,
+                            onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
+                            onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
+                            onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
+                            onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
+                            onImportTemplate = actions.onImportTemplate,
+                            onTemplateFromImage = actions.onTemplateFromImage,
+                            modifier = m,
+                        )
+                    }
+                    val page: @Composable (Modifier) -> Unit = { m ->
+                        Box(modifier = m.fillMaxHeight().clipToBounds().endsPageSelection(editor)) {
                             AndroidView(
                                 factory = {
                                     detached(editor.surfaces)
@@ -2551,7 +2489,19 @@ private fun EditorPane(
                             com.xnotes.ui.EmojiMenu(editor)
                             com.xnotes.ui.FlowTableMenu(editor)
                             com.xnotes.ui.TableChrome(editor)
-                            ZoomLockHint(editor)
+                            ZoomPill(editor)
+                        }
+                    }
+                    // The panel follows the toolbar: floating beside a floating bar, docked beside a docked one.
+                    // Docked, it lies over the page's left edge and the pages keep clear of it as they do of the bar.
+                    val floatingPanel = com.xnotes.ui.LocalToolbarLook.current.floating
+                    val panelPx = if (!floatingPanel && editor.sidebarVisible) with(LocalDensity.current) { com.xnotes.ui.SIDE_PANEL_WIDTH.toPx().toDouble() } else 0.0
+                    SideEffect { editor.setPanelCover(panelPx) }
+                    Box(Modifier.fillMaxSize()) {
+                        page(Modifier.fillMaxWidth())
+                        if (editor.sidebarVisible) {
+                            val clear = Modifier.padding(com.xnotes.ui.LocalToolbarCover.current)
+                            panel(if (floatingPanel) clear.padding(Space.s8) else clear)
                         }
                     }
                 }
@@ -2561,12 +2511,6 @@ private fun EditorPane(
     }
 }
 
-/**
- * The handle over the seam between two split panes. Dragging it moves the boundary along the split
- * axis, keeping both panes at least [MIN_PANE_RATIO] of it; double-tapping puts it back in the
- * middle. Only the line is painted — the margin either side of it is what the finger catches, and it
- * stays transparent so the panes it lies over show through.
- */
 @Composable
 private fun SplitDivider(
     sideBySide: Boolean,
@@ -2637,20 +2581,9 @@ private fun SplitDivider(
     }
 }
 
-/**
- * Hands a reused View back to [AndroidView]. A pane's canvas can move to a fresh composition node
- * when the split opens or closes, and the new node parents the view itself, so it has to leave the
- * old parent first rather than throw.
- */
 private fun <T : android.view.View> detached(view: T): T =
     view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) }
 
-/**
- * "Exporting to PDF…" dialog shown while a (possibly large) note is flattened to a PDF off the main
- * thread. An animated spinner runs through the preparing/page phases (where there's no meaningful
- * percentage), then a determinate ring fills 0→100% during the final write. Dismissing it (Cancel,
- * back, or tapping outside) aborts the export via [onCancel].
- */
 @Composable
 private fun PdfExportDialog(done: Int, total: Int, counting: String, onCancel: () -> Unit) {
     // Only the final PDF write has a meaningful, moving percentage (reported as byte progress with
@@ -2673,39 +2606,19 @@ private fun PdfExportDialog(done: Int, total: Int, counting: String, onCancel: (
     )
 }
 
-/**
- * Indeterminate spinner dialog: a turning ring, a [title], a "This may take a moment." line, and a
- * Cancel button. Shared by the "Importing…" (PDF/note copy) and "Opening note…" (off-thread read)
- * flows, neither of which has a meaningful percentage. Dismissing it (Cancel, back, or tapping
- * outside) calls [onCancel].
- */
 @Composable
 private fun SpinnerDialog(title: String, onCancel: () -> Unit) {
     com.xnotes.ui.ProgressDialog(title, stringResource(R.string.may_take_moment), onCancel = onCancel)
 }
 
-/**
- * Non-cancelable "Saving your notes…" dialog shown while a dirty note is flushed off the main thread
- * on close or pause, so quitting a large note shows progress instead of a frozen (ANR) screen.
- */
 @Composable
 private fun SavingDialog() {
     com.xnotes.ui.ProgressDialog(stringResource(R.string.saving_notes), stringResource(R.string.may_take_moment), onCancel = null)
 }
 
-/**
- * Indeterminate "Importing PDF…"/"Importing note…" dialog shown while a picked PDF (or `.xnote`) is
- * streamed into a new note off the main thread. Import has no natural page-by-page progress — the
- * cost is copying the (possibly large) source bytes — so it shows an animated spinner.
- */
 @Composable
 private fun PdfImportDialog(label: Int, onCancel: () -> Unit) = SpinnerDialog(stringResource(label), onCancel)
 
-/**
- * Determinate "Importing PDFs…" dialog for a multi-file import: a ring filled by files finished plus
- * a running "%d of %d imported" line, so the count stays visible for the whole batch. Cancel stops
- * after the file in flight and keeps the ones already imported.
- */
 @Composable
 private fun PdfImportBatchDialog(done: Int, total: Int, onCancel: () -> Unit) {
     com.xnotes.ui.ProgressDialog(
@@ -2717,10 +2630,6 @@ private fun PdfImportBatchDialog(done: Int, total: Int, onCancel: () -> Unit) {
     )
 }
 
-/**
- * Progress of an export of explorer picks. It keeps the screen on, since a sleeping device stalls a
- * long batch, and ignores taps beside it, so a stray one can't throw the export away.
- */
 @Composable
 private fun PdfBatchExportDialog(p: com.xnotes.platform.PdfBatch.Progress, onCancel: () -> Unit) {
     val canvas = com.xnotes.core.util.DocumentKind.ofName(p.name) == com.xnotes.core.util.DocumentKind.CANVAS
@@ -2741,73 +2650,23 @@ private fun PdfBatchExportDialog(p: com.xnotes.platform.PdfBatch.Progress, onCan
     )
 }
 
-/**
- * Transient zoom-lock affordance, centred just below the toolbar. Appears when a pinch snaps to
- * fit-to-width ([Editor.zoomLockHint] bumps) and auto-dismisses after a moment. Tapping toggles the
- * zoom lock, so the same chip both locks and unlocks; each tap re-arms the dismiss timer so it
- * lingers long enough to tap again.
- */
-@Composable
-private fun BoxScope.ZoomLockHint(editor: Editor) {
-    val palette = LocalPalette.current
-    var visible by remember { mutableStateOf(false) }
-    // Bumped on the initial fit-width snap and on every tap; (re)starts the auto-dismiss timer below.
-    var armToken by remember { mutableStateOf(0) }
-    LaunchedEffect(editor.zoomLockHint) {
-        if (editor.zoomLockHint > 0) {
-            visible = true
-            armToken++
-        }
-    }
-    LaunchedEffect(armToken) {
-        if (armToken > 0) {
-            delay(2500)
-            visible = false
-        }
-    }
-    // Breaking past the fit-width magnet dismisses the hint at once.
-    LaunchedEffect(editor.zoomLockHintDismiss) {
-        if (editor.zoomLockHintDismiss > 0) visible = false
-    }
-    val locked = editor.zoomLocked
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.align(Alignment.TopCenter).padding(com.xnotes.ui.LocalToolbarCover.current).padding(top = Space.s8),
-        enter = fadeIn(),
-        exit = fadeOut(),
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(MaterialTheme.shapes.small)
-                .background(palette.surface.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-                .clickable { editor.toggleZoomLock(); armToken++ }
-                .padding(horizontal = Space.s12, vertical = Space.s8),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                if (locked) XnotesIcons.lock else XnotesIcons.unlock,
-                contentDescription = if (locked) stringResource(R.string.unlock_zoom) else stringResource(R.string.lock_zoom_fit_width),
-                tint = (if (locked) palette.accent else palette.textDim).toComposeColor(),
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(Space.s8))
-            Text(
-                if (locked) stringResource(R.string.unlock_zoom) else stringResource(R.string.lock_zoom),
-                color = palette.text.toComposeColor(),
-                fontSize = TextSize.body,
-            )
-        }
-    }
-}
-
-/** Queries the storage provider for a document's user-visible file name, if available. */
-/** The types "Open with" and Share hand over for markdown, and its usual extensions. */
 private val MARKDOWN_TYPES = setOf("text/markdown", "text/x-markdown")
 private val MARKDOWN_EXTENSIONS = setOf("md", "markdown")
 
-/** What the import filters take: a PDF becomes a note on its pages, markdown a note of its text. */
-private val IMPORT_TYPES = MARKDOWN_TYPES + "application/pdf"
+private const val DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+private val IMPORT_TYPES = MARKDOWN_TYPES + "application/pdf" + DOCX_TYPE
+
+private fun pickedImport(resolver: android.content.ContentResolver, uri: Uri, intentType: String? = null): PendingImport {
+    val name = displayNameOf(resolver, uri)
+    val type = intentType ?: runCatching { resolver.getType(uri) }.getOrNull()
+    val extension = name?.substringAfterLast('.', "")?.lowercase()
+    val format = when {
+        type == DOCX_TYPE || extension == "docx" -> ImportFormat.DOCX
+        type in MARKDOWN_TYPES || extension in MARKDOWN_EXTENSIONS -> ImportFormat.MARKDOWN
+        else -> ImportFormat.PDF
+    }
+    return PendingImport(com.xnotes.core.util.Paths.stem(name ?: "Document"), uri.toString(), format)
+}
 
 private fun displayNameOf(resolver: android.content.ContentResolver, uri: Uri): String? = if(uri.scheme=="file") uri.lastPathSegment else runCatching {
     resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->

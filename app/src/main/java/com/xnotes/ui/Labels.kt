@@ -77,18 +77,13 @@ val MarkupMode.labelRes: Int
         MarkupMode.SQUIGGLY -> R.string.markup_squiggly
     }
 
-
 @get:StringRes
 val ToolbarItem.labelRes: Int
     get() = when (this) {
         ToolbarItem.HOME -> R.string.toolbar_home
         ToolbarItem.TITLE -> R.string.toolbar_title
         ToolbarItem.SIDEBAR -> R.string.toolbar_sidebar
-        ToolbarItem.PEN -> R.string.tool_pen
-        ToolbarItem.DASHED -> R.string.tool_dashed
-        ToolbarItem.CALLIGRAPHY -> R.string.tool_calligraphy
-        ToolbarItem.SPEED -> R.string.tool_speed
-        ToolbarItem.TAPER -> R.string.tool_taper
+        ToolbarItem.PEN -> R.string.toolbar_pens
         ToolbarItem.HIGHLIGHTER -> R.string.tool_highlighter
         ToolbarItem.ERASER -> R.string.tool_eraser
         ToolbarItem.PAN -> R.string.tool_pan
@@ -100,6 +95,7 @@ val ToolbarItem.labelRes: Int
         ToolbarItem.TAPE -> R.string.tool_tape
         ToolbarItem.INSERT_SPACE -> R.string.tool_insert_space
         ToolbarItem.MAP -> R.string.tool_map
+        ToolbarItem.SEARCH -> R.string.search
         ToolbarItem.SHAPE -> R.string.tool_shape
         ToolbarItem.RULER -> R.string.tool_ruler
         ToolbarItem.TEXT -> R.string.tool_text
@@ -168,7 +164,6 @@ val GroupBy.labelRes: Int
         GroupBy.COLOUR -> R.string.colour
     }
 
-/** The group-by chip's label: "Grouped by date", or "No grouping". */
 @get:StringRes
 val GroupBy.chipRes: Int
     get() = when (this) {
@@ -186,7 +181,6 @@ val FolderPlacement.labelRes: Int
         FolderPlacement.HIDDEN -> R.string.folders_hidden
     }
 
-/** [ExplorerWords] read from string resources. */
 internal class ResourceWords(private val res: Resources) : ExplorerWords {
     private val months = res.getStringArray(R.array.months)
     private val shortMonths = res.getStringArray(R.array.months_short)

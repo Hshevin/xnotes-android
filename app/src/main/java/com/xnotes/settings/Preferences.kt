@@ -8,19 +8,13 @@ import com.xnotes.core.model.Rgba
 import com.xnotes.core.util.NameTemplate
 import org.json.JSONObject
 
-/**
- * Global, document-independent preferences (spec 09 §4). Forgiving load: every
- * field falls back to its default if missing or malformed.
- */
 data class Preferences(
     val uiAppearance: String = "system", // "system" (follows OS dark/light) | "dark" | "light"
-    val materialMode: MaterialColourMode = MaterialColourMode.DUAL,
-    val materialSingleSeed: Rgba = DEFAULT_MATERIAL_SINGLE,
-    val materialDualSeed: Rgba = DEFAULT_MATERIAL_DUAL,
+    val materialMode: MaterialColourMode = MaterialColourMode.CUSTOM,
+    val materialAccent: Rgba = DEFAULT_MATERIAL_ACCENT,
     val materialStyle: MaterialStyle = MaterialStyle.TONAL_SPOT,
-    /** Material contrast level, -1 (reduced) .. 0 (standard) .. 1 (high). */
     val materialContrast: Double = 0.0,
-    val materialSurfaceSeed: Rgba = DEFAULT_MATERIAL_SURFACE,
+    val materialSurface: Rgba? = DEFAULT_MATERIAL_SURFACE,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
     val toolbarLook: ToolbarLook = ToolbarLook(),
     val hideWindowDecoration: Boolean = false,
@@ -28,98 +22,61 @@ data class Preferences(
     val pageTemplatePdf: String? = null,
     val defaultTemplate: String = "color", // "color" | "pdf"
     val defaultPageSize: PageSize = PageSize.A4,
-    /** Filename template for new notes; see [com.xnotes.core.util.NameTemplate]. */
     val newNoteNameTemplate: String = NameTemplate.DEFAULT,
     val defaultPageOrientation: Orientation = Orientation.PORTRAIT,
-    /** Width of a [PageSize.CUSTOM] page, in millimetres. Ignored by every named size. */
     val customPageWidthMm: Double = 210.0,
-    /** Height of a [PageSize.CUSTOM] page, in millimetres. Ignored by every named size. */
     val customPageHeightMm: Double = 297.0,
-    /** Whether a finger draws (true) or pans (false, default). The stylus always draws. */
     val fingerDraws: Boolean = false,
-    /** Panning allowed while zoom is locked: "single" (default) | "double" | "none". */
     val zoomLockPan: String = "single",
     val newSplitPosition: String = "right", // new home: left | right | top | bottom
-    /** Whether holding a freehand ink stroke still snaps it to a recognized shape. */
     val detectShapes: Boolean = true,
-    /** Tool the stylus side button activates while held; "none" disables it. */
     val penButtonTool: String = "none",
     val penShortcuts: List<com.xnotes.pen.PenShortcut> = emptyList(),
-    /** Longest gap (ms) between the two presses of a recorded button's double press. */
     val penDoublePressMs: Int = com.xnotes.pen.PenBinding.DEFAULT_DOUBLE_PRESS_MS,
-    /** Whether the side-button tool also activates during hover (no contact needed); eraser/pan only. */
     val penButtonHover: Boolean = false,
-    /** Action mapped to a clean two-finger tap; "none" (default) disables it. */
     val twoFingerTap: String = "none",
-    /** Action mapped to a clean three-finger tap; "none" (default) disables it. */
     val threeFingerTap: String = "none",
-    /** Whether the volume keys turn pages in a note (up for the previous page, down for the next). */
+    val fourFingerTap: String = "debug",
     val volumeKeysTurnPages: Boolean = false,
-    /** Horizontal margin (px) on each side of the page column; 0 ⇒ fit-width fills the screen. */
     val sideMargin: Double = 16.0,
-    /** Whether the hairline outline around every page is left undrawn. */
     val hidePageBorders: Boolean = false,
-    /** Whether page indicators, thumbnails, outline and search show body page labels instead of absolute page numbers when a document has a body offset. */
     val showBodyPageNumbers: Boolean = false,
-    /** User zoom floor: when enabled, no zoom path goes below [minZoomPercent]%. */
     val minZoomEnabled: Boolean = false,
     val minZoomPercent: Int = 50,
-    /** User zoom ceiling: when enabled, no zoom path goes above [maxZoomPercent]%. */
     val maxZoomEnabled: Boolean = false,
     val maxZoomPercent: Int = 400,
-    /** Infinite canvas zoom range, as percentages. Far wider than a page's, since a canvas is
-     *  read at both a wall's scale and a hair's. */
     val canvasMinZoomPercent: Int = 2,
     val canvasMaxZoomPercent: Int = 6400,
-    /** Memory (MB) the page caches may hold, or 0 to size it to the device ([com.xnotes.canvas.CacheBudget]). */
     val cacheMemoryMb: Int = 0,
-    /** Whether wet ink keeps off the front buffer, so every stroke takes the ordinary canvas path. */
+    val tabCacheMb: Int = 0,
     val disableFrontBuffering: Boolean = false,
-    /** Open in fullscreen; null ⇒ auto (on unless the display has a camera cutout). */
     val startFullscreen: Boolean? = null,
-    /** An imported Helix code theme's file path, or null for the built-in colours. */
+    val openInTabs: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val scrollMomentum: Boolean = true,
     val codeThemePath: String? = null,
-    /** The imported code theme's original file name, shown in preferences. */
     val codeThemeName: String? = null,
-    /** Language "Paste as Code" assigns to pasted blocks; "plain" pastes unhighlighted. */
     val defaultCodeLanguage: String = "cpp",
-    /** Language the format bar's code toggle last applied; "" until a language is picked. */
     val lastCodeLanguage: String = "",
-    /** Whether typed markdown markers (# - ** `) convert the text as you write. */
     val markdownInput: Boolean = true,
-    /** Whether typing "/" at a word start opens the command menu. */
     val slashCommands: Boolean = true,
-    /** Layouts the explorer header's switcher offers, in switcher order. */
     val switcherLayouts: List<ExplorerLayout> = ExplorerLayout.entries,
     val sidebarRecent: Boolean = true,
     val sidebarPinned: Boolean = true,
     val sidebarColours: Boolean = true,
     val sidebarTrash: Boolean = true,
-    /** Where Home opens: "top" (the notes folder), "last" (the folder last shown) or "shelves" (the notes folder under Recent and Pinned). */
     val homeOpensTo: String = "top",
-    /** How the explorer writes dates: "relative" (2 days ago), "day" (Wed 17:30) or "date" (16 Sep 2026). */
     val dateStyle: String = "day",
-    /** Tapping a file previews it instead of opening it. */
     val tapPreviews: Boolean = false,
-    /** Days a deleted item waits in Trash: 0 deletes at once, [TRASH_FOREVER] keeps it until Trash is emptied. */
     val trashDays: Int = 30,
-    /** Each folder keeps its own view instead of every folder sharing one. */
     val perFolderViews: Boolean = false,
     val showFolderCounts: Boolean = true,
     val showExtensions: Boolean = false,
-    /** Whether an exported PDF gets a bookmark for each heading of the note's text. */
     val pdfHeadingBookmarks: Boolean = true,
-    /** The View menu's autoscroll speed in tenths of a paper millimetre per second; autoscroll itself always starts off. */
     val autoScrollSpeed: Int = AUTOSCROLL_DEFAULT,
 ) {
-    /**
-     * A new note's page size in document pixels. A named size is laid out under
-     * [defaultPageOrientation]; a custom one is taken as typed, since the two fields already say
-     * which way round the page goes.
-     */
     fun newPagePixels(dpi: Int = PageSize.DEFAULT_DPI): Pair<Double, Double> = defaultPageChoice.pixels(dpi)
 
-    /** The default page size, orientation and custom sides as one choice. */
     val defaultPageChoice: PageSizeChoice
         get() = PageSizeChoice(defaultPageSize, defaultPageOrientation, customPageWidthMm, customPageHeightMm)
 
@@ -144,6 +101,7 @@ data class Preferences(
         .put("pen_button_hover", penButtonHover)
         .put("two_finger_tap", twoFingerTap)
         .put("three_finger_tap", threeFingerTap)
+        .put("four_finger_tap", fourFingerTap)
         .put("volume_keys_turn_pages", volumeKeysTurnPages)
         .put("side_margin", sideMargin)
         .put("hide_page_borders", hidePageBorders)
@@ -155,27 +113,29 @@ data class Preferences(
         .put("canvas_min_zoom_percent", canvasMinZoomPercent)
         .put("canvas_max_zoom_percent", canvasMaxZoomPercent)
         .put("cache_memory_mb", cacheMemoryMb)
+        .put("tab_cache_mb", tabCacheMb)
         .put("disable_front_buffering", disableFrontBuffering)
         .apply {
-            if (materialMode != MaterialColourMode.SYSTEM) put("material_mode", materialMode.id)
-            if (materialSingleSeed != DEFAULT_MATERIAL_SINGLE) put("material_single_seed", Rgba.toHex(materialSingleSeed))
-            if (materialDualSeed != DEFAULT_MATERIAL_DUAL) put("material_dual_seed", Rgba.toHex(materialDualSeed))
-            // Keep the active colours readable by versions with a shared accent seed.
-            when (materialMode) {
-                MaterialColourMode.SYSTEM -> Unit
-                MaterialColourMode.SINGLE -> put("material_seed", Rgba.toHex(materialSingleSeed))
-                MaterialColourMode.DUAL -> put("material_seed", Rgba.toHex(materialDualSeed)).put("material_dual_tone", true)
+            // Saved in the single and dual tone shape older versions read: no surface is single tone.
+            val custom = materialMode == MaterialColourMode.CUSTOM
+            if (custom) put("material_mode", if (materialSurface == null) "single" else "dual")
+            if (custom || materialAccent != DEFAULT_MATERIAL_ACCENT) {
+                put("material_single_seed", Rgba.toHex(materialAccent)).put("material_dual_seed", Rgba.toHex(materialAccent))
             }
+            if (custom) put("material_seed", Rgba.toHex(materialAccent))
+            if (custom && materialSurface != null) put("material_dual_tone", true)
             if (materialStyle != MaterialStyle.TONAL_SPOT) put("material_style", materialStyle.id)
             if (materialContrast != 0.0) put("material_contrast", materialContrast)
-            if (materialMode == MaterialColourMode.DUAL || materialSurfaceSeed != DEFAULT_MATERIAL_SURFACE) {
-                put("material_surface_seed", Rgba.toHex(materialSurfaceSeed))
-            }
+            if (materialSurface == null) put("material_surface_auto", true)
+            else if (custom || materialSurface != DEFAULT_MATERIAL_SURFACE) put("material_surface_seed", Rgba.toHex(materialSurface))
             if (cornerStyle != CornerStyle.ROUNDED) put("corner_style", cornerStyle.id)
             if (toolbarLook.position != ToolbarPosition.TOP) put("toolbar_position", toolbarLook.position.id)
             if (toolbarLook.size != ToolbarSize.REGULAR) put("toolbar_size", toolbarLook.size.id)
             if (toolbarLook.floating) put("toolbar_floating", true)
             startFullscreen?.let { put("start_fullscreen", it) }
+            if (openInTabs) put("open_in_tabs", true)
+            if (keepScreenOn) put("keep_screen_on", true)
+            if (!scrollMomentum) put("scroll_momentum", false)
             codeThemePath?.let { put("code_theme_path", it) }
             codeThemeName?.let { put("code_theme_name", it) }
             put("default_code_language", defaultCodeLanguage)
@@ -199,26 +159,21 @@ data class Preferences(
         .put("autoscroll_speed", autoScrollSpeed)
 
     companion object {
-        /** The accent a two-tone setting saved without a seed of its own has always loaded as. */
         val LEGACY_ACCENT = Rgba(0, 230, 118, 255)
-        val DEFAULT_MATERIAL_SINGLE = Rgba(244, 67, 54, 255)
-        /** Bubblegum, the default two-tone theme: the launcher icon's pink over its violet. */
-        val DEFAULT_MATERIAL_DUAL = Rgba(255, 107, 154, 255)
+        val DEFAULT_MATERIAL_ACCENT = Rgba(255, 107, 154, 255)
         val DEFAULT_MATERIAL_SURFACE = Rgba(122, 92, 255, 255)
 
-        /** Morning, the default two-tone theme before Bubblegum. */
+        private val SINGLE_TONE_ACCENT = Rgba(244, 67, 54, 255)
+
         private val MORNING_ACCENT = Rgba(154, 124, 66, 255)
         private val MORNING_SURFACE = Rgba(61, 117, 230, 255)
 
-        /** [trashDays] for keeping deleted items until Trash is emptied by hand. */
         const val TRASH_FOREVER = -1
 
-        /** [autoScrollSpeed] bounds and default, in tenths of a mm per second. */
         const val AUTOSCROLL_MIN = 1
         const val AUTOSCROLL_MAX = 100
         const val AUTOSCROLL_DEFAULT = 20
 
-        /** Settable range of the min/max zoom limits, in percent (within the hard zoom bounds). */
         const val ZOOM_LIMIT_MIN_PCT = 20
         const val ZOOM_LIMIT_MAX_PCT = 1600
 
@@ -230,35 +185,37 @@ data class Preferences(
                 .let { if (it == "dark" || it == "light") it else "system" }
             val template = o.optString("default_template", "color").let { if (it == "pdf") "pdf" else "color" }
             val zoomLockPan = o.optString("zoom_lock_pan", "single").let { if (it == "double" || it == "none") it else "single" }
-            val tapActions = setOf("none", "undo", "redo", "toggle_pan", "toggle_eraser", "toggle_lasso", "toggle_previous")
-            fun tapAction(key: String) = o.optString(key, "none").let { if (it in tapActions) it else "none" }
+            val tapActions = setOf("none", "undo", "redo", "toggle_pan", "toggle_eraser", "toggle_lasso", "toggle_previous", "hide_tabs", "debug")
+            fun tapAction(key: String, default: String = "none") = o.optString(key, default).let { if (it in tapActions) it else default }
             val legacySeed = Rgba.fromHex(o.optString("material_seed"))
             val legacyDual = o.optBoolean("material_dual_tone", false)
-            val materialMode = MaterialColourMode.fromId(o.optString("material_mode")) ?: when {
-                legacyDual -> MaterialColourMode.DUAL
-                legacySeed != null -> MaterialColourMode.SINGLE
+            val savedMode = o.optString("material_mode").takeIf { it == "system" || it == "single" || it == "dual" }
+            // Single and dual tone are one custom mode now: single tone is the one without a surface colour.
+            val singleTone = savedMode == "single" || (savedMode == null && !legacyDual && legacySeed != null)
+            val materialMode = when {
+                savedMode != null -> if (savedMode == "system") MaterialColourMode.SYSTEM else MaterialColourMode.CUSTOM
+                legacyDual || legacySeed != null -> MaterialColourMode.CUSTOM
                 else -> MaterialColourMode.SYSTEM
             }
             val legacyDualAccent = legacySeed ?: Rgba.fromHex(o.optString("accent_color")) ?: LEGACY_ACCENT
             var dualSeed = Rgba.fromHex(o.optString("material_dual_seed"))
-                ?: if (legacyDual) legacyDualAccent else DEFAULT_MATERIAL_DUAL
+                ?: if (legacyDual) legacyDualAccent else DEFAULT_MATERIAL_ACCENT
             var surfaceSeed = Rgba.fromHex(o.optString("material_surface_seed"))
                 ?: if (legacyDual && !o.has("material_mode")) Rgba(33, 150, 243, 255) else DEFAULT_MATERIAL_SURFACE
             // Settings that kept Morning while it was the default never wrote its accent; they move to Bubblegum.
             if (!o.has("material_dual_seed") && dualSeed == MORNING_ACCENT && surfaceSeed == MORNING_SURFACE) {
-                dualSeed = DEFAULT_MATERIAL_DUAL
+                dualSeed = DEFAULT_MATERIAL_ACCENT
                 surfaceSeed = DEFAULT_MATERIAL_SURFACE
             }
             return Preferences(
                 penShortcuts = com.xnotes.pen.PenBindingsJson.read(o.optJSONArray("pen_shortcuts")),
                 uiAppearance = appearance,
                 materialMode = materialMode,
-                materialSingleSeed = Rgba.fromHex(o.optString("material_single_seed"))
-                    ?: legacySeed?.takeIf { !legacyDual } ?: DEFAULT_MATERIAL_SINGLE,
-                materialDualSeed = dualSeed,
+                materialAccent = if (!singleTone) dualSeed
+                else Rgba.fromHex(o.optString("material_single_seed")) ?: legacySeed ?: SINGLE_TONE_ACCENT,
                 materialStyle = MaterialStyle.fromId(o.optString("material_style")),
                 materialContrast = o.optDouble("material_contrast", 0.0).takeIf { it in -1.0..1.0 } ?: 0.0,
-                materialSurfaceSeed = surfaceSeed,
+                materialSurface = surfaceSeed.takeUnless { singleTone || o.optBoolean("material_surface_auto", false) },
                 cornerStyle = CornerStyle.fromId(o.optString("corner_style")),
                 toolbarLook = ToolbarLook(
                     position = ToolbarPosition.fromId(o.optString("toolbar_position")),
@@ -287,6 +244,7 @@ data class Preferences(
                 penButtonHover = o.optBoolean("pen_button_hover", false),
                 twoFingerTap = tapAction("two_finger_tap"),
                 threeFingerTap = tapAction("three_finger_tap"),
+                fourFingerTap = tapAction("four_finger_tap", "debug"),
                 volumeKeysTurnPages = o.optBoolean("volume_keys_turn_pages", false),
                 sideMargin = o.optDouble("side_margin", 16.0).coerceIn(0.0, 80.0),
                 hidePageBorders = o.optBoolean("hide_page_borders", false),
@@ -297,11 +255,15 @@ data class Preferences(
                 maxZoomPercent = o.optInt("max_zoom_percent", 400).coerceIn(ZOOM_LIMIT_MIN_PCT, ZOOM_LIMIT_MAX_PCT),
                 canvasMinZoomPercent = o.optInt("canvas_min_zoom_percent", 2).coerceIn(1, 100),
                 canvasMaxZoomPercent = o.optInt("canvas_max_zoom_percent", 6400).coerceIn(200, 100000),
+                tabCacheMb = com.xnotes.storage.TabCacheBudget.normalize(o.optInt("tab_cache_mb", 0)),
                 cacheMemoryMb = o.optInt("cache_memory_mb", 0).let {
                     if (it <= 0) 0 else it.coerceIn(com.xnotes.canvas.CacheBudget.MIN_MB, com.xnotes.canvas.CacheBudget.MAX_MB)
                 },
                 disableFrontBuffering = o.optBoolean("disable_front_buffering", false),
                 startFullscreen = if (o.has("start_fullscreen")) o.getBoolean("start_fullscreen") else null,
+                openInTabs = o.optBoolean("open_in_tabs", false),
+                keepScreenOn = o.optBoolean("keep_screen_on", false),
+                scrollMomentum = o.optBoolean("scroll_momentum", true),
                 codeThemePath = o.optString("code_theme_path").ifEmpty { null },
                 codeThemeName = o.optString("code_theme_name").ifEmpty { null },
                 defaultCodeLanguage = o.optString("default_code_language", "cpp")

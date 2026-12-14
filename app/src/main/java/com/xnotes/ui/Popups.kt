@@ -94,15 +94,14 @@ import kotlin.math.roundToInt
 import com.xnotes.ui.theme.Space
 import com.xnotes.ui.theme.TextSize
 
-/**
- * A stroke tool's menu (spec 10 §3), in three cards. The stroke: a preview, its colour and WIDTH.
- * How it answers the hand: PRESSURE / SENSITIVITY, the tool's signature control (MULTIPLIER for
- * calligraphy, THINNING / SMOOTHING / TOP SPEED for the speed pen, TIP WIDTH PERCENTAGE for the
- * taper pen) and STABILIZATION. How it sits on the page: OPACITY (hidden under neon), NEON, SCALE.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
+    ToolMenu(stringResource(tool.labelRes), onDismiss) { ToolSettings(editor, tool) }
+}
+
+@Composable
+internal fun ToolSettings(editor: ToolPopupHost, tool: Tool) {
     val base = remember { editor.toolConfig(tool) }
     var pressure by remember { mutableStateOf(base.pressureEnabled) }
     var sensitivity by remember { mutableStateOf(ToolConversions.minFactorToSensitivity(base.pressureMinFactor).toFloat()) }
@@ -172,80 +171,77 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     val hasGlow = tool.isStroke && tool != Tool.HIGHLIGHTER && tool != Tool.DASHED
     val range = ToolConversions.widthRange(tool)
 
-    ToolMenu(stringResource(tool.labelRes), onDismiss) {
-        // The stroke itself: how it comes out, its colour and its width.
-        MenuCard(buildList<MenuGroup> {
-            add {
-                StrokePreview(tool, current().copy(rgba = ink), editor, Modifier.padding(start = Space.s12, top = Space.s12, end = Space.s12))
-                // "Default" follows the toolbar's active ink colour; a colour picked here pins the tool to it.
-                MenuRow(stringResource(R.string.caption_colour)) {
-                    ColorOrNone(
-                        stringResource(R.string.default_choice),
-                        colorOverride,
-                        suggested = active ?: LocalPalette.current.text,
-                        onChange = { colorOverride = it; emit() },
-                    ) { d, p ->
-                        ColorPickerPopup(initial = colorOverride ?: active, recents = editor.hostRecentColors, onDismiss = d, onPick = p)
-                    }
+    // The stroke itself: how it comes out, its colour and its width.
+    MenuCard(buildList<MenuGroup> {
+        add {
+            StrokePreview(tool, current().copy(rgba = ink), editor, Modifier.padding(start = Space.s12, top = Space.s12, end = Space.s12))
+            // "Default" follows the toolbar's active ink colour; a colour picked here pins the tool to it.
+            MenuRow(stringResource(R.string.caption_colour)) {
+                ColorOrNone(
+                    stringResource(R.string.default_choice),
+                    colorOverride,
+                    suggested = active ?: LocalPalette.current.text,
+                    onChange = { colorOverride = it; emit() },
+                ) { d, p ->
+                    ColorPickerPopup(initial = colorOverride ?: active, recents = editor.hostRecentColors, onDismiss = d, onPick = p)
                 }
             }
-            add {
-                MenuSlider(
-                    stringResource(R.string.caption_width), width,
-                    range.start.toFloat()..range.endInclusive.toFloat(), step = ToolConversions.WIDTH_STEP.toFloat(),
-                ) { width = it; emit() }
+        }
+        add {
+            MenuSlider(
+                stringResource(R.string.caption_width), width,
+                range.start.toFloat()..range.endInclusive.toFloat(), step = ToolConversions.WIDTH_STEP.toFloat(),
+            ) { width = it; emit() }
+        }
+        if (tool == Tool.HIGHLIGHTER) add { MenuSlider(stringResource(R.string.caption_intensity), intensity, 10f..100f) { intensity = it; emit() } }
+        if (tool == Tool.DASHED) {
+            add { MenuSlider(stringResource(R.string.caption_dash), dashLen, 2f..40f) { dashLen = it; emit() } }
+            add { MenuSlider(stringResource(R.string.caption_gap), gapLen, 2f..40f) { gapLen = it; emit() } }
+        }
+    })
+    // How it answers the hand.
+    MenuCard(buildList<MenuGroup> {
+        if (hasPressure) add {
+            MenuSwitch(stringResource(R.string.caption_pressure), pressure) { pressure = it; emit() }
+            if (pressure) MenuSlider(stringResource(R.string.caption_sensitivity), sensitivity, 0f..100f, child = true) { sensitivity = it; emit() }
+        }
+        if (tool == Tool.CALLIGRAPHY) add { MenuSlider(stringResource(R.string.caption_multiplier), multiplier, 1f..5f) { multiplier = it; emit() } }
+        if (tool == Tool.SPEED) {
+            add { MenuSlider(stringResource(R.string.caption_thinning), speed, 0f..100f) { speed = it; emit() } }
+            add { MenuSlider(stringResource(R.string.caption_smoothing), smoothing, 0f..100f) { smoothing = it; emit() } }
+            add { MenuSlider(stringResource(R.string.caption_top_speed), topSpeed, 0f..100f) { topSpeed = it; emit() } }
+        }
+        if (tool == Tool.TAPER) add { MenuSlider(stringResource(R.string.caption_tip_width), taperTip, 0f..100f) { taperTip = it; emit() } }
+        // A straight-segment lock, for ruling and underlining.
+        if (tool == Tool.HIGHLIGHTER) add { MenuSwitch(stringResource(R.string.caption_straight_line), straight) { straight = it; emit() } }
+        // STABILIZATION steadies the path while drawing; a straight line has nothing to steady.
+        if (tool.isStroke && !(tool == Tool.HIGHLIGHTER && straight)) add {
+            MenuSwitch(stringResource(R.string.caption_stabilization), steady) { steady = it; emit() }
+            if (steady) {
+                MenuSlider(stringResource(R.string.caption_strength), steadyStrength, 0f..100f, child = true) { steadyStrength = it; emit() }
+                MenuSlider(stringResource(R.string.caption_crossover), crossover, 0f..100f, child = true) { crossover = it; emit() }
             }
-            if (tool == Tool.HIGHLIGHTER) add { MenuSlider(stringResource(R.string.caption_intensity), intensity, 10f..100f) { intensity = it; emit() } }
-            if (tool == Tool.DASHED) {
-                add { MenuSlider(stringResource(R.string.caption_dash), dashLen, 2f..40f) { dashLen = it; emit() } }
-                add { MenuSlider(stringResource(R.string.caption_gap), gapLen, 2f..40f) { gapLen = it; emit() } }
-            }
-        })
-        // How it answers the hand.
-        MenuCard(buildList<MenuGroup> {
-            if (hasPressure) add {
-                MenuSwitch(stringResource(R.string.caption_pressure), pressure) { pressure = it; emit() }
-                if (pressure) MenuSlider(stringResource(R.string.caption_sensitivity), sensitivity, 0f..100f, child = true) { sensitivity = it; emit() }
-            }
-            if (tool == Tool.CALLIGRAPHY) add { MenuSlider(stringResource(R.string.caption_multiplier), multiplier, 1f..5f) { multiplier = it; emit() } }
-            if (tool == Tool.SPEED) {
-                add { MenuSlider(stringResource(R.string.caption_thinning), speed, 0f..100f) { speed = it; emit() } }
-                add { MenuSlider(stringResource(R.string.caption_smoothing), smoothing, 0f..100f) { smoothing = it; emit() } }
-                add { MenuSlider(stringResource(R.string.caption_top_speed), topSpeed, 0f..100f) { topSpeed = it; emit() } }
-            }
-            if (tool == Tool.TAPER) add { MenuSlider(stringResource(R.string.caption_tip_width), taperTip, 0f..100f) { taperTip = it; emit() } }
-            // A straight-segment lock, for ruling and underlining.
-            if (tool == Tool.HIGHLIGHTER) add { MenuSwitch(stringResource(R.string.caption_straight_line), straight) { straight = it; emit() } }
-            // STABILIZATION steadies the path while drawing; a straight line has nothing to steady.
-            if (tool.isStroke && !(tool == Tool.HIGHLIGHTER && straight)) add {
-                MenuSwitch(stringResource(R.string.caption_stabilization), steady) { steady = it; emit() }
-                if (steady) {
-                    MenuSlider(stringResource(R.string.caption_strength), steadyStrength, 0f..100f, child = true) { steadyStrength = it; emit() }
-                    MenuSlider(stringResource(R.string.caption_crossover), crossover, 0f..100f, child = true) { crossover = it; emit() }
-                }
-            }
-        })
-        // How it sits on the page.
-        MenuCard(buildList<MenuGroup> {
-            // Neon paints at full strength whatever the opacity, so opacity hides under it.
-            if (tool.isStroke && tool != Tool.HIGHLIGHTER && !(hasGlow && glow)) add {
-                MenuSwitch(stringResource(R.string.caption_opacity), faded) { faded = it; emit() }
-                if (faded) MenuSlider(stringResource(R.string.caption_intensity), opacity, 10f..100f, step = 1f, child = true) { opacity = it; emit() }
-            }
-            if (hasGlow) add {
-                MenuSwitch(stringResource(R.string.caption_neon), glow) { glow = it; emit() }
-                if (glow) MenuSlider(stringResource(R.string.caption_glow_intensity), glowIntensity, 0f..100f, child = true) { glowIntensity = it; emit() }
-            }
-            // INVERSE swaps the multiply blend for a screen one, so the marker lightens the
-            // page instead of darkening it. A multiply has nothing to darken on a dark page.
-            if (tool == Tool.HIGHLIGHTER) add { MenuSwitch(stringResource(R.string.caption_inverse), inverse) { inverse = it; emit() } }
-            // SCALE off: ink keeps a constant on-screen thickness whatever zoom you draw at.
-            add { MenuSwitch(stringResource(R.string.caption_scale), scale) { scale = it; emit() } }
-        })
-    }
+        }
+    })
+    // How it sits on the page.
+    MenuCard(buildList<MenuGroup> {
+        // Neon paints at full strength whatever the opacity, so opacity hides under it.
+        if (tool.isStroke && tool != Tool.HIGHLIGHTER && !(hasGlow && glow)) add {
+            MenuSwitch(stringResource(R.string.caption_opacity), faded) { faded = it; emit() }
+            if (faded) MenuSlider(stringResource(R.string.caption_intensity), opacity, 10f..100f, step = 1f, child = true) { opacity = it; emit() }
+        }
+        if (hasGlow) add {
+            MenuSwitch(stringResource(R.string.caption_neon), glow) { glow = it; emit() }
+            if (glow) MenuSlider(stringResource(R.string.caption_glow_intensity), glowIntensity, 0f..100f, child = true) { glowIntensity = it; emit() }
+        }
+        // INVERSE swaps the multiply blend for a screen one, so the marker lightens the
+        // page instead of darkening it. A multiply has nothing to darken on a dark page.
+        if (tool == Tool.HIGHLIGHTER) add { MenuSwitch(stringResource(R.string.caption_inverse), inverse) { inverse = it; emit() } }
+        // SCALE off: ink keeps a constant on-screen thickness whatever zoom you draw at.
+        add { MenuSwitch(stringResource(R.string.caption_scale), scale) { scale = it; emit() } }
+    })
 }
 
-/** One side of a custom page in millimetres; only a value inside the settable range reaches [onChange]. */
 @Composable
 internal fun SideField(label: String, mm: Double, modifier: Modifier, onChange: (Double) -> Unit) {
     Column(modifier) {
@@ -264,11 +260,6 @@ internal fun SideField(label: String, mm: Double, modifier: Modifier, onChange: 
     }
 }
 
-/**
- * The cards that set [t] on a page-style level: its colours (the paper when [withPaper], the
- * template's ink and accent when [withInk], then its colour parameters), then its lengths and
- * numbers. Each falls back to [lower] (the level below, when its values apply) and then the template.
- */
 @Composable
 internal fun TemplateCards(
     t: com.xnotes.core.template.Template?,
@@ -314,7 +305,6 @@ internal fun TemplateCards(
     if (t != null) MenuCard(templateValueGroups(t, style, lower, dpi, apply))
 }
 
-/** [t]'s lengths and numbers as sliders, the spacing one first and in mm like every other length. */
 private fun templateValueGroups(
     t: com.xnotes.core.template.Template,
     style: PageStyle,
@@ -366,7 +356,6 @@ internal fun StyleCaption(text: String) {
     )
 }
 
-/** Eraser configuration popup: a STROKE/AREA mode picker and a SIZE slider (the eraser radius). */
 @Composable
 fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     val base = remember { editor.toolConfig(Tool.ERASER) }
@@ -410,7 +399,6 @@ fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     }
 }
 
-/** Select-tool configuration popup: just a SWITCH BACK toggle, mirroring the eraser's. */
 @Composable
 fun SelectConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     val base = remember { editor.toolConfig(Tool.SELECT) }
@@ -427,11 +415,6 @@ fun SelectConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     }
 }
 
-/**
- * Tape popup: what a drag lays (a straight strip, a rectangle or a freehand band), its colour and
- * pattern, the width of a strip or band, and Reveal all / Cover all for every tape in the note or
- * canvas. Like the pens, tape follows the toolbar's ink colour unless a colour is picked here.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TapeConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
@@ -493,7 +476,6 @@ fun TapeConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     }
 }
 
-/** Insert space popup: the colour new room takes. Default leaves it the page's own colour. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InsertSpaceConfigPopup(editor: Editor, onDismiss: () -> Unit) {
@@ -520,10 +502,6 @@ fun InsertSpaceConfigPopup(editor: Editor, onDismiss: () -> Unit) {
     }
 }
 
-/**
- * Text markup tool popup: what a drag over PDF text does (select it, or one of the four marks) and,
- * in Highlight mode, how deep it goes. A mark takes the toolbar's active ink colour.
- */
 @Composable
 fun MarkupToolPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     val base = remember { editor.toolConfig(Tool.MARKUP) }
@@ -560,9 +538,6 @@ private fun markupIcon(mode: MarkupMode): ImageVector = when (mode) {
     MarkupMode.SQUIGGLY -> XnotesIcons.squiggly
 }
 
-/** Colour switcher (spec 10 §4): the toolbar swatch picker — opens the shared [ColorPickerPopup]
- *  and writes the chosen colour back to swatch [index]. Picks apply live; the final colour is
- *  remembered into recents when the popup closes. */
 @Composable
 fun ColorSwitcherPopup(host: ToolPopupHost, index: Int, onDismiss: () -> Unit) {
     ColorPickerPopup(
@@ -638,12 +613,10 @@ internal val NoTicks
         disabledInactiveTickColor = Color.Transparent,
     )
 
-/** [value] moved to the nearest [step] from the start of [range], held at its ends. */
 internal fun snapTo(value: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float {
     return (range.start + ((value - range.start) / step).roundToInt() * step)
         .coerceIn(range.start, range.endInclusive)
 }
-
 
 @Composable
 internal fun KindChip(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
@@ -667,12 +640,6 @@ internal fun KindChip(icon: ImageVector, label: String, selected: Boolean, onCli
     }
 }
 
-/**
- * The app's dropdown menu: material's, pinned to the palette menu surface and given a
- * hairline border so it reads against same-tone surfaces (the backstage, OLED black)
- * where a shadow alone vanishes. Shadows material3's composable for every same-package
- * caller that doesn't import material's directly.
- */
 @Composable
 internal fun DropdownMenu(
     expanded: Boolean,
@@ -682,6 +649,8 @@ internal fun DropdownMenu(
     properties: PopupProperties = PopupProperties(focusable = true),
     shape: Shape = MaterialTheme.shapes.large,
     containerColor: Color = LocalPalette.current.menuBg.toComposeColor(),
+    // A pinned menu stays open while the page under it is used, until its caller closes it.
+    pinned: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -693,7 +662,7 @@ internal fun DropdownMenu(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
         offset = offset,
-        properties = properties,
+        properties = if (pinned) PopupProperties(focusable = false, dismissOnClickOutside = false) else properties,
         shape = shape,
         containerColor = containerColor,
         border = BorderStroke(1.dp, palette.border.toComposeColor()),
@@ -703,10 +672,8 @@ internal fun DropdownMenu(
     }
 }
 
-/** A bar's icons sit this far in from its rounded ends. */
 internal val BAR_END = 4.dp
 
-/** The frame of a bar or card floating by what it acts on: the menus' surface and corners with a hairline edge. */
 @Composable
 internal fun Modifier.floatingBar(shape: Shape = MaterialTheme.shapes.large): Modifier {
     val palette = LocalPalette.current
@@ -715,14 +682,8 @@ internal fun Modifier.floatingBar(shape: Shape = MaterialTheme.shapes.large): Mo
         .clip(shape)
 }
 
-/** A menu's rows sit this far in from its edges, so a press or the current choice is a pill. */
 private val MENU_ROW_INSET = 8.dp
 
-/**
- * The app's menu row: rounded and inset from the menu's edges, its icons dim beside its label.
- * [selected] fills it with the selection container and [danger] colours a destructive action.
- * Shadows material3's composable like [DropdownMenu] does.
- */
 @Composable
 internal fun DropdownMenuItem(
     text: @Composable () -> Unit,
@@ -771,7 +732,6 @@ internal fun DropdownMenuItem(
     }
 }
 
-/** A menu action: its [icon] and [label]; [more] marks one that opens further rows. */
 @Composable
 internal fun MenuItem(
     label: String,
@@ -791,7 +751,6 @@ internal fun MenuItem(
     )
 }
 
-/** The first row of a menu's sub-page: its [label], and the way back to the rows it came from. */
 @Composable
 internal fun MenuBack(label: String, onBack: () -> Unit) {
     DropdownMenuItem(
@@ -801,13 +760,11 @@ internal fun MenuBack(label: String, onBack: () -> Unit) {
     )
 }
 
-/** The hairline between a menu's groups. */
 @Composable
 internal fun MenuDivider() {
     Box(Modifier.fillMaxWidth().padding(horizontal = Space.s12, vertical = Space.s6).height(1.dp).background(LocalPalette.current.border.toComposeColor()))
 }
 
-/** A small heading over a group of a menu's rows. */
 @Composable
 internal fun MenuCaption(text: String) {
     Text(
@@ -820,7 +777,6 @@ internal fun MenuCaption(text: String) {
     )
 }
 
-/** A menu row for one of several choices; the current one wears the selection container. */
 @Composable
 internal fun ChoiceMenuItem(
     selected: Boolean,
@@ -858,12 +814,6 @@ internal fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/**
- * The items of a font dropdown, shared by the flow format bar, the text tool
- * config popup and the text box style bar. Each entry previews in its own
- * family; [monoOnly] restricts the list to monospace families. A null pick
- * (offered when [withDefault]) means "inherit the document default".
- */
 @Composable
 fun FontMenuItems(
     current: FontFace?,
