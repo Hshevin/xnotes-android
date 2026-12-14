@@ -1,6 +1,5 @@
 package com.xnotes.gl
 
-import android.os.SharedMemory
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.CanvasBackground
@@ -18,7 +17,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
@@ -155,9 +153,7 @@ class CanvasSceneHiddenLayersTest {
             scene.upsert(item, partsAt(y), Rect(8.0, y - 4.0, 48.0, 8.0))
         }
 
-        fun drain() {
-            CanvasScene::class.java.getDeclaredMethod("drainEdits").apply { isAccessible = true }.invoke(scene)
-        }
+        fun drain() = scene.drainForTest()
 
         fun record(item: CanvasItem): Any? = field<Map<CanvasItem, Any>>(scene, "records")[item]
 
@@ -168,14 +164,7 @@ class CanvasSceneHiddenLayersTest {
             return field<List<Any>>(scene, "visible").map { field<CanvasItem>(it, "item") }
         }
 
-        fun close() {
-            for (name in listOf("store", "wetStore", "tailStore")) {
-                val bufferStore = field<GeometryStore>(scene, name)
-                val mapped = field<MutableSet<ByteBuffer>>(bufferStore, "mapped")
-                mapped.toList().forEach(SharedMemory::unmap)
-                mapped.clear()
-            }
-        }
+        fun close() = scene.releaseGeometryForTest()
     }
 
     private fun withScene(test: (Fixture) -> Unit) {

@@ -37,15 +37,20 @@ internal class CanvasRenderCache(private val ink: MetalInk) {
         }
         fun cachedEdge(item: CanvasItem) = (cached[item]?.singleOrNull() as? MetalPicture)?.edge ?: 0
         CanvasRaster.fit(targets, cached = ::cachedEdge)
+        // A resize can span several frames. Charge the old pictures until they are replaced.
+        fun pixels(edge: Int) = edge.toLong() * edge
+        var spare = CanvasRaster.BUDGET_BYTES / 4 - targets.keys.sumOf { pixels(cachedEdge(it)) }
         needsFrame = false
         var images = 0
         for ((item, edge) in targets) {
-            if (cachedEdge(item) == edge) continue
-            if (item is ImageItem && images++ >= 2) {
+            val change = pixels(edge) - pixels(cachedEdge(item))
+            if (change == 0L) continue
+            if (change > spare || (item is ImageItem && images++ >= 2)) {
                 needsFrame = true
                 continue
             }
             cached[item] = listOf(picture(item, edge, night))
+            spare -= change
         }
         return cached
     }

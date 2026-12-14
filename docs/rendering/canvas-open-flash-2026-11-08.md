@@ -12,7 +12,7 @@ test3 APK（`6f00c91b`），Android 12 arm64 模拟器，显示覆盖 2160×1350
 
 ## 修复
 
-1. **停留在菜单（用户提出的方案）**：`InfiniteEditor.opening` 在 `replaceDocument`（打开／新建画布）时置真；新 Surface 的第一帧上屏（`InfiniteCanvasView.onFirstFrame`）或已有 Surface 的下一帧上屏后清除，最多 `OPENING_HOLD_MS = 600` ms。`MainActivity` 在 `opening` 且主菜单仍组合在下层（`paneHomes` 为空）时，把编辑窗格容器设为透明并在 Initial 阶段吞掉触摸，用户看到的仍是菜单，画好后一次切换。容器始终存在，只改修饰参数，不改变画布宿主结构。
+1. **停留在菜单**。打开或新建画布时，`InfiniteEditor.beginOpening` 通过 `InfiniteCanvasView.publishThen` 将本次打开的结束通知与画面一起提交。只有当前宿主绘制了尺寸有效的新帧，或等满 600 毫秒，才结束本次等待。等待中重挂时，新宿主重新提交，旧帧和旧超时通知随之失效。主菜单仍在下层时，`MainActivity` 在等待期间保持编辑窗格透明并拦截触摸，宿主结构保持不变。
 2. **纸面覆盖**：每次 `surfaceCreated` 给画布 View 设纸面颜色背景（画在窗口层，盖住空 Surface），第一帧交换后移除。用于从后台返回、单窗格首页打开等下层没有菜单的情况。纸面颜色变化时覆盖同步更新，夜间模式为深色，不闪白。GL 一直画不出时覆盖保持纸面颜色而非黑色。
 3. **无尺寸帧清屏**：`GlRenderer.onDrawFrame` 在尺寸未知时也用纸面颜色清屏。
 

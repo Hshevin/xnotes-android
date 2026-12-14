@@ -263,11 +263,6 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
         else sink.upsert(part, mesh?.parts.orEmpty())
     }
 
-    fun forget() {
-        nodes.clear(); edges.clear(); relations.clear(); chips.clear()
-        items = emptyList()
-    }
-
     fun clear(sink: MapSceneSink) {
         for ((part, _) in nodes.values) sink.remove(part)
         for ((part, _) in edges.values) sink.remove(part)

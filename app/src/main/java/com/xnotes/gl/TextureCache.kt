@@ -161,6 +161,8 @@ class TextureCache internal constructor(
         }
     }
 
+    internal fun discardPending() = requests.retainTargets(emptyMap())
+
     fun close() = requests.close()
 
     fun release() {

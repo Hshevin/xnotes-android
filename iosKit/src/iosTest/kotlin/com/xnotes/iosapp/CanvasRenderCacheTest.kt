@@ -4,6 +4,7 @@ package com.xnotes.iosapp
 
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.infinite.CanvasRaster
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.shapes.ShapeKind
@@ -15,6 +16,36 @@ import platform.Foundation.writeToFile
 import platform.UIKit.UIImagePNGRepresentation
 
 class CanvasRenderCacheTest {
+    @Test fun zoomingOutKeepsBothOldAndNewPicturesWithinBudgetOnEveryFrame() {
+        val cache = CanvasRenderCache(assertNotNull(MetalInk.createOrNull()))
+        val file = KFiles.tempDirectory() / "canvas-${Uuids.random()}.png"
+        val surface = CgSurfaceFactory.create(8, 8)
+        try {
+            surface.fill(Rgba(0, 0, 0))
+            assertTrue(UIImagePNGRepresentation(surface.image())!!.writeToFile(file.toString(), atomically = true))
+            val image = ImageData(file, 8, 8)
+            val small = List(6) { ImageItem(image, Rect(it * 110.0, 0.0, 100.0, 100.0)) }
+            val large = List(5) { ImageItem(image, Rect(it * 1600.0, 150.0, 1500.0, 1500.0)) }
+            fun settle(visible: List<ImageItem>, zoom: Double) {
+                repeat(visible.size) {
+                    val frame = cache.prepare(visible, zoom, false, emptyMap())
+                    val bytes = frame.values.sumOf { (it.single() as MetalPicture).edge.let { edge -> 4L * edge * edge } }
+                    assertTrue(bytes <= CanvasRaster.BUDGET_BYTES, "Frame held ${bytes} bytes")
+                    if (!cache.needsFrame) {
+                        assertEquals(visible.toSet(), frame.keys.toSet())
+                        return
+                    }
+                }
+                fail("Visible pictures never finished loading")
+            }
+            settle(small, 16.0)
+            settle(large + small, 1.0)
+        } finally {
+            surface.recycle()
+            KFiles.system.deleteRecursively(file)
+        }
+    }
+
     @Test fun scratchRendererReleasesItsContextEvenWhenDrawingIsInterrupted() {
         val surface = CgSurfaceFactory.create(8, 8)
         try {

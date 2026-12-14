@@ -475,7 +475,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
 
     private val sceneLayers = java.util.IdentityHashMap<CanvasItem, String?>()
 
-    private fun rebuildScene() {
+    private fun installDocumentScene() {
         val vectorJobs = ArrayList<VectorMeshRequest>()
         scene.batch(afterCommit = {
             vectorMeshGen.clear()
@@ -484,7 +484,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             scene.reset(imageDecodeBinding)
             sceneLayers.clear()
             for (item in document.items) pushItem(item, vectorJobs)
-            map.reproject()
+            map = newMap(document)
+            stackedMapParts = map.parts
             publishLayerOrder()
         }
     }
@@ -2517,11 +2518,21 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
 
     private var palette: Palette? = null
 
+    private fun updatePaper() {
+        val wasNight = view.lightBlackInk
+        palette?.let { if (it.isDark != view.darkAppearance) view.darkAppearance = it.isDark }
+        view.paperColor = document.background.paperColor ?: palette?.paper ?: Rgba(255, 255, 255)
+        toolbarLightBlackInk = view.lightBlackInk
+        if (wasNight == view.lightBlackInk || map.parts.isEmpty()) return
+        // A normal map notification would overwrite the pen's in-progress overlay.
+        map.refresh(announce = false)
+        refreshMapField()
+        view.publish()
+    }
+
     fun applyPalette(palette: Palette) {
         this.palette = palette
-        view.darkAppearance = palette.isDark
-        view.paperColor = document.background.paperColor ?: palette.paper
-        toolbarLightBlackInk = view.lightBlackInk
+        updatePaper()
         view.accent = palette.accent
         // The pills are meshed in the accent, so a new one means new triangles for each.
         val look = com.xnotes.core.model.AudioLook.current
@@ -2588,21 +2599,18 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         // A pending stroke can still make the pad visible on its own thread.
         pad.release()
         document = next
-        map = newMap(next)
-        stackedMapParts = map.parts
         imageDecodeBinding = Any()
         next.listener = modelListener
         selection = CanvasSelection(next)
         hasSelection = false
         history.clear()
-        interaction.resetGestureState()
         view.background = next.background
-        view.paperColor = next.background.paperColor ?: view.paperColor
-        toolbarLightBlackInk = view.lightBlackInk
-        rebuildScene()
+        updatePaper()
+        installDocumentScene()
+        interaction.resetGestureState()
         appliedInitialView = false
         applyInitialView()
-        refresh()
+        onMapChanged()
         view.publish()
         beginOpening()
     }
@@ -2709,8 +2717,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     fun setBackground(background: CanvasBackground) {
         document.background = background
         view.background = background
-        view.paperColor = background.paperColor ?: view.paperColor
-        toolbarLightBlackInk = view.lightBlackInk
+        updatePaper()
         markDirty()
     }
 

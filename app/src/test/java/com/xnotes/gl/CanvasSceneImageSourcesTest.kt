@@ -1,6 +1,5 @@
 package com.xnotes.gl
 
-import android.os.SharedMemory
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.LiftTransform
 import com.xnotes.core.model.ImageData
@@ -11,7 +10,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
-import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
@@ -233,10 +231,7 @@ class CanvasSceneImageSourcesTest {
 
         fun put(item: ImageItem) = scene.upsertImage(item, item.bounds())
 
-        fun drain() {
-            CanvasScene::class.java.getDeclaredMethod("drainEdits").apply { isAccessible = true }
-                .invoke(scene)
-        }
+        fun drain() = scene.drainForTest()
 
         fun request(source: ImageData) {
             assertSame(textures, scene.textures)
@@ -248,12 +243,7 @@ class CanvasSceneImageSourcesTest {
         fun close() {
             work.clear()
             try { textures.close() } finally {
-                for (name in listOf("store", "wetStore", "tailStore")) {
-                    val store = field<GeometryStore>(scene, name)
-                    val mapped = field<MutableSet<ByteBuffer>>(store, "mapped")
-                    mapped.toList().forEach(SharedMemory::unmap)
-                    mapped.clear()
-                }
+                scene.releaseGeometryForTest()
             }
         }
     }

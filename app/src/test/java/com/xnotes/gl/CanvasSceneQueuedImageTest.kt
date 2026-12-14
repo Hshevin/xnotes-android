@@ -1,6 +1,5 @@
 package com.xnotes.gl
 
-import android.os.SharedMemory
 import com.xnotes.core.geometry.Flip
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.ItemMesher
@@ -20,7 +19,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
@@ -275,9 +273,7 @@ class CanvasSceneQueuedImageTest {
             return ImageData(file, 1, 1)
         }
 
-        fun drain() {
-            CanvasScene::class.java.getDeclaredMethod("drainEdits").apply { isAccessible = true }.invoke(scene)
-        }
+        fun drain() = scene.drainForTest()
 
         fun recordOrNull(item: CanvasItem): Any? = field<Map<CanvasItem, Any>>(scene, "records")[item]
 
@@ -285,12 +281,7 @@ class CanvasSceneQueuedImageTest {
 
         fun close() {
             try {
-                for (name in listOf("store", "wetStore", "tailStore")) {
-                    val store = field<GeometryStore>(scene, name)
-                    val mapped = field<MutableSet<ByteBuffer>>(store, "mapped")
-                    mapped.toList().forEach(SharedMemory::unmap)
-                    mapped.clear()
-                }
+                scene.releaseGeometryForTest()
             } finally { files.forEach { it.delete() } }
         }
     }

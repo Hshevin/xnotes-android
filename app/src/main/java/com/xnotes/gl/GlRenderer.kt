@@ -36,6 +36,8 @@ data class FrameState(
 interface GlScene {
     fun onContextCreated(contextGen: Int)
 
+    fun onHostDetached() {}
+
     fun drawContent(frame: FrameState)
 
     fun describe(into: GlStats): GlStats = into

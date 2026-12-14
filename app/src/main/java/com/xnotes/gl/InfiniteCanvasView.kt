@@ -260,6 +260,8 @@ class InfiniteCanvasView private constructor(
         onInputLost?.invoke()
         removeCallbacks(idleRunnable)
         super.onDetachedFromWindow()
+        // Only after the GL thread stops can we discard work without another frame queuing it again.
+        scene?.onHostDetached()
         detachedFromWindow = true
     }
 

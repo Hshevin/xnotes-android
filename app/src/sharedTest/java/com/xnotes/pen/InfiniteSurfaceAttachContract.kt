@@ -11,6 +11,7 @@ import com.xnotes.core.infinite.AddCanvasItem
 import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.model.DrawStyle
+import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.Stroke
@@ -18,9 +19,15 @@ import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
+import com.xnotes.gl.CanvasScene
 import com.xnotes.gl.GlRenderer
+import com.xnotes.gl.GlStats
 import com.xnotes.gl.InfiniteCanvasView
+import com.xnotes.gl.drainForTest
+import com.xnotes.gl.releaseGeometryForTest
+import com.xnotes.platform.AndroidRenderer
 import com.xnotes.ui.InfiniteEditor
+import com.xnotes.ui.theme.Palette
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Queue
@@ -30,7 +37,84 @@ abstract class InfiniteSurfaceAttachContract {
 
     private fun withEditor(block: (InfiniteEditor) -> Unit) = runOnMain { context ->
         val editor = InfiniteEditor(context)
-        try { block(editor) } finally { detach(editor.view) }
+        try { block(editor) } finally {
+            detach(editor.view)
+            (editor.view.scene as CanvasScene).releaseGeometryForTest()
+        }
+    }
+
+    @Test fun detachingDropsImageRequestsButKeepsTheirSourcesForTheNextHost() = withEditor { editor ->
+        val view = editor.view
+        val cache = (view.scene as CanvasScene).textures
+        val image = ImageData(java.io.File(view.context.cacheDir, "pending.png"), 4096, 4096)
+        cache.retainSources(Any(), listOf(image))
+        lateinit var stale: Runnable
+        cache.textureFor(image, 4096) { stale = it }
+        assertEquals(1, cache.pendingCount)
+        detach(view)
+        assertEquals(0, cache.pendingCount)
+        editor.surfacesForAttach()
+        assertSame(cache, (editor.view.scene as CanvasScene).textures)
+        cache.textureFor(image, 128) {}
+        stale.run()
+        assertEquals(1, cache.pendingCount)
+    }
+
+    @Test fun changingThemeWithAMapVisibleKeepsThePenStrokeUntilLift() = withEditor { editor ->
+        editor.view.layout(0, 0, 1200, 800)
+        editor.pad.frontBuffering = false
+        editor.armTool(Tool.PEN)
+        editor.map.editor.beginRoot(editor.viewport.viewportToContent(Pt(20.0, 20.0)))
+        editor.map.editor.commitDraft("Title")
+        val scene = editor.view.scene as CanvasScene
+        fun wetVertices(): Int {
+            scene.drainForTest()
+            return scene.describe(GlStats()).wetVertices
+        }
+        val down = android.os.SystemClock.uptimeMillis()
+        stylus(editor.view, down, 0, MotionEvent.ACTION_DOWN, 100f, 600f)
+        for (i in 1..150) stylus(editor.view, down, i * 8L, MotionEvent.ACTION_MOVE, 100f + i * 5, 600f)
+        val before = wetVertices()
+        assertTrue(before > 0)
+        editor.applyPalette(Palette.DEFAULT.copy(isDark = true, paper = Rgba(0, 0, 0)))
+        assertEquals(before, wetVertices())
+        editor.setBackground(CanvasBackground(paperColor = Rgba(255, 255, 255)))
+        assertEquals(before, wetVertices())
+        stylus(editor.view, down, 1210, MotionEvent.ACTION_UP, 860f, 600f)
+        assertTrue(editor.document.items.single() is Stroke)
+    }
+
+    @Test fun mapFollowsThePaperWhenChangingThemeBackgroundAndDocument() = withEditor { editor ->
+        val black = Rgba(0, 0, 0)
+        val white = Rgba(255, 255, 255)
+        val nightFill = Rgba(1, 1, 1)
+        val night = Palette.DEFAULT.copy(isDark = true, paper = black)
+        fun fill(): Rgba? {
+            var fill: Rgba? = null
+            editor.map.parts.single().paint(AndroidRenderer(android.graphics.Canvas())) { item ->
+                if (item is ShapeItem) fill = item.fillRgba
+            }
+            return fill
+        }
+        editor.map.editor.beginRoot(Pt.ZERO)
+        editor.map.editor.commitDraft("Paper")
+        val node = editor.map.parts.single()
+        assertEquals(white, fill())
+        editor.applyPalette(night)
+        assertEquals(nightFill, fill())
+        editor.setBackground(CanvasBackground(paperColor = white))
+        assertEquals(white, fill())
+        editor.setBackground(CanvasBackground())
+        assertEquals(nightFill, fill())
+        assertSame(node, editor.map.parts.single())
+        editor.setBackground(CanvasBackground(paperColor = white))
+        val next = InfiniteDocument()
+        next.map.replace(editor.document.map.state)
+        editor.replaceDocument(next)
+        assertEquals(black, editor.view.paperColor)
+        assertEquals(nightFill, fill())
+        editor.applyPalette(night.copy(isDark = false, paper = white))
+        assertEquals(white, fill())
     }
 
     @Test fun replacingDocumentRetiresTheOutgoingRestylePreviewBaseline() = withEditor { editor ->

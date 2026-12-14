@@ -107,11 +107,6 @@ class MapController(
         refresh(announce = false)
     }
 
-    fun reproject() {
-        projection.forget()
-        refresh()
-    }
-
     fun dispose() {
         abandonGesture()
         if (editor.draft != null) editor.cancelDraft()

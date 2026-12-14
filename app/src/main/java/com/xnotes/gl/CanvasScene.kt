@@ -262,6 +262,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         return reserved
     }
 
+    override fun onHostDetached() = textures.discardPending()
+
     override fun onContextCreated(contextGen: Int) {
         this.contextGen = contextGen
         ink = null
@@ -1186,6 +1188,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         nextZ = 0
         orderedAhead.clear()
         lifted.clear()
+        clearWetBuffer()
         records.clear()
         buckets.clear()
         oversized.clear()

@@ -1,7 +1,6 @@
 package com.xnotes.gl
 
 import android.opengl.GLES20
-import android.os.SharedMemory
 import com.xnotes.core.infinite.InkPass
 import com.xnotes.core.infinite.ItemMesher
 import com.xnotes.core.infinite.LiftTransform
@@ -200,12 +199,7 @@ class CanvasHaloInvalidationTest {
         } finally {
             field<GlowTarget>(scene, "glowTarget").release()
             scene.textures.release()
-            for (bufferStore in listOf(store, field<GeometryStore>(scene, "wetStore"), field<GeometryStore>(scene, "tailStore"))) {
-                bufferStore.release()
-                val mapped = field<MutableSet<ByteBuffer>>(bufferStore, "mapped")
-                mapped.toList().forEach(SharedMemory::unmap)
-                mapped.clear()
-            }
+            scene.releaseGeometryForTest()
         }
     }
 
