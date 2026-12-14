@@ -37,12 +37,8 @@ import com.xnotes.iosapp.ui.theme.MinTouchTarget
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
-import com.xnotes.kio.KFiles
-import com.xnotes.platform.ios.CgImageCodec
-import com.xnotes.platform.ios.CgTextMeasurer
 import com.xnotes.settings.ToolbarLook
 import com.xnotes.settings.ToolbarPosition
-import com.xnotes.storage.ios.IosStorageLocations
 import com.xnotes.storage.lite.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -59,12 +55,15 @@ fun rootViewController(): UIViewController = rootViewController("default")
 fun rootViewController(sceneId: String): UIViewController {
     com.xnotes.iosapp.math.installMath() // Before any note can be laid out or drawn.
     UserFonts.install()
-    return ComposeUIViewController { DocumentsHome(sceneId) }
+    return ComposeUIViewController {
+        LaunchedEffect(Unit) { Workspaces.initialize() }
+        if (Workspaces.ready) key(Workspaces.current.root) { DocumentsHome(sceneId) }
+    }
 }
 
 internal fun text(key: String) = NSBundle.mainBundle.localizedStringForKey(key, value = null, table = null)
 
-internal val store by lazy { LiteStore(KFiles.system, IosStorageLocations.documents, IosStorageLocations.`private`, CgImageCodec, CgTextMeasurer) }
+internal val store get() = Workspaces.files.store
 
 @Composable
 private fun DocumentsHome(sceneId: String) {
@@ -91,6 +90,7 @@ private fun DocumentsHome(sceneId: String) {
     LaunchedEffect(sceneId, AppPreferences.tabsEnabled) { window.syncTabs() }
     LaunchedEffect(sceneId) { for (url in urls) window.incoming(url) }
     DisposableEffect(window, controller) {
+        Workspaces.attach(window)
         val unbind = SceneUrlOpener.bind(sceneId) { urls.trySend(it) }
         val center = NSNotificationCenter.defaultCenter
         val active = listOf(UISceneDidActivateNotification, platform.UIKit.UISceneWillEnterForegroundNotification).map { name ->
@@ -117,6 +117,7 @@ private fun DocumentsHome(sceneId: String) {
             active.forEach { center.removeObserver(it) }
             center.removeObserver(background)
             changes.forEach { center.removeObserver(it) }
+            Workspaces.detach(window)
             window.close()
         }
     }

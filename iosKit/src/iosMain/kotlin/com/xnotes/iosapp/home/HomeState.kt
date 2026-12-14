@@ -6,9 +6,9 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.explorer.*
 import com.xnotes.iosapp.AppPreferences
 import com.xnotes.iosapp.IosPreferencesState
-import com.xnotes.kio.KFiles
+import com.xnotes.iosapp.Workspaces
+import com.xnotes.iosapp.workspacePrefix
 import com.xnotes.storage.ios.IosDocumentEntry
-import com.xnotes.storage.ios.IosStorageLocations
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.Foundation.NSUserDefaults
@@ -35,9 +35,11 @@ internal val HomeLayouts: List<ExplorerLayout> = ExplorerLayout.entries
 internal class HomeState(
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
     val prefs: IosPreferencesState = IosPreferencesState(defaults),
-    val root: Path = IosStorageLocations.documents,
+    val root: Path = Workspaces.current.root,
     private val onMove: (Path, Path?) -> Unit = { _, _ -> },
 ) {
+    private val keyPrefix = workspacePrefix(root)
+
     /** The folders opened under [root], outermost first. */
     var folders by mutableStateOf(if (prefs.homeOpensTo == "last") lastFolders() else emptyList())
         private set
@@ -81,12 +83,16 @@ internal class HomeState(
     }
 
     private fun savePinned(folders: List<Path>) {
-        defaults.setObject(folders.map { it.relativeTo(root).toString() }, PINNED)
+        defaults.setObject(folders.map { it.relativeTo(root).toString() }, keyPrefix + PINNED)
         prefs.viewsChanged()
     }
 
+    private fun relativePath(raw: String?): Path? = raw?.takeIf { value ->
+        value.split('/').all { it.isNotEmpty() && !it.startsWith('.') }
+    }?.let { root / it }
+
     private fun loadPinned(): List<Path> =
-        (defaults.stringArrayForKey(PINNED) ?: emptyList<Any?>()).mapNotNull { (it as? String)?.let { rel -> root / rel } }
+        (defaults.stringArrayForKey(keyPrefix + PINNED) ?: emptyList<Any?>()).mapNotNull { relativePath(it as? String) }
 
     val current: Path get() = folders.lastOrNull() ?: root
 
@@ -146,12 +152,12 @@ internal class HomeState(
 
     private fun setRecents(list: List<RecentDoc>) {
         recents = list
-        defaults.setObject(list.map { "${it.opened}\t${it.path.relativeTo(root)}" }, RECENTS)
+        defaults.setObject(list.map { "${it.opened}\t${it.path.relativeTo(root)}" }, keyPrefix + RECENTS)
     }
 
-    private fun loadRecents(): List<RecentDoc> = (defaults.stringArrayForKey(RECENTS) ?: emptyList<Any?>()).mapNotNull { line ->
+    private fun loadRecents(): List<RecentDoc> = (defaults.stringArrayForKey(keyPrefix + RECENTS) ?: emptyList<Any?>()).mapNotNull { line ->
         val (opened, rel) = (line as? String)?.split('\t', limit = 2)?.takeIf { it.size == 2 } ?: return@mapNotNull null
-        RecentDoc(root / rel, opened.toLongOrNull() ?: return@mapNotNull null)
+        RecentDoc(relativePath(rel) ?: return@mapNotNull null, opened.toLongOrNull() ?: return@mapNotNull null)
     }
 
     fun go(path: Path) {
@@ -161,16 +167,14 @@ internal class HomeState(
         selected = emptySet()
         folders = chainTo(path)
         kindFilter = null
-        defaults.setObject(if (folders.isEmpty()) "" else path.relativeTo(root).toString(), LAST_FOLDER)
+        defaults.setObject(if (folders.isEmpty()) "" else path.relativeTo(root).toString(), keyPrefix + LAST_FOLDER)
     }
 
     private fun chainTo(path: Path): List<Path> = generateSequence(path) { it.parent }.takeWhile { it != root && it.isWithin(root) }.toList().asReversed()
 
-    /** The folder last shown, or the top one once it is gone. */
-    private fun lastFolders(): List<Path> {
-        val path = root / defaults.stringForKey(LAST_FOLDER)?.takeIf { it.isNotEmpty() }.let { it ?: return emptyList() }
-        return if (KFiles.system.metadataOrNull(path)?.isDirectory == true) chainTo(path) else emptyList()
-    }
+    /** Home checks availability on a worker, after construction. */
+    private fun lastFolders(): List<Path> =
+        relativePath(defaults.stringForKey(keyPrefix + LAST_FOLDER))?.let(::chainTo).orEmpty()
 
     fun toggleRail() { rail = !rail; defaults.setBool(rail, RAIL) }
 
@@ -209,7 +213,7 @@ internal class HomeState(
     }
 
     fun resetAllViews() {
-        defaults.removeObjectForKey(FOLDER_VIEWS)
+        defaults.removeObjectForKey(keyPrefix + FOLDER_VIEWS)
         saveDefaultView(ExplorerView())
     }
 
@@ -226,7 +230,7 @@ internal class HomeState(
     private fun folderKey(path: Path): String = if (path == root) "" else path.relativeTo(root).toString()
 
     private fun loadFolderViews(): Map<String, ExplorerView> {
-        val lines = defaults.stringArrayForKey(FOLDER_VIEWS) ?: return emptyMap()
+        val lines = defaults.stringArrayForKey(keyPrefix + FOLDER_VIEWS) ?: return emptyMap()
         val out = LinkedHashMap<String, ExplorerView>()
         for (raw in lines) {
             val parts = (raw as? String)?.split('\n', limit = 2) ?: continue
@@ -236,7 +240,7 @@ internal class HomeState(
     }
 
     private fun saveFolderViews(views: Map<String, ExplorerView>) {
-        defaults.setObject(views.entries.map { (k, v) -> "$k\n${encodeView(v)}" }, FOLDER_VIEWS)
+        defaults.setObject(views.entries.map { (k, v) -> "$k\n${encodeView(v)}" }, keyPrefix + FOLDER_VIEWS)
         prefs.viewsChanged()
     }
 

@@ -391,6 +391,50 @@ class WindowWorkspaceTest {
         assertEquals(1, window.panes.single().editor!!.pageIndex())
     }
 
+    @Test fun workspaceSwitchWaitsForAllScenesAndRetainsTheirReopenRecords() = exercise {
+        val first = file("First")
+        val second = file("Second")
+        val third = file("Third")
+        window.openPair(window.focused, first, second)
+        finish()
+        val other = workspace("other")
+        try {
+            other.open(other.focused, third)
+            finish()
+            val editor = other.focused.editor!!
+            editor.begin()
+            val switching = async(start = CoroutineStart.UNDISPATCHED) { closeWorkspaceWindows(setOf(window, other)) }
+            assertFalse(switching.isCompleted)
+            for (pane in window.panes) pane.editor!!.panels.add()
+            editor.end(null, false)
+            Snapshot.sendApplyNotifications()
+            assertTrue(switching.await())
+            assertFalse(listOf(first, second, third).any(leases::inUse))
+            val last = LastPresentationStore(defaults, docs)
+            assertEquals(first, last.load("test")?.path)
+            assertEquals(second, last.load("test.secondary")?.path)
+            assertEquals(third, last.load("other")?.path)
+            for (path in listOf(first, second)) {
+                assertIs<LiteOpen.Opened>(library.open(path)).session.use { assertEquals(2, it.note!!.pages.size) }
+            }
+        } finally { other.close() }
+    }
+
+    @Test fun workspaceSwitchLeavesEveryPaneAndLeaseOnSaveConflict() = exercise {
+        val a = file("First")
+        val b = file("Second")
+        window.openPair(window.focused, a, b)
+        finish()
+        val editors = window.panes.map { it.editor!! }
+        editors.last().panels.add()
+        fs.atomicMove(file("Replacement"), b)
+        assertFalse(closeWorkspaceWindows(setOf(window)))
+        assertNotNull(editors.last().warning)
+        assertEquals(editors, window.panes.map { it.editor })
+        assertTrue(leases.inUse(a) && leases.inUse(b))
+        assertEquals(b, library.pendingRecoveries().single().original)
+    }
+
     @Test fun duplicateReferenceNeverWritesConcurrentlyAndCanTakeOverAfterOriginalCloses() = exercise {
         val a = file("A")
         open(a)

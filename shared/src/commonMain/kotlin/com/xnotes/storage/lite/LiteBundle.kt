@@ -308,7 +308,7 @@ internal class LiteCodec(private val fs: FileSystem, private val images: ImageCo
         }
     }
 
-    fun write(body: LiteBody, path: Path, checkActive: () -> Unit = {}) = atomicWrite(fs, path) { sink ->
+    fun write(body: LiteBody, path: Path, checkActive: () -> Unit = {}) = writeLiteFile(fs, path) { sink ->
         when (body) {
             is LiteBody.Note -> notes.write(body.doc, sink, isCancelled = { checkActive(); false })
             is LiteBody.Canvas -> canvases.write(body.doc, sink)

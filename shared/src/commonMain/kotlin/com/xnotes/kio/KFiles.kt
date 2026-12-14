@@ -23,7 +23,10 @@ expect fun fileIdentity(path: Path): FileIdentity?
 internal expect fun openWritable(path: Path, exclusive: Boolean): FileHandle
 internal expect fun atomicReplace(source: Path, target: Path)
 
-fun atomicWrite(fs: FileSystem, target: Path, write: (BufferedSink) -> Unit) {
+fun atomicWrite(fs: FileSystem, target: Path, write: (BufferedSink) -> Unit) =
+    stagedWrite(fs, target, fs::atomicMove, write)
+
+internal fun stagedWrite(fs: FileSystem, target: Path, publish: (Path, Path) -> Unit, write: (BufferedSink) -> Unit) {
     val temp = (target.parent ?: ".".toPath()) / ".${Uuids.random()}.tmp"
     val handle = if (fs === KFiles.system) openWritable(temp, true) else fs.openReadWrite(temp, mustCreate = true)
     try {
@@ -31,7 +34,7 @@ fun atomicWrite(fs: FileSystem, target: Path, write: (BufferedSink) -> Unit) {
             it.sink().buffer().use(write)
             it.flush()
         }
-        fs.atomicMove(temp, target)
+        publish(temp, target)
     } catch (failure: Throwable) {
         try { fs.delete(temp) } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
         throw failure

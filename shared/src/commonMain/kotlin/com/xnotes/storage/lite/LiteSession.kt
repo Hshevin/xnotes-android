@@ -73,10 +73,14 @@ class LiteSession internal constructor(
     }
 
     /** Keep the live editor and its undo history. A reference view can be older than the writer. */
-    internal fun renameSource(from: Path, to: Path, reference: LiteSession?, move: () -> Unit) = lock.locked {
+    internal fun renameSource(from: Path, to: Path, reference: LiteSession?, move: () -> Stamp?) = lock.locked {
         check(!closed && !writing && revision == savedRevision && source == from && fileStamp(from) == base)
         fun commit() {
-            move()
+            val copied = move()
+            if (copied != null) {
+                if (reference?.base == base) reference.base = copied
+                base = copied
+            }
             setSource(to)
             reference?.setSource(to)
         }

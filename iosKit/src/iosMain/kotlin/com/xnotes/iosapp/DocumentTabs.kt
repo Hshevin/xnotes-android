@@ -3,10 +3,9 @@ package com.xnotes.iosapp
 import androidx.compose.runtime.*
 import com.xnotes.core.tabs.TabStrip
 import com.xnotes.core.util.DocumentKind
-import com.xnotes.kio.KFiles
+import com.xnotes.storage.ios.iosDocumentEntry
 import com.xnotes.storage.lite.LiteOpen
 import com.xnotes.storage.lite.LiteStore
-import com.xnotes.storage.ios.IosStorageLocations
 import okio.Path
 import platform.Foundation.NSUserDefaults
 
@@ -15,7 +14,7 @@ internal data class FileTab(val path: Path, val id: String, val page: Int = 0)
 /** Check the actual opened bundle before asking the current viewer to save or leave. */
 internal fun FileTab.openForSwitch(store: LiteStore, current: Path?, moved: (String) -> Path?): LiteOpen.Opened? {
     val candidate = try {
-        val file = if (KFiles.system.exists(path)) path else moved(id) ?: return null
+        val file = if (iosDocumentEntry(path) != null) path else moved(id) ?: return null
         if (file == current || store.pendingRecoveries().any { it.original == file }) return null
         store.open(file) as? LiteOpen.Opened ?: return null
     } catch (_: Exception) { return null }
@@ -30,9 +29,9 @@ internal fun InkEditor.pageIndex(): Int = session.note?.pages?.indexOf(panels.pa
 internal class DocumentTabs(
     scene: String,
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
-    private val root: Path = IosStorageLocations.documents,
+    private val root: Path = Workspaces.current.root,
 ) {
-    private val key = "scene.$scene.tabs"
+    private val key = workspacePrefix(root) + "scene.$scene.tabs"
     private var serial = 0L
     private var files by mutableStateOf(load().associateBy { ++serial })
     var strip by mutableStateOf(restoreStrip())

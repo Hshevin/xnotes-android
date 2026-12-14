@@ -1,10 +1,16 @@
 package com.xnotes.storage.library
 
 import com.xnotes.core.model.Rgba
+import com.xnotes.kio.FileIdentity
 import com.xnotes.kio.KFiles
-import com.xnotes.kio.atomicWrite
 import com.xnotes.kio.fileIdentity
 import com.xnotes.kio.openWritable
+import com.xnotes.storage.lite.Stamp
+import com.xnotes.storage.lite.coordinateLiteMove
+import com.xnotes.storage.lite.fileStamp
+import com.xnotes.storage.lite.unsupportedMove
+import com.xnotes.storage.lite.verifiedCopy
+import com.xnotes.storage.lite.writeLiteFile
 import okio.FileMetadata
 import okio.FileSystem
 import okio.Path
@@ -96,8 +102,9 @@ internal class LibraryFiles(val fs: FileSystem, val root: Path) {
     }
 
     /** Reserve a new name before rename(2), which otherwise replaces an existing file or empty directory. */
-    fun moveNew(source: Path, destination: Path) {
+    fun moveNew(source: Path, destination: Path): Stamp? = coordinateLiteMove(source, destination) {
         val sourceInfo = checked(source, hidden = true) ?: refuse(LibraryFailure.NOT_FOUND)
+        val original = requireNotNull(fileStamp(source))
         if (checked(destination, hidden = true) != null) refuse(LibraryFailure.NAME_CONFLICT)
         if (sourceInfo.isDirectory) fs.createDirectory(destination, mustCreate = true)
         else {
@@ -108,12 +115,65 @@ internal class LibraryFiles(val fs: FileSystem, val root: Path) {
                 throw failure
             }
         }
+        val reservation = requireNotNull(fileStamp(destination))
         try {
+            check(fileStamp(source) == original)
             fs.atomicMove(source, destination)
+            null // rename preserves the source stamp
+        } catch (failure: Exception) {
+            // A provider can fail after committing or another writer can replace the reservation.
+            if (fileStamp(destination) != reservation) throw failure
+            fs.delete(destination, mustExist = true)
+            if (!failure.unsupportedMove() || fileStamp(source) != original) throw failure
+            copyThenRemove(source, destination, original)
+        }
+    }
+
+    /** Verify a complete tree before retiring even one source. Never recursively unlink an unverified child. */
+    private fun copyThenRemove(source: Path, destination: Path, original: Stamp): Stamp {
+        data class Copied(val from: Path, val to: Path, val before: Stamp, val after: Stamp, val directory: Boolean)
+        val copied = mutableListOf<Copied>()
+        val directories = mutableListOf<Pair<Path, FileIdentity>>()
+        fun copy(from: Path, to: Path) {
+            val info = requireNotNull(checked(from, hidden = true))
+            val before = requireNotNull(fileStamp(from))
+            val after = if (info.isDirectory) {
+                fs.createDirectory(to, mustCreate = true)
+                val identity = requireNotNull(fileIdentity(to))
+                directories += to to identity
+                for (child in fs.list(from)) {
+                    require(child.parent == from && child == child.normalized())
+                    copy(child, to / child.name)
+                }
+                requireNotNull(fileStamp(to)).also { check(it.identity == identity) }
+            } else {
+                require(info.isRegularFile)
+                fs.verifiedCopy(from, to) ?: refuse(LibraryFailure.NAME_CONFLICT)
+            }
+            copied += Copied(from, to, before, after, info.isDirectory)
+        }
+        try {
+            copy(source, destination)
+            check(copied.last().before == original)
+            for (item in copied) {
+                check(fileStamp(item.from) == item.before && fileStamp(item.to) == item.after)
+            }
         } catch (failure: Throwable) {
-            fs.delete(destination)
+            copied.filterNot { it.directory }.forEach {
+                runCatching { if (fileStamp(it.to) == it.after) fs.delete(it.to) }
+            }
+            directories.asReversed().forEach { (dir, id) ->
+                runCatching { if (fileIdentity(dir) == id) fs.delete(dir) }
+            }
             throw failure
         }
+        // From here on the destination owns the complete copy. A failed cleanup must never delete it.
+        for (item in copied) {
+            if (item.directory) check(fileIdentity(item.from) == item.before.identity)
+            else check(fileStamp(item.from) == item.before && fileStamp(item.to) == item.after)
+            fs.delete(item.from, mustExist = true)
+        }
+        return copied.last().after
     }
 }
 
@@ -137,10 +197,10 @@ internal class LibraryEdit(private val files: LibraryFiles) {
         val original = files.json(path)
         if (text == original) return
         directory(checkNotNull(path.parent))
-        atomicWrite(fs, path) { it.writeUtf8(text) }
+        writeLiteFile(fs, path) { it.writeUtf8(text) }
         undo += {
             if (original == null) fs.delete(path)
-            else atomicWrite(fs, path) { it.writeUtf8(original) }
+            else writeLiteFile(fs, path) { it.writeUtf8(original) }
         }
     }
 

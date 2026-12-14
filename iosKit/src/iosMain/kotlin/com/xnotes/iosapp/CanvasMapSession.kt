@@ -14,16 +14,11 @@ import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.tools.Tool
 import com.xnotes.iosapp.ui.theme.MinTouchTarget
-import com.xnotes.kio.KFiles
 import com.xnotes.map.*
 import com.xnotes.map.ui.*
 import com.xnotes.platform.ios.CgTextMeasurer
-import com.xnotes.storage.ios.IosDocumentIndex
-import com.xnotes.storage.ios.IosStorageLocations
 
-internal val documentIndex by lazy {
-    IosDocumentIndex(KFiles.system, IosStorageLocations.documents, IosStorageLocations.`private` / "document-index.json")
-}
+internal val documentIndex get() = Workspaces.files.index
 
 /**
  * Bridges an open [InfiniteDocument]'s [MapModel] and [MapController] to [CanvasView], [InkInput],

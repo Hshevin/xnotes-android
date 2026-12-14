@@ -344,7 +344,7 @@ private fun NoteNamePreference(state: HomeState) {
             singleLine = true, textStyle = TextStyle(color = p.text, fontSize = TextSize.title), cursorBrush = SolidColor(p.text), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
     }
     Choices(NAME_TEMPLATES, prefs.noteNameTemplate, { it }) { prefs.noteNameTemplate = it }
-    Label(fmt("pref_next_note_named", nextNoteName(state.current, prefs.noteNameTemplate) + DocumentKind.NOTE.suffix), p.textDim, TextSize.body)
+    Label(fmt("pref_next_note_named", suggestedNoteName(state.current, prefs.noteNameTemplate) + DocumentKind.NOTE.suffix), p.textDim, TextSize.body)
 }
 
 @Composable

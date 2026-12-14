@@ -40,11 +40,15 @@ class IosDocumentIndex(
         if (!visible(path) || fs.metadataOrNull(path)?.isRegularFile != true) return null
         val stamp = fileStamp(path) ?: return null
         entries[path]?.takeIf { it.stamp == stamp }?.let { return it.catalog }
-        val catalog = readLiteCatalog(fs, path)
-        check(visible(path) && fileStamp(path) == stamp)
-        entries[path] = Entry(stamp, catalog)
-        dirty = true
-        return catalog
+        return coordinateLiteRead(path) {
+            // A File Provider may replace a placeholder while granting the read.
+            val available = requireNotNull(fileStamp(path))
+            val catalog = readLiteCatalog(fs, path)
+            check(visible(path) && fileStamp(path) == available)
+            entries[path] = Entry(available, catalog)
+            dirty = true
+            catalog
+        }
     }
 
     override fun locations(documentId: String): List<String> = lock.locked {

@@ -10,7 +10,6 @@ import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.map.SourceRef
 import com.xnotes.map.source.*
-import com.xnotes.storage.ios.IosStorageLocations
 import com.xnotes.storage.library.Library
 import com.xnotes.storage.library.LibraryResult
 import com.xnotes.storage.lite.*
@@ -59,19 +58,19 @@ internal class WindowWorkspace(
     private val prefs: IosPreferencesState = AppPreferences,
     private val storage: LiteStore = store,
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
-    private val root: Path = IosStorageLocations.documents,
+    private val root: Path = Workspaces.current.root,
     private val leases: DocumentLeases = ActiveDocuments,
     private val worker: SaveWorker = SaveWorker.Background,
-    private val locate: (String) -> Path? = { id -> documentIndex.locations(id).singleOrNull()?.toPath() },
-    private val record: (Path) -> Unit = { documentIndex.record(it) },
+    private val locate: (String) -> Path? = documentIndex.let { index -> { id -> index.locations(id).singleOrNull()?.toPath() } },
+    private val record: (Path) -> Unit = documentIndex::record,
 ) {
     val tabs = DocumentTabs(scene, defaults, root).also(leases::register)
     val tray = WindowTray(scene, defaults)
     val colors = ColorTransfers(scope, this)
     private val last = LastPresentationStore(defaults, root)
     private val secondary = "$scene.secondary"
-    private val layoutKey = "scene.$scene.stacked"
-    private val ratioKey = "scene.$scene.ratio"
+    private val layoutKey = workspacePrefix(root) + "scene.$scene.stacked"
+    private val ratioKey = workspacePrefix(root) + "scene.$scene.ratio"
     private var disposed = false
     private var started = false
     var importing by mutableStateOf<String?>(null)
@@ -110,6 +109,7 @@ internal class WindowWorkspace(
     }
 
     fun close() {
+        if (disposed) return
         disposed = true
         colors.cancel()
         leases.unregister(tabs)

@@ -64,10 +64,11 @@ internal expect fun bundledTemplateDirectory(): Path?
 private val recoveryLock = CoreLock()
 
 class LiteStore(private val fs: FileSystem, private val documents: Path, private val privateDir: Path,
-                imageCodec: ImageCodec, textMeasurer: TextMeasurer, bundledTemplates: Path? = bundledTemplateDirectory()) {
+                imageCodec: ImageCodec, textMeasurer: TextMeasurer, bundledTemplates: Path? = bundledTemplateDirectory(),
+                legacyDocuments: Path = documents) {
     private val codec = LiteCodec(fs, imageCodec, textMeasurer)
     private val originals = LiteOriginals(fs, documents)
-    private val recoveries = LiteRecoveryFiles(fs, privateDir / "recoveries", documents)
+    private val recoveries = LiteRecoveryFiles(fs, privateDir / "recoveries", documents, legacyDocuments)
     private val bundled by lazy { bundledTemplates?.let(TemplateCatalog::bundled).orEmpty() }
 
     init {
@@ -98,29 +99,30 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
     fun importBundle(directory: Path, source: Path): Path? {
         val kind = LiteKind.of(source) ?: return null
         if (directory != documents && !inDocuments(directory)) return null
-        if (fs.metadataOrNull(source)?.isRegularFile != true) return null
         fs.createDirectories(directory)
         val ext = ".${kind.extension}"
         val stem = DocumentKind.stripSuffix(source.name).replace('/', '_').trimStart('.').ifBlank { "Untitled" }
         val prepared = try {
-            BundleMigration.prepare(source.asAssetFile(), directory.asAssetFile(), copy = true)
+            coordinateLiteRead(source) {
+                require(fs.metadata(source).isRegularFile)
+                BundleMigration.prepare(source.asAssetFile(), privateDir.asAssetFile(), copy = true)
+            }
         } catch (_: Throwable) {
             return null
         }
         val staged = prepared.file.assetPath()
-        try {
-            var candidate = directory / "$stem$ext"
-            var n = 2
-            while (fs.exists(candidate)) {
-                candidate = directory / "$stem ($n)$ext"
+        return try {
+            val parent = requireNotNull(fileIdentity(directory))
+            var n = 1
+            publishNewLiteFile(fs, staged, directory, {
+                fileIdentity(directory) == parent && (directory == documents || inDocuments(directory))
+            }) {
+                val name = if (n == 1) "$stem$ext" else "$stem ($n)$ext"
                 n++
-            }
-            fs.atomicMove(staged, candidate)
-            return candidate
-        } catch (_: Throwable) {
-            runCatching { fs.delete(staged) }
-            return null
-        }
+                name
+            }.first
+        } catch (_: Exception) { null }
+        finally { runCatching { fs.delete(staged) } }
     }
 
     private fun create(directory: Path, baseName: String, kind: LiteKind, pdf: Path?, setup: LiteNoteSetup? = null,
@@ -133,7 +135,7 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
 
     internal fun extract(
         source: Path, raw: String, note: Document, checkActive: () -> Unit,
-        link: (Path, Path) -> Boolean = ::linkNewFile,
+        link: (Path, Path) -> Boolean = fs::linkOrCopy,
     ): Path {
         require(inDocuments(source))
         val directory = requireNotNull(source.parent)
@@ -166,9 +168,12 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         fun read(external: (String) -> Path): List<Document> {
             val headers = paths.map { path ->
                 checkActive()
-                require(LiteKind.of(path) == LiteKind.NOTE && inDocuments(path) && fs.metadata(path).isRegularFile)
-                stamps.getOrPut(path) { requireNotNull(fileStamp(path)) }
-                BundleHeader.read(path.asAssetFile())
+                require(LiteKind.of(path) == LiteKind.NOTE && inDocuments(path))
+                coordinateLiteRead(path) {
+                    require(fs.metadata(path).isRegularFile)
+                    stamps.getOrPut(path) { requireNotNull(fileStamp(path)) }
+                    BundleHeader.read(path.asAssetFile())
+                }
             }
             val originals = mutableMapOf<String, Path>()
             fun digest(path: Path) = BundleMigration.hash(path.asAssetFile()) { checkActive(); false }
@@ -176,7 +181,7 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
                 val file = external(id)
                 require(fs.metadata(file).isRegularFile)
                 val held = directory / "$id.pdf"
-                check(linkNewFile(file, held) && digest(held) == id)
+                check(fs.linkOrCopy(file, held) && digest(held) == id)
                 held
             }
             // A portable copy among the selected notes can supply another's original in either order.
@@ -184,7 +189,9 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
             val docs = arrayOfNulls<Document>(paths.size)
             for (i in paths.indices.sortedBy { headers[it].identity?.externalPdf }) {
                 checkActive()
-                val doc = codec.readSource(paths[i], headers[i], directory, ::resolve, checkActive)
+                val doc = coordinateLiteRead(paths[i]) {
+                    codec.readSource(paths[i], headers[i], directory, ::resolve, checkActive)
+                }
                 if (references && !doc.identity.externalPdf) doc.pdfFile?.assetPath()?.let { originals[digest(it)] = it }
                 docs[i] = doc
             }
@@ -198,12 +205,14 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
     fun open(path: Path): LiteOpen = opening {
         val kind = LiteKind.of(path) ?: return@opening LiteOpen.Refused(LiteRefusal.UNSUPPORTED_KIND)
         if (!inDocuments(path)) return@opening LiteOpen.Refused(LiteRefusal.UNSUPPORTED_KIND)
-        val stamp = fileStamp(path) ?: return@opening LiteOpen.Refused(LiteRefusal.NOT_FOUND)
-        require(fs.metadata(path).isRegularFile)
-        openWithAssets { assets ->
-            val decoded = codec.read(path, kind, assets)
-            checkSource(path, stamp)
-            LiteSession(this, path, assets, decoded, stamp, null)
+        coordinateLiteRead(path) {
+            val stamp = fileStamp(path) ?: return@coordinateLiteRead LiteOpen.Refused(LiteRefusal.NOT_FOUND)
+            require(fs.metadata(path).isRegularFile)
+            openWithAssets { assets ->
+                val decoded = codec.read(path, kind, assets)
+                checkSource(path, stamp)
+                LiteSession(this, path, assets, decoded, stamp, null)
+            }
         }
     }
 
@@ -231,8 +240,15 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
                 require(pending.none { it.documentId == id || files.withinEntry(it.original, path) })
                 check(fileStamp(stage) == ready)
                 checkSource(path, base)
-                fs.atomicMove(stage, path)
-                ready
+                try {
+                    fs.atomicMove(stage, path)
+                    ready
+                } catch (failure: Exception) {
+                    if (!failure.unsupportedMove()) throw failure
+                    // A chosen work folder can be on another volume than the private stage.
+                    writeLiteFile(fs, path) { out -> fs.read(stage) { out.writeAll(this) } }
+                    requireNotNull(fileStamp(path))
+                }
             }
         }
     }
@@ -312,7 +328,7 @@ class LiteStore(private val fs: FileSystem, private val documents: Path, private
         val catalog = readLiteCatalog(fs, path)
         require(catalog.kind == SourceCatalog.Kind.NOTE)
         if (catalog.pageIds != null) checkSource(path, base) else {
-            val candidate = BundleAnchors.prepare(path.asAssetFile(), privateDir.asAssetFile())
+            val candidate = BundleAnchors.prepare(path.asAssetFile(), requireNotNull(path.parent).asAssetFile())
             try {
                 coordinateLiteWrite(path) {
                     checkSource(path, base)

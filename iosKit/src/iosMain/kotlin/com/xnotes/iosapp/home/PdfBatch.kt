@@ -4,12 +4,14 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.ExportZip
 import com.xnotes.format.PdfArchive
 import com.xnotes.iosapp.AppPreferences
-import com.xnotes.iosapp.store
+import com.xnotes.iosapp.CodeColors
+import com.xnotes.iosapp.Workspaces
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
+import com.xnotes.platform.ios.FlowCodeProvider
 import com.xnotes.platform.ios.PdfExport
-import com.xnotes.storage.ios.IosStorageLocations
 import com.xnotes.storage.lite.LiteOpen
+import com.xnotes.storage.lite.LiteStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -22,8 +24,7 @@ internal object PdfBatch {
 
     private val fs = KFiles.system
 
-    private fun plan(picked: List<Path>, checkActive: () -> Unit): List<ExportZip.Entry> {
-        val root = IosStorageLocations.documents
+    private fun plan(root: Path, picked: List<Path>, checkActive: () -> Unit): List<ExportZip.Entry> {
         fun node(path: Path): ExportZip.Node? {
             checkActive()
             if (path.name.startsWith('.')) return null
@@ -49,11 +50,11 @@ internal object PdfBatch {
     }
 
     /** A render failure skips just this source. Archive I/O failures invalidate the whole batch. */
-    private fun render(source: Path, out: Path, cancelled: () -> Boolean): Boolean {
+    private fun render(store: LiteStore, source: Path, out: Path, code: FlowCodeProvider?, cancelled: () -> Boolean): Boolean {
         val opened = store.open(source) as? LiteOpen.Opened ?: return false
         return try {
             opened.session.use { session ->
-                PdfExport.export(session, out, isCancelled = cancelled, headingBookmarks = AppPreferences.pdfHeadingBookmarks)
+                PdfExport.export(session, out, isCancelled = cancelled, headingBookmarks = AppPreferences.pdfHeadingBookmarks, code = code)
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -64,9 +65,12 @@ internal object PdfBatch {
 
     suspend fun export(
         picked: List<Path>,
+        dark: Boolean,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
         isCancelled: () -> Boolean,
     ): Result {
+        val files = Workspaces.files
+        val code = CodeColors.provider(dark)
         val directory = KFiles.tempDirectory() / "pdf-batch-${Uuids.random()}"
         var found = 0
         var keep = false
@@ -78,7 +82,7 @@ internal object PdfBatch {
                     if (isCancelled()) throw CancellationException()
                 }
                 checkActive()
-                val entries = plan(picked, checkActive)
+                val entries = plan(files.workspace.root, picked, checkActive)
                 found = entries.count { it.source != null }
                 if (found == 0) return@withContext Result(null, 0, 0, false)
                 fs.createDirectory(directory, mustCreate = true)
@@ -100,7 +104,7 @@ internal object PdfBatch {
                         }
                         onProgress(done, found, entry.name)
                         checkActive()
-                        val ok = render(source.toPath(), scratch) { checkActive(); false }
+                        val ok = render(files.store, source.toPath(), scratch, code) { checkActive(); false }
                         checkActive()
                         if (ok) {
                             zip?.add(entry.path, scratch, checkActive)

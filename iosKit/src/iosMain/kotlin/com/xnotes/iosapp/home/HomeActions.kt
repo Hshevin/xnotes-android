@@ -3,11 +3,8 @@ package com.xnotes.iosapp.home
 import androidx.compose.runtime.*
 import com.xnotes.core.model.Rgba
 import com.xnotes.iosapp.ActiveDocuments
-import com.xnotes.iosapp.store
+import com.xnotes.iosapp.Workspaces
 import com.xnotes.iosapp.text
-import com.xnotes.kio.KFiles
-import com.xnotes.storage.ios.IosStorageLocations
-import com.xnotes.storage.library.Library
 import com.xnotes.storage.library.LibraryFailure
 import com.xnotes.storage.library.LibraryResult
 import com.xnotes.storage.library.TrashItem
@@ -22,7 +19,7 @@ import platform.Foundation.timeIntervalSince1970
 internal fun nowMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
 
 /** The top folder's colours, pins and Trash, kept on disk the way Android keeps them. */
-internal val library by lazy { Library(KFiles.system, IosStorageLocations.documents, store, ::nowMillis) }
+internal val library get() = Workspaces.files.library
 
 internal fun renameError(result: LibraryResult.Failure): String = text(when (result.reason) {
     LibraryFailure.NAME_CONFLICT -> "err_name_taken"
@@ -37,6 +34,8 @@ internal fun renameError(result: LibraryResult.Failure): String = text(when (res
  * Recent and the sidebar's pins follow what moved. Failures say so at the bottom of the screen.
  */
 internal class HomeActions(private val state: HomeState, private val scope: CoroutineScope) {
+    private val library = Workspaces.files.library
+
     /** Notes pinned to the top of the top folder, and the names given to colours: both live in its sidecar. */
     var notePins by mutableStateOf(emptyList<Path>())
         private set

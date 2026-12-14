@@ -18,7 +18,8 @@ internal data class Protected(val body: Path, val recovery: LiteRecovery?, val p
 
 internal fun Path.recoveryBody(kind: LiteKind) = this / "body.${kind.extension}"
 
-internal class LiteRecoveryFiles(private val fs: FileSystem, private val root: Path, private val documents: Path) {
+internal class LiteRecoveryFiles(private val fs: FileSystem, private val root: Path, private val documents: Path,
+                                 private val legacyDocuments: Path) {
     fun write(path: Path, id: String, stamp: Stamp, writeBody: (Path) -> Unit, checkAssets: () -> Unit): Protected {
         fs.createDirectories(root)
         val token = Uuids.random()
@@ -36,7 +37,8 @@ internal class LiteRecoveryFiles(private val fs: FileSystem, private val root: P
                 atomicWrite(fs, stage / "record") { out ->
                     out.writeUtf8(MAGIC)
                     out.writeInt(VERSION)
-                    out.field(path.relativeTo(documents).toString())
+                    out.field(path.toString())
+                    out.field(documents.toString())
                     out.field(id)
                     out.writeLong(stamp.identity.device).writeLong(stamp.identity.inode)
                     out.writeLong(stamp.size).writeLong(stamp.modifiedNanos)
@@ -57,20 +59,20 @@ internal class LiteRecoveryFiles(private val fs: FileSystem, private val root: P
             fs.list(root)
         } else fs.listOrNull(root).orEmpty()
         return directories.filter { Uuids.isValid(it.name) }.mapNotNull {
-            try { read(it / "record").recovery } catch (failure: Exception) {
+            try { read(it / "record")?.recovery } catch (failure: Exception) {
                 if (requireComplete) throw failure else null
             }
         }
     }
 
-    fun lookup(recovery: LiteRecovery): RecoveryEntry = read(recovery.record).also { require(it.recovery == recovery) }
+    fun lookup(recovery: LiteRecovery): RecoveryEntry = requireNotNull(read(recovery.record)).also { require(it.recovery == recovery) }
 
     fun discard(recovery: LiteRecovery) {
         val dir = lookup(recovery).body.parent!!
         fs.deleteRecursively(dir)
     }
 
-    private fun read(record: Path): RecoveryEntry {
+    private fun read(record: Path): RecoveryEntry? {
         val dir = requireNotNull(record.parent)
         require(record.name == "record" && dir.parent == root && Uuids.isValid(dir.name))
         require(fs.metadata(dir).isDirectory && fs.metadata(record).isRegularFile)
@@ -79,7 +81,16 @@ internal class LiteRecoveryFiles(private val fs: FileSystem, private val root: P
             val version = readInt()
             if (version > VERSION) throw FutureVersion()
             require(version in 1..VERSION)
-            val relative = field().toPath()
+            val stored = field().toPath()
+            val relative = if (version >= 3) {
+                val originalRoot = field().toPath()
+                require(stored.isAbsolute && stored == stored.normalized() && originalRoot.isAbsolute)
+                if (originalRoot != documents) return@read null
+                stored.relativeTo(documents)
+            } else {
+                if (documents != legacyDocuments) return@read null
+                stored
+            }
             require(relative.isRelative && relative.segments.isNotEmpty() && relative.segments.none { it.startsWith('.') })
             val path = documents / relative
             val kind = requireNotNull(LiteKind.of(path))
@@ -111,6 +122,6 @@ internal class LiteRecoveryFiles(private val fs: FileSystem, private val root: P
 
     private companion object {
         const val MAGIC = "XNotesLite\n"
-        const val VERSION = 2
+        const val VERSION = 3
     }
 }

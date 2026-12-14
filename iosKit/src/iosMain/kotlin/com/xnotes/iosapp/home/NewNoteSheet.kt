@@ -165,7 +165,7 @@ internal fun NewNoteDialog(
     val covers = remember(all) { all.filter { it.template.kind == TemplateKind.COVER } }
 
     var name by remember { mutableStateOf(TextFieldValue("", TextRange.Zero)) }
-    val unnamed = remember(state.current) { nextNoteName(state.current) }
+    val unnamed = suggestedNoteName(state.current)
     val preferred = remember { state.prefs.newPage }
     var size by remember { mutableStateOf(preferred.size) }
     var orientation by remember { mutableStateOf(preferred.orientation) }
@@ -241,7 +241,7 @@ internal fun NewNoteDialog(
 
     fun submit() {
         if (busy || importing || making != null || !sizeOk) return
-        val stem = name.text.trim().ifBlank { nextNoteName(state.current) }
+        val stem = name.text.trim()
         onCreate(stem, LiteNoteSetup(pageMm.first, pageMm.second, style, coverStyle.takeIf { hasCover }))
     }
 

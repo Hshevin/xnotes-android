@@ -56,7 +56,7 @@ class PdfBatchTest {
     @Test fun oneDocumentIsAPlainPdf() = runBlocking {
         val original = create("课堂")
         val progress = mutableListOf<Int>()
-        val result = PdfBatch.export(listOf(original), { done, total, name ->
+        val result = PdfBatch.export(listOf(original), false, { done, total, name ->
             assertEquals(original.name, name)
             assertEquals(1, total)
             progress.add(done)
@@ -77,7 +77,7 @@ class PdfBatchTest {
         fs.write(dir / "other.pdf") { writeUtf8("ignored") }
         fs.write(dir / ".hidden.xnote") { writeUtf8("ignored") }
         fs.createSymlink(dir / "loop", dir)
-        val result = PdfBatch.export(listOf(child, other, dir, dir), { _, _, _ -> }, { false })
+        val result = PdfBatch.export(listOf(child, other, dir, dir), false, { _, _, _ -> }, { false })
         assertEquals(listOf("Class/", "Class/Empty/", "Class/Topic/", "Class/Topic/Book.pdf",
             "Class/Read.pdf", "Class/Read (2).pdf", "Read.pdf"), paths(output(result, 4, 4)))
     }
@@ -87,10 +87,10 @@ class PdfBatchTest {
         fs.write(bad) { writeUtf8("broken") }
         val a = create("A")
         val c = create("C", kind = LiteKind.CANVAS)
-        val result = PdfBatch.export(listOf(a, bad, c), { _, _, _ -> }, { false })
+        val result = PdfBatch.export(listOf(a, bad, c), false, { _, _, _ -> }, { false })
         assertEquals(listOf("A.pdf", "C.pdf"), paths(output(result, 2, 3)))
         val before = scratch()
-        val failed = PdfBatch.export(listOf(bad), { _, _, _ -> }, { false })
+        val failed = PdfBatch.export(listOf(bad), false, { _, _, _ -> }, { false })
         assertNull(failed.file)
         assertEquals(0, failed.written)
         assertEquals(1, failed.found)
@@ -102,13 +102,13 @@ class PdfBatchTest {
         val picked = listOf(create("A"), create("B"))
         val before = scratch()
         var stop = false
-        val result = PdfBatch.export(picked, { done, _, _ -> if (done == 1) stop = true }, { stop })
+        val result = PdfBatch.export(picked, false, { done, _, _ -> if (done == 1) stop = true }, { stop })
         assertTrue(result.cancelled)
         assertEquals(2, result.found)
         assertEquals(0, result.written)
         assertNull(result.file)
         assertEquals(before, scratch())
-        assertTrue(PdfBatch.export(picked, { _, _, _ -> }, { true }).cancelled)
+        assertTrue(PdfBatch.export(picked, false, { _, _, _ -> }, { true }).cancelled)
         assertEquals(before, scratch())
     }
 }

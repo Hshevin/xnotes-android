@@ -13,11 +13,12 @@ import com.xnotes.iosapp.PanelMapScene
 import com.xnotes.iosapp.bitmap
 import com.xnotes.iosapp.noteViews
 import com.xnotes.iosapp.black
-import com.xnotes.iosapp.store
+import com.xnotes.iosapp.Workspaces
 import com.xnotes.iosapp.white
 import com.xnotes.platform.ios.CgSurfaceFactory
 import com.xnotes.storage.ios.IosDocumentEntry
 import com.xnotes.storage.lite.LiteOpen
+import com.xnotes.storage.lite.LiteStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,7 +51,7 @@ internal object HomeThumbs {
 
     fun appearance(dark: Boolean) = Appearance(dark, CodeColors.active(dark), filters, AppPreferences.reloadRevision)
 
-    private fun key(entry: IosDocumentEntry, dark: Boolean) = "${entry.path}|${entry.modifiedAtMillis}|$dark"
+    private fun key(entry: IosDocumentEntry, dark: Boolean) = "${Workspaces.current.id}|${entry.placeholder}|${entry.path}|${entry.modifiedAtMillis}|$dark"
 
     fun cached(entry: IosDocumentEntry, dark: Boolean): DocPreview? {
         val cached = previews[key(entry, dark)] ?: return null
@@ -58,16 +59,18 @@ internal object HomeThumbs {
     }
 
     suspend fun load(entry: IosDocumentEntry, dark: Boolean): DocPreview {
+        if (entry.placeholder) return DocPreview(null, 0, false)
         val style = appearance(dark)
+        val files = Workspaces.files
         cached(entry, dark)?.let { return it }
         val made = reader.withLock {
-            cached(entry, dark) ?: withContext(Dispatchers.Default) { render(entry, dark) }
+            cached(entry, dark) ?: withContext(Dispatchers.Default) { render(entry, dark, files.store) }
         }
-        if (style == appearance(dark)) previews[key(entry, dark)] = Cached(style, made)
+        if (Workspaces.files === files && style == appearance(dark)) previews[key(entry, dark)] = Cached(style, made)
         return made
     }
 
-    private fun render(entry: IosDocumentEntry, dark: Boolean): DocPreview {
+    private fun render(entry: IosDocumentEntry, dark: Boolean, store: LiteStore): DocPreview {
         val opened = store.open(entry.path) as? LiteOpen.Opened ?: return DocPreview(null, 0, false)
         return opened.session.use { session ->
             runCatching {

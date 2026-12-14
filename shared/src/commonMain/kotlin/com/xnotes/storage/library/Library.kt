@@ -13,7 +13,8 @@ import com.xnotes.storage.lite.LiteKind
 import com.xnotes.storage.lite.LiteRecovery
 import com.xnotes.storage.lite.LiteSession
 import com.xnotes.storage.lite.LiteStore
-import com.xnotes.storage.lite.linkNewFile
+import com.xnotes.storage.lite.linkOrCopy
+import com.xnotes.storage.lite.coordinateLiteRead
 import okio.FileMetadata
 import okio.FileSystem
 import okio.Path
@@ -203,7 +204,7 @@ class Library(
                     if (protectedByRecovery(items + target, recoveries)) refuse(LibraryFailure.PENDING_RECOVERY)
                     checkSources()
                     checkActive()
-                    linkNewFile(stage, target)
+                    fs.linkOrCopy(stage, target)
                 }
             }
         } catch (failure: Refusal) {
@@ -252,14 +253,16 @@ class Library(
                     copyChildren(child, to, stage)
                 }
                 !info.isRegularFile -> refuse(LibraryFailure.IO_ERROR)
-                LiteKind.of(child) != null -> fs.atomicMove(independentBundle(child, stage), to)
+                LiteKind.of(child) != null -> files.moveNew(independentBundle(child, stage), to)
                 else -> fs.copy(child, to)
             }
         }
     }
 
     private fun independentBundle(source: Path, directory: Path): Path =
-        BundleMigration.prepare(source.asAssetFile(), directory.asAssetFile(), copy = true).file.assetPath()
+        coordinateLiteRead(source) {
+            BundleMigration.prepare(source.asAssetFile(), directory.asAssetFile(), copy = true).file.assetPath()
+        }
 
     private fun cleaningOnFailure(stage: Path, action: () -> Unit) {
         try { action() } catch (failure: Throwable) {

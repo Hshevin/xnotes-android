@@ -416,7 +416,11 @@ class LiteStoreEdgeTest {
             opened(path).use { assertEquals(width, it.note!!.pages.first().width) }
             val recovery = requireNotNull(session.beginRecovery())
             assertTrue(runOffThread { recovery.run() })
-            assertEquals(2, fs.read(store.pendingRecoveries().single().record) { skip(11); readInt() })
+            fs.read(store.pendingRecoveries().single().record) {
+                skip(11)
+                assertEquals(3, readInt())
+                assertEquals(path.toString(), readUtf8(readInt().toLong()))
+            }
             val restored = assertIs<LiteOpen.Opened>(store.restore(store.pendingRecoveries().single())).session
             restored.use { assertEquals(width + 1, it.note!!.pages.first().width) }
         }

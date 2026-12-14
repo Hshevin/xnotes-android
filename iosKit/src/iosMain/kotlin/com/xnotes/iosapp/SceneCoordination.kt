@@ -9,7 +9,7 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.kio.FileIdentity
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.fileIdentity
-import com.xnotes.storage.ios.IosStorageLocations
+import com.xnotes.storage.ios.iosDocumentEntry
 import com.xnotes.storage.lite.LiteOpen
 import okio.FileSystem
 import okio.Path
@@ -113,10 +113,11 @@ internal val ActiveDocuments = DocumentLeases()
  */
 internal class LastPresentationStore(
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
-    private val root: Path = IosStorageLocations.documents,
+    private val root: Path = Workspaces.current.root,
     private val fs: FileSystem = KFiles.system,
 ) {
-    private fun key(sceneId: String) = "scene.$sceneId.lastPresentation"
+    private val prefix = workspacePrefix(root)
+    private fun key(sceneId: String) = prefix + "scene.$sceneId.lastPresentation"
 
     data class Entry(val path: Path, val pageIndex: Int, val id: String? = null)
 
@@ -140,8 +141,10 @@ internal class LastPresentationStore(
         val rel = parts[1].takeIf { it.isNotBlank() && !it.startsWith("/") && ".." !in it.split('/') } ?: return null
         val target = root / rel
         if (target in pendingRecoveryPaths) onPending()
-        val meta = fs.metadataOrNull(target)
-        if (meta == null || !meta.isRegularFile || meta.symlinkTarget != null || target in pendingRecoveryPaths) {
+        val meta = runCatching { fs.metadataOrNull(target) }.getOrElse { return null }
+        val available = if (meta == null) iosDocumentEntry(target)?.placeholder == true
+            else meta.isRegularFile && meta.symlinkTarget == null
+        if (!available || target in pendingRecoveryPaths) {
             clear(sceneId)
             return null
         }
@@ -199,8 +202,8 @@ object SceneUrlOpener {
 
     internal fun resolveIncomingUrl(
         url: NSURL,
-        targetDir: Path = IosStorageLocations.documents,
-        root: Path = IosStorageLocations.documents,
+        targetDir: Path = Workspaces.current.root,
+        root: Path = Workspaces.current.root,
         storage: com.xnotes.storage.lite.LiteStore = store,
     ): Pair<Path?, LiteOpen.Opened?> {
         val rawPath = url.path?.takeIf { it.isNotBlank() } ?: return null to null

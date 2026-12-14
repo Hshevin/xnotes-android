@@ -2,11 +2,15 @@
 
 package com.xnotes.iosapp.home
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.NameTemplate
 import com.xnotes.iosapp.AppPreferences
 import com.xnotes.kio.KFiles
 import kotlin.time.Clock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
@@ -25,5 +29,11 @@ internal fun noteStem(template: String, at: LocalDateTime, taken: Set<String>): 
 /** The name a document made in [folder] now gets when it is given none. */
 internal fun nextNoteName(folder: Path, template: String = AppPreferences.noteNameTemplate): String = noteStem(
     template, Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
-    runCatching { KFiles.system.list(folder).map { it.name }.toSet() }.getOrDefault(emptySet()),
+    if (!NameTemplate.hasSequence(template)) emptySet() else runCatching { KFiles.system.list(folder).map { it.name }.toSet() }.getOrDefault(emptySet()),
 )
+
+@Composable
+internal fun suggestedNoteName(folder: Path, template: String = AppPreferences.noteNameTemplate): String =
+    produceState("", folder, template) {
+        value = withContext(Dispatchers.Default) { nextNoteName(folder, template) }
+    }.value

@@ -33,8 +33,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.xnotes.iosapp.ActiveDocuments
-import com.xnotes.iosapp.documentIndex
-import com.xnotes.iosapp.store
+import com.xnotes.iosapp.Workspaces
 import com.xnotes.iosapp.text
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.HomeSize
@@ -136,7 +135,6 @@ internal fun resolveOrImportZoteroPaper(
 }
 
 private object ZoteroLocal {
-    val links by lazy { ZoteroLinkStore(KFiles.system, IosStorageLocations.`private` / "zotero-links.json") }
     val configStore by lazy { IosZoteroConfigStore() }
     val trees = LinkedHashMap<String, List<ZoteroCollection>>()
 
@@ -454,7 +452,8 @@ private fun ZoteroLibraryBrowser(
     val scope = rememberCoroutineScope()
     val defaults = remember { NSUserDefaults.standardUserDefaults }
     val client = remember(config) { ZoteroClient(UrlSessionZoteroHttp(), config.apiKey) }
-    val links = ZoteroLocal.links
+    val files = Workspaces.files
+    val links = files.links
     var reload by remember { mutableIntStateOf(0) }
     var libraries by remember { mutableStateOf<List<ZoteroLibrary>?>(null) }
     val trees = remember { mutableStateMapOf<String, List<ZoteroCollection>>().apply { putAll(ZoteroLocal.trees) } }
@@ -584,8 +583,8 @@ private fun ZoteroLibraryBrowser(
                         fs = KFiles.system,
                         documentsRoot = state.root,
                         cacheDir = IosStorageLocations.cache,
-                        noteStore = store,
-                        index = documentIndex,
+                        noteStore = files.store,
+                        index = files.index,
                         links = links,
                         client = client,
                         library = lib,

@@ -46,6 +46,7 @@ import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.TextSize
 import com.xnotes.kio.KFiles
 import com.xnotes.storage.ios.IosDocumentEntry
+import com.xnotes.storage.ios.iosDocumentEntry
 import com.xnotes.storage.ios.listIosDocuments
 import com.xnotes.storage.lite.LiteKind
 import com.xnotes.storage.lite.LiteOpen
@@ -97,6 +98,13 @@ internal fun HomeScreen(
     val query = state.query?.trim()?.takeIf { it.isNotEmpty() }
     val color = state.colorFilter
     val scope = rememberCoroutineScope()
+    LaunchedEffect(state, current) {
+        if (current == state.root) return@LaunchedEffect
+        val missing = withContext(Dispatchers.Default) {
+            runCatching { KFiles.system.metadataOrNull(current)?.isDirectory != true }.getOrDefault(false)
+        }
+        if (missing && current == state.current && state.pane == HomePane.FILES) state.go(state.root)
+    }
     val actions = remember(state) { HomeActions(state, scope) }
     LaunchedEffect(state.revision) { actions.reload() }
     val pins = actions.notePins
@@ -318,10 +326,8 @@ private fun List<IosDocumentEntry>.zipOpened(recents: List<RecentDoc>): List<Pai
 }
 
 private fun recentEntries(recents: List<RecentDoc>): List<IosDocumentEntry> = recents.mapNotNull { r ->
-    val info = KFiles.system.metadataOrNull(r.path)?.takeIf { it.isRegularFile && it.symlinkTarget == null } ?: return@mapNotNull null
-    val kind = DocumentKind.ofName(r.path.name)?.takeIf { it != DocumentKind.MIND_MAP } ?: return@mapNotNull null
-    val color = r.path.parent?.let { runCatching { library.colors(it)[r.path.name] }.getOrNull() }
-    IosDocumentEntry(r.path, kind, info.lastModifiedAtMillis, info.size ?: 0, info.createdAtMillis, null, color)
+    val entry = iosDocumentEntry(r.path)?.takeIf { !it.isFolder && it.kind != DocumentKind.MIND_MAP } ?: return@mapNotNull null
+    entry.copy(color = r.path.parent?.let { runCatching { library.colors(it)[r.path.name] }.getOrNull() })
 }
 
 @Composable
@@ -420,7 +426,7 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
                     var owned: LiteOpen.Opened? = null
                     try {
                         owned = withContext(Dispatchers.Default) {
-                            runCatching { store.create(folder, stem, setup) }.getOrNull()
+                            runCatching { store.create(folder, stem.ifBlank { nextNoteName(folder) }, setup) }.getOrNull()
                         } as? LiteOpen.Opened
                         val made = owned
                         if (made == null) creator.error = text("create_failed")
@@ -436,15 +442,23 @@ private fun CreateDialogs(state: HomeState, folder: Path, dark: Boolean) {
         return
     }
     NameDialog(
-        text(naming.title), "", text(naming.confirm), if (naming == Naming.CANVAS) remember(folder) { nextNoteName(folder) } else text(naming.placeholder), allowEmpty = naming != Naming.FOLDER, creator.error,
+        text(naming.title), "", text(naming.confirm), if (naming == Naming.CANVAS) suggestedNoteName(folder) else text(naming.placeholder), allowEmpty = naming != Naming.FOLDER, creator.error,
         onConfirm = { name ->
             if (creator.busy) return@NameDialog
             if (naming == Naming.FOLDER) {
-                val made = runCatching {
-                    require(name.isNotEmpty() && '/' !in name && !name.startsWith('.'))
-                    KFiles.system.createDirectory(folder / name, mustCreate = true)
-                }.isSuccess
-                if (made) { creator.naming = null; state.revision++; ActiveDocuments.notifyChange() } else creator.error = text("err_create_folder")
+                creator.busy = true
+                scope.launch {
+                    try {
+                        val made = withContext(Dispatchers.Default) {
+                            runCatching {
+                                require(name.isNotEmpty() && '/' !in name && !name.startsWith('.'))
+                                KFiles.system.createDirectory(folder / name, mustCreate = true)
+                            }.isSuccess
+                        }
+                        if (made) { creator.naming = null; state.revision++; ActiveDocuments.notifyChange() }
+                        else creator.error = text("err_create_folder")
+                    } finally { creator.busy = false }
+                }
                 return@NameDialog
             }
             creator.busy = true
