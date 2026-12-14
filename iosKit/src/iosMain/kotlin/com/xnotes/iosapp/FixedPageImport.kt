@@ -26,6 +26,9 @@ internal fun Path.isWord() = name.endsWith(".docx", ignoreCase = true)
 internal fun Path.isMarkdown() = name.endsWith(".md", ignoreCase = true) || name.endsWith(".markdown", ignoreCase = true)
 /** A file that becomes a note of its own: a PDF or Word document on fixed pages, or markdown as typed text. */
 internal fun Path.isNoteSource() = isWord() || isMarkdown() || name.endsWith(".pdf", ignoreCase = true)
+// Some chat clients give a shared PDF a temporary name. Verify its header inside the read grant.
+private val temporaryExtensions = setOf("", "tmp", "bin", "dat")
+internal fun Path.isIncomingSource() = isNoteSource() || name.substringAfterLast('.', "").lowercase() in temporaryExtensions
 internal fun Path.importStem() = name.substringBeforeLast('.', name)
     .trimStart { it.isWhitespace() || it == '.' }
     .map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }
@@ -108,7 +111,11 @@ internal fun LiteStore.importCoordinated(url: platform.Foundation.NSURL, source:
     val dir = IosStorageLocations.cache / "incoming-${Uuids.random()}"
     fs.createDirectories(dir, mustCreate = true)
     try {
-        val copy = dir / ("input." + source.name.substringAfterLast('.').lowercase())
+        val copy = dir / when {
+            source.isWord() -> "input.docx"
+            source.isMarkdown() -> "input.md"
+            else -> "input.pdf"
+        }
         var received = false
         platform.Foundation.NSFileCoordinator(filePresenter = null)
             .coordinateReadingItemAtURL(url, options = 0uL, error = null) { item ->
@@ -117,6 +124,7 @@ internal fun LiteStore.importCoordinated(url: platform.Foundation.NSURL, source:
                     val info = fs.metadata(path)
                     require(info.isRegularFile && info.symlinkTarget == null)
                     if (source.isWord()) require((info.size ?: 0) <= 128L * 1024 * 1024)
+                    if (!source.isNoteSource()) require(fs.read(path) { readUtf8(5) == "%PDF-" })
                     fs.copy(path, copy)
                 }.isSuccess
             }

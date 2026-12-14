@@ -49,6 +49,8 @@ import platform.UIKit.UISceneDidEnterBackgroundNotification
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIView
 import platform.UIKit.UIViewController
+import platform.UIKit.addInteraction
+import platform.UIKit.removeInteraction
 
 fun rootViewController(): UIViewController = rootViewController("default")
 
@@ -91,6 +93,8 @@ private fun DocumentsHome(sceneId: String) {
     LaunchedEffect(sceneId) { for (url in urls) window.incoming(url) }
     DisposableEffect(window, controller) {
         Workspaces.attach(window)
+        val drop = PdfDrop(window, scope)
+        controller.view.addInteraction(drop.interaction)
         val unbind = SceneUrlOpener.bind(sceneId) { urls.trySend(it) }
         val center = NSNotificationCenter.defaultCenter
         val active = listOf(UISceneDidActivateNotification, platform.UIKit.UISceneWillEnterForegroundNotification).map { name ->
@@ -112,6 +116,7 @@ private fun DocumentsHome(sceneId: String) {
             }
         }
         onDispose {
+            controller.view.removeInteraction(drop.interaction)
             unbind()
             urls.close()
             active.forEach { center.removeObserver(it) }

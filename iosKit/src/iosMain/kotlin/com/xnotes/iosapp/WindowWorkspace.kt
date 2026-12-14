@@ -496,20 +496,34 @@ internal class WindowWorkspace(
         }
     }
 
-    suspend fun incoming(url: NSURL) {
+    suspend fun incoming(url: NSURL) = receiveFile(url.path?.toPath()) { target ->
+        SceneUrlOpener.resolveIncomingUrl(url, target, root, storage)
+    }
+
+    suspend fun droppedPdf(copy: Path, suggested: String) {
+        val name = suggested.substringAfterLast('/').ifBlank { text("untitled") }
+        val pdfName = if (name.endsWith(".pdf", ignoreCase = true)) name else "$name.pdf"
+        val display = pdfName.toPath()
+        receiveFile(display) { target ->
+            val opened = storage.importFixedPage(target, display.importStem(), copy)
+            opened?.session?.path to opened
+        }
+    }
+
+    private suspend fun receiveFile(source: Path?, resolve: (Path) -> Pair<Path?, LiteOpen.Opened?>) {
         started = true
         snapshotFlow { busy }.first { !it }
         if (disposed) return
         colors.cancelPreview()
         busy = true
         var owned: LiteOpen.Opened? = null
-        val source = url.path?.toPath()
-        importing = source?.takeIf { it.isNoteSource() }?.name
+        importing = source?.takeIf { it.isIncomingSource() }?.name
         var published = false
         try {
             val pane = focused
+            val target = pane.home.current
             val path = withContext(Dispatchers.Default) {
-                val (file, opened) = SceneUrlOpener.resolveIncomingUrl(url, pane.home.current, root, storage)
+                val (file, opened) = resolve(target)
                 owned = opened
                 published = opened != null
                 file
@@ -519,7 +533,7 @@ internal class WindowWorkspace(
                 path == null -> pane.say(text(when {
                     source?.isWord() == true -> "import_word_failed"
                     source?.isMarkdown() == true -> "import_markdown_failed"
-                    source?.isNoteSource() == true -> "import_pdf_failed"
+                    importing != null -> "import_pdf_failed"
                     else -> "open_corrupt"
                 }))
                 existing != null -> focus(existing)

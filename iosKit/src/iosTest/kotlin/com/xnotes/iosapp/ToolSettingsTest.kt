@@ -62,6 +62,23 @@ class ToolSettingsTest {
         tools.pickColor(99); assertEquals(InkPalette.light.lastIndex, tools.colorIndex)
     }
 
+    @Test fun penAndHighlighterKeepIndependentColoursUntilResetToDefault() {
+        val tools = ToolSettings(store)
+        val pen = Rgba(27, 50, 123)
+        val marker = Rgba(255, 240, 85)
+        tools.updateStroke(Tool.PEN) { copy(colorOverride = pen) }
+        tools.updateStroke(Tool.HIGHLIGHTER) { copy(colorOverride = marker) }
+        tools.pickColor(3)
+        val again = ToolSettings(store)
+        for (dark in listOf(false, true)) {
+            assertEquals(pen, again.config(Tool.PEN, dark).rgba)
+            assertEquals(marker, again.config(Tool.HIGHLIGHTER, dark).rgba)
+        }
+        again.updateStroke(Tool.PEN) { copy(colorOverride = null) }
+        assertEquals(InkPalette.light[3], again.config(Tool.PEN, false).rgba)
+        assertEquals(marker, again.config(Tool.HIGHLIGHTER, false).rgba)
+    }
+
     @Test fun widthsColourAndEraserModeSurviveARelaunch() {
         val tools = ToolSettings(store)
         assertEquals(ToolDefaults.configFor(Tool.PEN).baseWidth, tools.width(Tool.PEN))

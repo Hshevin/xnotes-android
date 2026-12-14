@@ -84,6 +84,22 @@ class FixedPageImportTest {
         assertEquals("invalid", fs.read(broken) { readUtf8() })
     }
 
+    @Test fun sharedPdfWithTemporaryNameRequiresValidContent() {
+        val shared = root / "微信 资料.tmp"
+        fun receive() = SceneUrlOpener.resolveIncomingUrl(
+            platform.Foundation.NSURL.fileURLWithPath(shared.toString()), docs, docs, library)
+        fs.write(shared) { writeUtf8("unrelated") }
+        assertNull(receive().first)
+        assertTrue(fs.list(docs).isEmpty())
+        assertTrue(Docx.convert(source.toString(), pdf.toString()))
+        fs.copy(pdf, shared)
+        assertNotNull(receive().second).session.use {
+            assertEquals(docs / "微信 资料.xnote", it.path)
+            assertTrue(it.note!!.hasPdf)
+        }
+        assertContentEquals(fs.read(pdf) { readByteArray() }, fs.read(shared) { readByteArray() })
+    }
+
     @Test fun oversizedAndSymbolicInputsAreRefusedWithoutOutput() {
         val large = root / "large.docx"
         fs.openReadWrite(large).use { it.resize(128L * 1024 * 1024 + 1) }

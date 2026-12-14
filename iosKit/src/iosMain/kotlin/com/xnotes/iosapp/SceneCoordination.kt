@@ -206,17 +206,19 @@ object SceneUrlOpener {
         root: Path = Workspaces.current.root,
         storage: com.xnotes.storage.lite.LiteStore = store,
     ): Pair<Path?, LiteOpen.Opened?> {
+        if (!url.isFileURL()) return null to null
         val rawPath = url.path?.takeIf { it.isNotBlank() } ?: return null to null
         val normalizedRoot = KFiles.system.canonicalizeOrNull(root) ?: root
         val access = url.startAccessingSecurityScopedResource()
         try {
             val source = rawPath.toPath()
             val canonical = KFiles.system.canonicalizeOrNull(source) ?: source
-            if (!source.isNoteSource() && canonical.toString().startsWith("$normalizedRoot/") && "/.xnote/" !in canonical.toString()) {
+            val incoming = source.isIncomingSource()
+            if (!incoming && canonical.toString().startsWith("$normalizedRoot/") && "/.xnote/" !in canonical.toString()) {
                 val relative = canonical.toString().removePrefix("$normalizedRoot/")
                 return (root / relative) to null
             }
-            if (source.isNoteSource()) {
+            if (incoming) {
                 val opened = storage.importCoordinated(url, source, targetDir)
                 return opened?.session?.path to opened
             }

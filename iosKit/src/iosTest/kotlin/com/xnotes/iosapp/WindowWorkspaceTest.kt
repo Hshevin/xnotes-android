@@ -71,6 +71,23 @@ class WindowWorkspaceTest {
         assertEquals(path, window.focused.path)
     }
 
+    @Test fun droppedPdfSurvivesProviderCleanupAndInvalidFileKeepsCurrentNote() = exercise {
+        val source = testPagePdf(root, "provider")
+        val copy = snapshotDroppedPdf(source, root / "cache")
+        fs.delete(source)
+        window.droppedPdf(copy, "课程 1.2")
+        fs.delete(copy)
+        val path = docs / "课程 1.2.xnote"
+        assertEquals(path, window.focused.path)
+        val editor = assertNotNull(window.focused.editor)
+        assertTrue(editor.session.note!!.hasPdf)
+        fs.write(copy) { writeUtf8("invalid") }
+        window.droppedPdf(copy, "bad.pdf")
+        assertSame(editor, window.focused.editor)
+        assertFalse(fs.exists(docs / "bad.xnote"))
+        assertFalse(window.busy)
+    }
+
     @Test fun onlyTwoHiddenTabsArePreparedAndHandedOffOnce() = exercise {
         val files = listOf(file("First"), file("Second", LiteKind.CANVAS), file("Third"), file("Fourth"))
         val refs = files.map { path ->

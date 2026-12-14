@@ -484,7 +484,6 @@ private fun HighlighterPopupSection(editor: InkEditor, palette: ToolbarPalette, 
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ToolColourRow(
     editor: InkEditor,
@@ -494,11 +493,17 @@ private fun ToolColourRow(
     onPick: (Rgba?) -> Unit,
 ) {
     BasicText(text("caption_colour"), Modifier.padding(top = Space.s6, bottom = Space.s2), style = style.copy(color = palette.secondary, fontSize = TextSize.body))
-    FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.padding(end = Space.s6)) {
-            ModeChip("default_choice", chosen == null, palette, style) { onPick(null) }
+    var expanded by remember(editor.tool) { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.s6)) {
+        ModeChip("default_choice", chosen == null && !expanded, palette, style) { expanded = false; onPick(null) }
+        ModeChip("custom_color", expanded, palette, style) { expanded = !expanded }
+    }
+    if (expanded) {
+        ColorPicker(chosen ?: editor.tools.ink(editor.dark), editor.dark, palette, style, hide = { editor.popup = null }) { color, _ ->
+            onPick(color)
         }
-        SwatchDots(editor, chosen, palette) { onPick(it) }
+    } else {
+        ColorFlow { SwatchDots(editor, chosen, palette) { onPick(it) } }
     }
 }
 
