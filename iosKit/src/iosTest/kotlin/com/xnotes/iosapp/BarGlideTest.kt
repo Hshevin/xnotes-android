@@ -108,6 +108,38 @@ class BarGlideTest {
         assertEquals(340_000_000L, barGlideNextElapsed(330_000_000L, 16_000_000L, 340_000_000L))
     }
 
+    @Test fun scrollCarriesAcrossSameAxisSwitchesAndOnlyShiftsScrolledPieces() {
+        val glide = BarGlide()
+        var scrolled = 0
+        val first = glide.next(false).apply {
+            viewport = Rect(60f, 0f, 400f, 60f)
+            bindScroll { scrolled }
+            enter("back") {}
+            place("back", Offset(4f, 0f), Offset(48f, 48f), scrolled = false)
+            enter("pen") {}
+            place("pen", Offset(100f, 0f), Offset(48f, 48f), scrolled = true)
+            enter("undo") {}
+            place("undo", Offset(450f, 0f), Offset(48f, 48f), scrolled = true)
+        }
+        // Scrolling 200 px shifts scrolled items into/out of the viewport while keeping leading fixed.
+        scrolled = 200
+        val second = glide.next(false)
+        assertEquals(200, second.beforeScroll)
+        assertEquals(Offset(4f, 0f), second.before.getValue("back").at)
+        assertEquals(Offset(-100f, 0f), second.before.getValue("pen").at)
+        assertFalse(second.before.getValue("pen").visible)
+        assertEquals(Offset(250f, 0f), second.before.getValue("undo").at)
+        assertTrue(second.before.getValue("undo").visible)
+
+        first.unbindScroll()
+        assertEquals(200, first.currentScroll())
+
+        // Axis flip or clear resets carried scroll to 0.
+        assertEquals(0, glide.next(true).beforeScroll)
+        glide.clear()
+        assertEquals(0, glide.next(false).beforeScroll)
+    }
+
     @Test fun oldButtonsFadeOutAndNewOnesFadeInGradually() {
         assertEquals(listOf(1f, 0f), listOf(barFadeOut(0f), barFadeOut(1f)))
         assertEquals(listOf(0f, 1f), listOf(barFadeIn(0f), barFadeIn(1f)))

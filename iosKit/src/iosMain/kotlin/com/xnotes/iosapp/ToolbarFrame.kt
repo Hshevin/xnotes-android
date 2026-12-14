@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -114,7 +113,7 @@ internal fun BarLine(
     content: @Composable () -> Unit,
 ) {
     val bar = LocalBar.current
-    val scroll = rememberScrollState()
+    val scroll = rememberBarScrollState(bar.vertical)
     if (bar.vertical) Box(Modifier.width(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxHeight())) {
         Column(Modifier.then(if (hug) Modifier else Modifier.fillMaxHeight()), horizontalAlignment = Alignment.CenterHorizontally) {
             if (leading != null) Column(Modifier.padding(top = Space.s4), horizontalAlignment = Alignment.CenterHorizontally) { leading() }
@@ -122,7 +121,7 @@ internal fun BarLine(
                 Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().verticalScroll(scroll, overscrollEffect = null).padding(vertical = Space.s4),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
-            ) { content() }
+            ) { CompositionLocalProvider(LocalBarScrolled provides true, content = content) }
             if (trailing != null) Column(horizontalAlignment = Alignment.CenterHorizontally) { trailing() }
         }
         BarGlideLeaving()
@@ -133,7 +132,7 @@ internal fun BarLine(
                 Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().horizontalScroll(scroll, overscrollEffect = null).padding(horizontal = Space.s4),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
-            ) { content() }
+            ) { CompositionLocalProvider(LocalBarScrolled provides true, content = content) }
             if (trailing != null) Row(verticalAlignment = Alignment.CenterVertically) { trailing() }
         }
         BarGlideLeaving()

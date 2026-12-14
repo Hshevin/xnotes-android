@@ -2569,8 +2569,36 @@ private fun SplitDivider(
                 .border(1.dp, (if (active) palette.text else palette.textDim).toComposeColor(), RoundedCornerShape(Space.s6)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(if (active) (if (centered) "50%" else "${(ratio * 100).roundToInt()}%") else if (sideBySide) "⋮" else "⋯",
-                color = (if (active) palette.bg else palette.text).toComposeColor(), fontSize = if (active) TextSize.label else TextSize.headline)
+            if (active) {
+                Text(
+                    if (centered) "50%" else "${(ratio * 100).roundToInt()}%",
+                    color = palette.bg.toComposeColor(),
+                    fontSize = TextSize.label,
+                )
+            } else {
+                val dotColor = palette.text.toComposeColor()
+                val dots: @Composable () -> Unit = {
+                    repeat(3) {
+                        Box(
+                            Modifier
+                                .size(3.5.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(dotColor),
+                        )
+                    }
+                }
+                if (sideBySide) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(Space.s4),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) { dots() }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Space.s4),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { dots() }
+                }
+            }
         }
     }
 }

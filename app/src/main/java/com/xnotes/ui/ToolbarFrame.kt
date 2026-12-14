@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import com.xnotes.settings.ToolbarLanding
 import com.xnotes.settings.toolbarLanding
 import androidx.compose.foundation.border
@@ -43,11 +44,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -326,6 +328,20 @@ internal fun ToolbarFrame(
     // A carried bar fades where it stands, so the mark of where it will land reads over it.
     val carried by animateFloatAsState(if (move?.landing != null) 0.45f else 1f, tween(150), label = "toolbarCarried")
     val carry = if (move != null) Modifier.carriesToolbar(move, look, bar.thickness).graphicsLayer { alpha = carried } else Modifier
+    val glide = LocalBarGlide.current
+    val turn = remember(glide, bar.vertical) { glide?.next(bar.vertical) }
+    val scroll = remember(turn, bar.vertical) {
+        ScrollState(initial = turn?.beforeScroll ?: 0).also { state -> turn?.bindScroll { state.value } }
+    }
+    if (turn != null) DisposableEffect(turn, scroll) { onDispose { turn.unbindScroll() } }
+    val recordOrigin = if (turn != null) Modifier.layout { measurable, constraints ->
+        val p = measurable.measure(constraints)
+        layout(p.width, p.height) {
+            val coords = coordinates
+            if (coords != null && coords.isAttached) turn.origin = coords.positionInRoot()
+            p.place(0, 0)
+        }
+    } else Modifier
     var lead by remember { mutableIntStateOf(0) }
     var tools by remember { mutableIntStateOf(0) }
     var pinned by remember { mutableIntStateOf(0) }
@@ -333,36 +349,36 @@ internal fun ToolbarFrame(
     CompositionLocalProvider(LocalBar provides bar, LocalMenuOffset provides menuOffset, LocalTipSide provides tipSide) {
         if (bar.vertical) {
             Column(
-                stretch.width(bar.thickness).then(carry).then(surface),
+                stretch.width(bar.thickness).then(recordOrigin).then(carry).then(surface),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (leading != null) Column(Modifier.onSizeChanged { lead = it.height }, horizontalAlignment = Alignment.CenterHorizontally) { leading() }
                 Column(
                     Modifier
                         .weight(1f, fill = !look.floating)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scroll)
                         .onSizeChanged { tools = it.height }
                         .padding(vertical = Space.s4),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
-                ) { BarGlideHost(bar.vertical, content) }
+                ) { BarGlideHost(turn, content) }
                 if (trailing != null) Column(Modifier.onSizeChanged { pinned = it.height }, horizontalAlignment = Alignment.CenterHorizontally) { trailing() }
             }
         } else {
             Row(
-                stretch.height(bar.thickness).then(carry).then(surface),
+                stretch.height(bar.thickness).then(recordOrigin).then(carry).then(surface),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (leading != null) Row(Modifier.onSizeChanged { lead = it.width }, verticalAlignment = Alignment.CenterVertically) { leading() }
                 Row(
                     Modifier
                         .weight(1f, fill = !look.floating)
-                        .horizontalScroll(rememberScrollState())
+                        .horizontalScroll(scroll)
                         .onSizeChanged { tools = it.width }
                         .padding(horizontal = Space.s4),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
-                ) { BarGlideHost(bar.vertical, content) }
+                ) { BarGlideHost(turn, content) }
                 if (trailing != null) Row(Modifier.onSizeChanged { pinned = it.width }, verticalAlignment = Alignment.CenterVertically) { trailing() }
             }
         }

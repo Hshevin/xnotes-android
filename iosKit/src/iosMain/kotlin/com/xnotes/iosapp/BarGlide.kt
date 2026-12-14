@@ -2,11 +2,13 @@ package com.xnotes.iosapp
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -43,7 +45,8 @@ internal class BarGlide {
     fun next(vertical: Boolean, floating: Boolean = false): BarTurn {
         val old = bar?.takeIf { it.vertical == vertical }
         val priorExtent = old?.takeIf { it.floating == floating }?.standingExtent()
-        return BarTurn(vertical, floating, old?.standing().orEmpty(), priorExtent).also { bar = it }
+        val priorScroll = old?.currentScroll() ?: 0
+        return BarTurn(vertical, floating, old?.standing().orEmpty(), priorExtent, priorScroll).also { bar = it }
     }
 
     /** Clears remembered positions (e.g. after returning to Home) so the next document opens cleanly. */
@@ -61,6 +64,7 @@ internal class BarTurn(
     val floating: Boolean = false,
     before: Map<String, BarPiece>,
     beforeExtent: Float? = null,
+    val beforeScroll: Int = 0,
 ) {
     /** What the last bar left; let go once the change is over. */
     var before: Map<String, BarPiece> = before
@@ -81,8 +85,27 @@ internal class BarTurn(
 
     private val places = HashMap<String, Offset>()
     private val sizes = HashMap<String, Offset>()
+    private val scrolledKeys = HashSet<String>()
     private val ghosts = HashMap<String, @Composable () -> Unit>()
     private val gone = HashSet<String>()
+    private var scrollReader: (() -> Int)? = null
+    private var savedScroll: Int = beforeScroll
+
+    fun bindScroll(read: () -> Int) {
+        scrollReader = read
+    }
+
+    fun unbindScroll() {
+        savedScroll = scrollReader?.invoke() ?: savedScroll
+        scrollReader = null
+    }
+
+    fun currentScroll(): Int = scrollReader?.invoke() ?: savedScroll
+
+    private fun scrollOffset(): Offset {
+        val s = currentScroll().toFloat()
+        return if (vertical) Offset(0f, s) else Offset(s, 0f)
+    }
 
     fun has(key: String) = key in ghosts
 
@@ -95,8 +118,9 @@ internal class BarTurn(
         gone += key
     }
 
-    fun place(key: String, at: Offset, size: Offset = Offset.Zero) {
-        places[key] = at
+    fun place(key: String, at: Offset, size: Offset = Offset.Zero, scrolled: Boolean = false) {
+        places[key] = if (scrolled) at + scrollOffset() else at
+        if (scrolled) scrolledKeys += key else scrolledKeys -= key
         if (size != Offset.Zero) sizes[key] = size
     }
 
@@ -119,8 +143,9 @@ internal class BarTurn(
     fun standing(): Map<String, BarPiece> {
         val whole = gone.containsAll(ghosts.keys)
         val clip = viewport
+        val scrolled = scrollOffset()
         return ghosts.filterKeys { it in places && (whole || it !in gone) }.mapValues { (key, ghost) ->
-            val at = places.getValue(key)
+            val at = if (key in scrolledKeys) places.getValue(key) - scrolled else places.getValue(key)
             val drawn = at + shift(key, at, progress.value)
             val sz = sizes[key]
             val visible = clip == null || sz == null ||
@@ -150,6 +175,19 @@ internal class BarTurn(
 internal val LocalBarGlide = staticCompositionLocalOf<BarGlide?> { null }
 
 private val LocalBarTurn = staticCompositionLocalOf<BarTurn?> { null }
+
+internal val LocalBarScrolled = compositionLocalOf { false }
+
+/** Scroll state for the bar's tools strip, carried over across note/canvas switches on the same axis. */
+@Composable
+internal fun rememberBarScrollState(vertical: Boolean): ScrollState {
+    val turn = LocalBarTurn.current
+    val scroll = remember(turn, vertical) {
+        ScrollState(initial = turn?.beforeScroll ?: 0).also { state -> turn?.bindScroll { state.value } }
+    }
+    if (turn != null) DisposableEffect(turn, scroll) { onDispose { turn.unbindScroll() } }
+    return scroll
+}
 
 private const val GLIDE_MS = 340
 private const val GLIDE_DURATION_NS = GLIDE_MS * 1_000_000L
@@ -290,6 +328,7 @@ internal fun GlidePiece(key: String, ghost: (@Composable () -> Unit)? = null, co
         Box { content() }
         return
     }
+    val scrolled = LocalBarScrolled.current
     turn.enter(key, ghost ?: content)
     DisposableEffect(turn, key) { onDispose { turn.leave(key) } }
     Box(
@@ -298,7 +337,7 @@ internal fun GlidePiece(key: String, ghost: (@Composable () -> Unit)? = null, co
             layout(p.width, p.height) {
                 val coords = coordinates
                 val at = if (coords != null && coords.isAttached) coords.positionInRoot() else null
-                if (at != null) turn.place(key, at, Offset(p.width.toFloat(), p.height.toFloat()))
+                if (at != null) turn.place(key, at, Offset(p.width.toFloat(), p.height.toFloat()), scrolled)
                 p.placeWithLayer(0, 0) {
                     val t = turn.progress.value
                     if (t < 1f && at != null) {

@@ -47,6 +47,28 @@ class BarGlideTest {
         assertTrue(glide.next(true).before.isEmpty())
     }
 
+    @Test fun scrollCarriesAcrossSameAxisSwitchesAndAdjustsStandingPositions() {
+        val glide = BarGlide()
+        var scrolled = 0
+        val first = glide.next(false).apply {
+            bindScroll { scrolled }
+            stand("pen" to 100f, "undo" to 500f)
+        }
+        // User scrolls 240 px after layout without triggering a new child layout pass.
+        scrolled = 240
+        val second = glide.next(false)
+        assertEquals(240, second.beforeScroll)
+        assertEquals(Offset(-140f, 0f), second.before.getValue("pen").at)
+        assertEquals(Offset(260f, 0f), second.before.getValue("undo").at)
+
+        // Disposing the first bar snapshots its scroll even if detached before the next turn.
+        first.unbindScroll()
+        assertEquals(240, first.currentScroll())
+
+        // Turning to a vertical bar resets scroll to 0.
+        assertEquals(0, glide.next(true).beforeScroll)
+    }
+
     @Test fun oldButtonsFadeOutAndNewOnesFadeInGradually() {
         assertEquals(listOf(1f, 0f), listOf(barFadeOut(0f), barFadeOut(1f)))
         assertEquals(listOf(0f, 1f), listOf(barFadeIn(0f), barFadeIn(1f)))

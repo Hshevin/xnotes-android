@@ -20,7 +20,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
 import com.xnotes.core.tools.ToolbarItem
@@ -30,21 +30,45 @@ internal class BarGlide {
 
     fun next(vertical: Boolean): BarTurn {
         val old = bar?.takeIf { it.vertical == vertical }
-        return BarTurn(vertical, old?.standing().orEmpty()).also { bar = it }
+        return BarTurn(vertical, old?.standing().orEmpty(), old?.currentScroll() ?: 0).also { bar = it }
     }
 }
 
 internal class BarPiece(val at: Offset, val content: @Composable () -> Unit)
 
-internal class BarTurn(val vertical: Boolean, before: Map<String, BarPiece>) {
+internal class BarTurn(
+    val vertical: Boolean,
+    before: Map<String, BarPiece>,
+    val beforeScroll: Int = 0,
+) {
     var before: Map<String, BarPiece> = before
         private set
+
+    var origin: Offset = Offset.Zero
 
     val progress = Animatable(if (before.isEmpty()) 1f else 0f)
 
     private val places = HashMap<String, Offset>()
     private val contents = HashMap<String, @Composable () -> Unit>()
     private val gone = HashSet<String>()
+    private var scrollReader: (() -> Int)? = null
+    private var savedScroll: Int = beforeScroll
+
+    fun bindScroll(read: () -> Int) {
+        scrollReader = read
+    }
+
+    fun unbindScroll() {
+        savedScroll = scrollReader?.invoke() ?: savedScroll
+        scrollReader = null
+    }
+
+    fun currentScroll(): Int = scrollReader?.invoke() ?: savedScroll
+
+    private fun scrollOffset(): Offset {
+        val s = currentScroll().toFloat()
+        return if (vertical) Offset(0f, s) else Offset(s, 0f)
+    }
 
     fun has(key: String) = key in contents
 
@@ -58,7 +82,7 @@ internal class BarTurn(val vertical: Boolean, before: Map<String, BarPiece>) {
     }
 
     fun place(key: String, at: Offset) {
-        places[key] = at
+        places[key] = at + scrollOffset()
     }
 
     fun shift(key: String, at: Offset, t: Float): Offset =
@@ -66,8 +90,9 @@ internal class BarTurn(val vertical: Boolean, before: Map<String, BarPiece>) {
 
     fun standing(): Map<String, BarPiece> {
         val whole = gone.containsAll(contents.keys)
+        val scrolled = scrollOffset()
         return contents.filterKeys { it in places && (whole || it !in gone) }.mapValues { (key, content) ->
-            val at = places.getValue(key)
+            val at = places.getValue(key) - scrolled
             BarPiece(at + shift(key, at, progress.value), content)
         }
     }
@@ -112,9 +137,7 @@ private suspend fun steadyFrames() {
 }
 
 @Composable
-internal fun BarGlideHost(vertical: Boolean, content: @Composable () -> Unit) {
-    val glide = LocalBarGlide.current
-    val turn = remember(glide, vertical) { glide?.next(vertical) }
+internal fun BarGlideHost(turn: BarTurn?, content: @Composable () -> Unit) {
     if (turn == null) {
         content()
         return
@@ -141,7 +164,8 @@ private fun LeavingPieces(turn: BarTurn) {
     ) { measurables, _ ->
         val placeables = measurables.map { it.measure(androidx.compose.ui.unit.Constraints()) }
         layout(0, 0) {
-            val origin = coordinates?.positionInParent() ?: Offset.Zero
+            val coords = coordinates
+            val origin = if (coords != null && coords.isAttached) coords.positionInRoot() - turn.origin else Offset.Zero
             placeables.forEachIndexed { i, p ->
                 val at = leaving[i].second.at - origin
                 p.placeWithLayer(at.x.toInt(), at.y.toInt()) { fade(barFadeOut(turn.progress.value)) }
@@ -174,7 +198,8 @@ internal fun GlidePiece(key: String, content: @Composable () -> Unit) {
         Modifier.layout { measurable, constraints ->
             val p = measurable.measure(constraints)
             layout(p.width, p.height) {
-                val at = coordinates?.positionInParent()
+                val coords = coordinates
+                val at = if (coords != null && coords.isAttached) coords.positionInRoot() - turn.origin else null
                 if (at != null) turn.place(key, at)
                 p.placeWithLayer(0, 0) {
                     val t = turn.progress.value
