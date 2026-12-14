@@ -349,9 +349,11 @@ private fun BackstageContent(
     LaunchedEffect(editor.browseRoot) { editor.browseRoot?.let { r -> withContext(Dispatchers.IO) { editor.purgeExpiredTrash(r, prefs.trashDays) } } }
     // Kept while its inputs hold, so folding the sidebar never recomposes the rail or the sidebar.
     val showRecent = prefs.sidebarRecent && editor.browseRoot != null
-    val openTabCount = if (calls.allowSplits) editor.tabs.openCount else 0
-    val nav = remember(view, shownColors, activeColor, pins, activePin, trashCount, showRecent, recentActive, explorerFolder, openTabCount) {
+    val showRestoreTabs = calls.allowSplits && editor.tabs.enabled
+    val openTabCount = if (showRestoreTabs) editor.tabs.openCount else 0
+    val nav = remember(view, shownColors, activeColor, pins, activePin, trashCount, showRecent, recentActive, explorerFolder, showRestoreTabs, openTabCount) {
         SidebarNav(
+            showRestoreTabs = showRestoreTabs,
             openTabCount = openTabCount,
             onRestoreTabs = {
                 animateClose = false
@@ -473,6 +475,7 @@ private class ExplorerLink(
 )
 
 internal class SidebarNav(
+    val showRestoreTabs: Boolean,
     val openTabCount: Int,
     val onRestoreTabs: () -> Unit,
     val view: BackstageView,
@@ -545,11 +548,12 @@ private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, folderTree: @C
             Column(if (scrollAll) Modifier else Modifier.weight(1f).verticalScroll(scroll)) {
                 Command(XnotesIcons.home, stringResource(R.string.home), selected = nav.homeSelected) { nav.onHome() }
                 folderTree()
-                if (nav.openTabCount > 0) {
+                if (nav.showRestoreTabs) {
                     Command(
                         XnotesIcons.tabs,
                         stringResource(R.string.restore_open_tabs),
                         count = nav.openTabCount.toString(),
+                        enabled = nav.openTabCount > 0,
                     ) { nav.onRestoreTabs() }
                 }
                 Command(XnotesIcons.ai, stringResource(R.string.ai_label), selected = nav.view == BackstageView.AI) { nav.onSelectView(BackstageView.AI) }
@@ -605,8 +609,12 @@ private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> U
             Spacer(Modifier.height(Space.s8))
             Column((if (scrollAll) Modifier else Modifier.weight(1f).verticalScroll(scroll)).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 RailItem(XnotesIcons.home, stringResource(R.string.home), selected = nav.homeSelected) { nav.onHome() }
-                if (nav.openTabCount > 0) {
-                    RailItem(XnotesIcons.tabs, stringResource(R.string.restore_open_tabs)) { nav.onRestoreTabs() }
+                if (nav.showRestoreTabs) {
+                    RailItem(
+                        XnotesIcons.tabs,
+                        stringResource(R.string.restore_open_tabs),
+                        enabled = nav.openTabCount > 0,
+                    ) { nav.onRestoreTabs() }
                 }
                 RailItem(XnotesIcons.ai, stringResource(R.string.ai_label), selected = nav.view == BackstageView.AI) { nav.onSelectView(BackstageView.AI) }
                 RailItem(XnotesIcons.library, stringResource(R.string.zotero_label), selected = nav.view == BackstageView.ZOTERO) { nav.onSelectView(BackstageView.ZOTERO) }
@@ -699,40 +707,66 @@ internal fun Modifier.sidebarRow(selected: Boolean): Modifier {
 private val SIDEBAR_ROW_PADDING = PaddingValues(start = Space.s12, end = Space.s16)
 
 @Composable
-private fun Command(icon: ImageVector, label: String, selected: Boolean = false, count: String? = null, onClick: () -> Unit) {
+private fun Command(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean = false,
+    count: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val palette = LocalPalette.current
     Row(
         Modifier
             .sidebarRow(selected)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(SIDEBAR_ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = label, tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = (if (!enabled) palette.disabled else if (selected) palette.selectionForeground else palette.accent).toComposeColor(),
+            modifier = Modifier.size(20.dp),
+        )
         Spacer(Modifier.width(Space.s16))
         Text(
             label,
-            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
+            color = (if (!enabled) palette.disabled else if (selected) palette.selectionForeground else palette.text).toComposeColor(),
             fontSize = TextSize.title,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             modifier = Modifier.weight(1f),
         )
-        if (count != null) Text(count, color = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(), fontSize = TextSize.body)
+        if (count != null) {
+            Text(
+                count,
+                color = (if (!enabled) palette.disabled else if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
+                fontSize = TextSize.body,
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RailItem(icon: ImageVector, label: String, selected: Boolean = false, labelled: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun RailItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean = false,
+    labelled: Boolean = false,
+    enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val palette = LocalPalette.current
     val pill = MaterialTheme.shapes.large
-    val iconTint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor()
+    val iconTint = (if (!enabled) palette.disabled else if (selected) palette.selectionForeground else palette.accent).toComposeColor()
     val interaction = remember { MutableInteractionSource() }
     val item = @Composable {
         Column(
             Modifier
                 .fillMaxWidth()
-                .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
+                .combinedClickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
                 .padding(top = if (labelled) Space.s6 else Space.s8, bottom = Space.s8),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1484,7 +1518,6 @@ private fun ExplorerSection(
                 EntryKind.NOTE -> stringResource(R.string.kind_no_notes)
                 EntryKind.CANVAS -> stringResource(R.string.kind_no_canvases)
                 EntryKind.MIND_MAP -> stringResource(R.string.map_no_documents)
-                EntryKind.SPLIT -> stringResource(R.string.split_no_documents)
             },
             EmptyArt.SEARCH,
         )

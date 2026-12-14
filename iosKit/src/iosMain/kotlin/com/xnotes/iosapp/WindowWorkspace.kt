@@ -107,8 +107,9 @@ internal class WindowWorkspace(
     val singleBar get() = !stacked && split && panes.all { it.editor != null }
     val hasDocument get() = panes.any { it.editor != null }
     val showTabs get() = prefs.tabsEnabled && !tabs.hidden && hasDocument
-    val canRestoreTabs get() = !split && prefs.tabsEnabled && !hasDocument && tabs.open.isNotEmpty()
-    val openTabCount get() = if (canRestoreTabs) tabs.open.size else 0
+    val showRestoreTabs get() = !split && prefs.tabsEnabled && !hasDocument
+    val canRestoreTabs get() = showRestoreTabs && tabs.open.isNotEmpty()
+    val openTabCount get() = if (showRestoreTabs) tabs.open.size else 0
     val canReopenTab get() = prefs.tabsEnabled && tabs.closed.isNotEmpty()
     val showTray get() = hasDocument && tray.items.isNotEmpty()
     val trayHost get() = if (showTabs || showTray) null else focused.editor ?: panes.firstNotNullOfOrNull { it.editor }

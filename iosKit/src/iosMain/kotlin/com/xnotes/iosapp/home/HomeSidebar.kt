@@ -40,6 +40,8 @@ private class Destination(
     val badge: Int = 0,
     val chosen: Boolean = false,
     val disabledNote: String = "coming_soon",
+    val enabled: Boolean = true,
+    val showZero: Boolean = false,
     val go: () -> Unit = {},
 )
 
@@ -47,6 +49,7 @@ private fun destinations(
     state: HomeState,
     recoveries: Int,
     trash: Int,
+    showRestoreTabs: Boolean = false,
     openTabs: Int = 0,
     onRestoreTabs: () -> Unit = {},
 ): Pair<List<Destination>, List<Destination>> {
@@ -57,8 +60,8 @@ private fun destinations(
     ) { state.go(state.root) }
     val top = buildList {
         add(home)
-        if (openTabs > 0) {
-            add(Destination("restore_open_tabs", XnotesIcons.tabs, true, openTabs) { onRestoreTabs() })
+        if (showRestoreTabs) {
+            add(Destination("restore_open_tabs", XnotesIcons.tabs, true, openTabs, enabled = openTabs > 0, showZero = true) { onRestoreTabs() })
         }
         add(Destination("ai_label", XnotesIcons.ai, true, chosen = state.pane == HomePane.AI) { state.show(HomePane.AI) })
         add(Destination("zotero_label", XnotesIcons.library, true, chosen = state.pane == HomePane.ZOTERO) { state.show(HomePane.ZOTERO) })
@@ -86,7 +89,11 @@ internal fun HomeSidebar(state: HomeState, recoveries: Int, modifier: Modifier =
     val actions = LocalActions.current
     val prefs = state.prefs
     val window = LocalWorkspace.current
-    val (top, bottom) = destinations(state, recoveries, trashCount(state), window?.openTabCount ?: 0) { window?.restoreTabs() }
+    val (top, bottom) = destinations(
+        state, recoveries, trashCount(state),
+        showRestoreTabs = window?.showRestoreTabs == true,
+        openTabs = window?.openTabCount ?: 0,
+    ) { window?.restoreTabs() }
     SidebarSheet(HomeSize.sidebar, modifier) {
         Row(Modifier.fillMaxWidth().height(HomeSize.header).padding(start = Space.s20, end = Space.s8), verticalAlignment = Alignment.CenterVertically) {
             WorkFolder(state, Modifier.weight(1f))
@@ -125,7 +132,11 @@ internal fun HomeSidebar(state: HomeState, recoveries: Int, modifier: Modifier =
 @Composable
 internal fun HomeRail(state: HomeState, recoveries: Int, modifier: Modifier = Modifier) {
     val window = LocalWorkspace.current
-    val (top, bottom) = destinations(state, recoveries, trashCount(state), window?.openTabCount ?: 0) { window?.restoreTabs() }
+    val (top, bottom) = destinations(
+        state, recoveries, trashCount(state),
+        showRestoreTabs = window?.showRestoreTabs == true,
+        openTabs = window?.openTabCount ?: 0,
+    ) { window?.restoreTabs() }
     SidebarSheet(HomeSize.rail, modifier) {
         Box(Modifier.fillMaxWidth().height(HomeSize.header), contentAlignment = Alignment.Center) {
             HomeIconButton(XnotesIcons.menu, text("expand_sidebar")) { state.toggleRail() }
@@ -161,15 +172,15 @@ private fun SidebarRow(d: Destination, state: HomeState, dropFolder: Path? = nul
             .then(if (dropFolder != null) Modifier.folderDropTarget(dropFolder) else Modifier)
             .padding(horizontal = HomeSize.rowInset).height(HomeSize.row + Space.s4).clip(uiShape(HomeSize.rowCorner))
             .background(if (active) p.selectionBackground else Color.Transparent)
-            .clickable(role = Role.Button) { d.press(state) }
+            .clickable(enabled = d.enabled, role = Role.Button) { d.press(state) }
             .semantics { if (d.chosen) selected = true }
-            .padding(horizontal = Space.s12).alpha(if (d.ready) 1f else 0.4f),
+            .padding(horizontal = Space.s12).alpha(if (d.ready && d.enabled) 1f else 0.4f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(d.icon, fg, HomeSize.navIcon + 2.dp)
         Spacer(Modifier.width(Space.s20))
         Label(text(d.key), fg, TextSize.title, Modifier.weight(1f), if (active) FontWeight.Medium else null)
-        if (d.badge > 0) Label("${d.badge}", if (active) fg else p.textDim, TextSize.body)
+        if (d.badge > 0 || d.showZero) Label("${d.badge}", if (active) fg else p.textDim, TextSize.body)
     }
 }
 
@@ -181,9 +192,9 @@ private fun RailPill(d: Destination, state: HomeState, dropFolder: Path? = null)
     Box(
         Modifier.size(HomeSize.railPill, MinTouchTarget)
             .then(if (dropFolder != null) Modifier.folderDropTarget(dropFolder) else Modifier)
-            .clickable(role = Role.Button) { d.press(state) }
+            .clickable(enabled = d.enabled, role = Role.Button) { d.press(state) }
             .semantics { contentDescription = text(d.key); if (d.chosen) selected = true }
-            .alpha(if (d.ready) 1f else 0.4f),
+            .alpha(if (d.ready && d.enabled) 1f else 0.4f),
         contentAlignment = Alignment.Center,
     ) {
         Box(
