@@ -25,7 +25,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.Dp
 import com.xnotes.core.model.LayerPreview
 import com.xnotes.core.model.LayerPreviewMode
-import com.xnotes.core.model.deepCopyAll
 import com.xnotes.platform.AndroidTextMeasurer
 import com.xnotes.platform.LayerThumbnailRenderer
 import kotlinx.coroutines.Dispatchers
@@ -34,31 +33,33 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 
 internal class LayerThumbnailCache {
-    val images = android.util.LruCache<String, Pair<LayerPreview, ImageBitmap>>(32)
+    val images = android.util.LruCache<String, Pair<WeakReference<LayerPreview>, ImageBitmap>>(32)
     val workers = Semaphore(2)
     val measurer = AndroidTextMeasurer()
 }
 
 @Composable
 internal fun LayerThumbnail(preview: LayerPreview, id: String, mode: LayerPreviewMode, cache: LayerThumbnailCache, modifier: Modifier = Modifier) {
-    val frame = remember(preview, id, mode) { preview.frameFor(id, mode) } ?: return
+    if (mode == LayerPreviewMode.NONE) return
     var failed by remember(preview, id, mode) { mutableStateOf(false) }
     val bitmap by produceState(cache.images.get(id)?.second, preview, id, mode, cache) {
         val held = cache.images.get(id)
-        held?.let { value = it.second; if (it.first === preview) return@produceState }
+        held?.let { value = it.second; if (it.first.get() === preview) return@produceState }
         // Coalesce successive pen-up/content notifications; never rasterize in composition.
         delay(150)
         try {
             cache.workers.withPermit {
                 // Snapshot mutable geometry on the main thread before the worker reads it.
-                val items = preview.itemsFor(id).deepCopyAll(cache.measurer)
+                val layer = preview.snapshot(id, cache.measurer)
                 val rendered = withContext(Dispatchers.Default) {
-                    LayerThumbnailRenderer.render(items, frame, active = { isActive })?.asImageBitmap()
+                    val frame = layer.frameFor(mode) ?: return@withContext null
+                    LayerThumbnailRenderer.render(layer.items, frame, active = { isActive })?.asImageBitmap()
                 }
                 if (isActive && rendered != null) {
-                    cache.images.put(id, preview to rendered)
+                    cache.images.put(id, WeakReference(preview) to rendered)
                     value = rendered
                 }
             }

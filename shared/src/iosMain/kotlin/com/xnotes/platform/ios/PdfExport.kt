@@ -20,7 +20,7 @@ import com.xnotes.core.pdf.OutlineNode
 import com.xnotes.core.text.FlowFrame
 import com.xnotes.core.text.FlowPainter
 import com.xnotes.kio.fileIdentity
-import com.xnotes.map.ui.MapPaint
+import com.xnotes.map.ui.MapPart
 import com.xnotes.storage.lite.LiteSession
 import kotlinx.cinterop.*
 import okio.Path
@@ -173,8 +173,7 @@ object PdfExport {
     private fun paintCanvas(
         context: OwnedContext, doc: InfiniteDocument, progress: (Int, Int) -> Unit, cancelled: () -> Boolean,
     ): Boolean {
-        val items = MapPaint.ordered(doc, CgTextMeasurer).forExport().filter { it.paintBounds().isFinite() }
-        val layout = CanvasPdfLayout.of(items.map { it.paintBounds() }.reduceOrNull(Rect::union), doc.dpi)
+        val (items, layout) = CanvasPdfLayout.page(doc, CgTextMeasurer)
         progress(0, items.size)
         if (cancelled()) return false
         context.page(layout.cover, layout.scale) { renderer ->
@@ -184,7 +183,10 @@ object PdfExport {
             paintPagePattern(renderer, bg.pattern, bg.patternColor, period, layout.cover, layout.cover)
             items.forEachIndexed { i, item ->
                 if (cancelled()) return false
-                autoreleasepool { paintItem(renderer, item) }
+                autoreleasepool {
+                    if (item is MapPart) item.paint(renderer) { paintItem(renderer, it) }
+                    else paintItem(renderer, item)
+                }
                 progress(i + 1, items.size)
             }
         }

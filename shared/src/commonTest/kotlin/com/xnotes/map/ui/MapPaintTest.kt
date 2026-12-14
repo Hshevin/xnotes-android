@@ -3,7 +3,11 @@ package com.xnotes.map.ui
 import com.xnotes.core.FakeRenderer
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.geometry.Pt
+import com.xnotes.core.infinite.CanvasPdfLayout
 import com.xnotes.core.infinite.InfiniteDocument
+import com.xnotes.core.model.DrawingLayers
+import com.xnotes.core.model.LayerPreview
+import com.xnotes.core.model.LayerPreviewMode
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.map.EditorFixture
@@ -19,13 +23,13 @@ class MapPaintTest {
     private fun doc() = InfiniteDocument().also { it.map = f.model }
 
     @Test fun anEmptyMapAddsNothing() {
-        assertTrue(MapPaint.parts(doc(), measurer).isEmpty())
+        assertTrue(MapPaint(doc(), measurer).parts.isEmpty())
     }
 
     @Test fun everyShownPartIsPaintedByTheCpuRenderer() {
         val r = f.root("r")
         f.child(r, "a")
-        val parts = MapPaint.parts(doc(), measurer)
+        val parts = MapPaint(doc(), measurer).parts
         assertEquals(listOf("map_edge", "map_node", "map_node"), parts.map { it.kind })
         for (part in parts) {
             val out = FakeRenderer()
@@ -40,7 +44,7 @@ class MapPaintTest {
         val r = f.root("r")
         f.child(r, "a")
         f.model.setCollapsed(r, true)
-        assertEquals(listOf("map_node"), MapPaint.parts(doc(), measurer).map { it.kind })
+        assertEquals(listOf("map_node"), MapPaint(doc(), measurer).parts.map { it.kind })
     }
 
     @Test fun theMapDrawsOverTheItemsOfItsLayer() {
@@ -51,5 +55,42 @@ class MapPaintTest {
         val ordered = MapPaint.ordered(d, measurer)
         assertEquals(shape, ordered.first())
         assertEquals("map_node", ordered.last().kind)
+    }
+
+    @Test fun pdfFitsOnlyVisibleContentEvenWhenItsCountEqualsTheStoredItemCount() {
+        val d = doc()
+        val root = f.root("shown", Pt(8100.0, -2200.0))
+        f.child(root, "folded")
+        f.model.setCollapsed(root, true)
+        val hidden = d.layers.create("hidden").id
+        val shape = ShapeItem(ShapeKind.RECTANGLE, Pt.ZERO, Pt(10.0, 10.0), com.xnotes.core.model.Rgba(0, 0, 0))
+        shape.layerId = hidden
+        d.add(shape)
+        d.layers.update(hidden) { it.copy(visible = false) }
+        val (items, layout) = CanvasPdfLayout.page(d, measurer)
+        assertEquals(root, (items.single() as MapNodePart).id)
+        assertEquals(CanvasPdfLayout.of(items.single().paintBounds(), d.dpi), layout)
+    }
+
+    @Test fun layerPreviewsFreezeHiddenTreesAndTheirFoldsBeforeTheWorkerStarts() {
+        val d = doc()
+        val base = DrawingLayers.DEFAULT
+        f.root("base")
+        val hidden = d.layers.create("hidden").id
+        f.editor.beginRoot(Pt(350.0, 450.0), hidden)
+        val root = f.editor.commitDraft("root")!!
+        f.child(root, "folded")
+        f.model.setCollapsed(root, true)
+        d.layers.update(hidden) { it.copy(visible = false) }
+        val preview = LayerPreview(d, measurer)
+        val layer = preview.snapshot(hidden, measurer)
+        f.model.setCollapsed(root, false)
+        f.editor.delete(listOf(root))
+        d.layers.delete(hidden)
+        val part = layer.items.single() as MapNodePart
+        assertEquals(root, part.id)
+        assertEquals(part.paintBounds(), layer.frameFor(LayerPreviewMode.CONTENT))
+        assertEquals(1, preview.itemsFor(base).size)
+        assertTrue(LayerPreview(d, measurer).itemsFor(hidden).isEmpty())
     }
 }

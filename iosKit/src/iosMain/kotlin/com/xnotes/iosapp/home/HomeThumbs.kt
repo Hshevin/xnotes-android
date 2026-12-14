@@ -9,7 +9,8 @@ import com.xnotes.core.text.HighlightTheme
 import com.xnotes.iosapp.AppPreferences
 import com.xnotes.iosapp.CodeColors
 import com.xnotes.iosapp.PageImages
-import com.xnotes.iosapp.PanelMapScene
+import com.xnotes.map.ui.MapPaint
+import com.xnotes.platform.ios.CgTextMeasurer
 import com.xnotes.iosapp.bitmap
 import com.xnotes.iosapp.noteViews
 import com.xnotes.iosapp.black
@@ -79,9 +80,7 @@ internal object HomeThumbs {
                 } ?: session.canvas?.let { canvas ->
                     val paper = canvas.background.paperColor ?: if (dark) black else white
                     val night = NightInk.enabled(dark, paper)
-                    val mapItems = PanelMapScene(wantsMeshes = false)
-                        .update(canvas.map.state, canvas.map.collapsed, canvas.layers.entries.map { it.id }, night)
-                    val items = canvas.layers.stacked(canvas.items + mapItems).filter { canvas.layers.visible(it) }
+                    val items = MapPaint.ordered(canvas, CgTextMeasurer, night)
                     val bounds = items.map { it.paintBounds() }.reduceOrNull(Rect::union)
                     val surface = CgSurfaceFactory.create(EDGE, CANVAS_H)
                     try {

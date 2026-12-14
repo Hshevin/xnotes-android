@@ -50,7 +50,11 @@ sealed class MapPart : CanvasItem {
 
     internal var pieces: List<MapPiece> = emptyList()
 
-    override fun paint(r: Renderer) { for (p in pieces) p.paint(r) }
+    override fun paint(r: Renderer) = paint(r) { it.paint(r) }
+
+    fun paint(r: Renderer, drawItem: (CanvasItem) -> Unit) {
+        for (p in pieces) if (p is MapPiece.Item) drawItem(p.item) else p.paint(r)
+    }
     override fun bounds(): Rect = box
     override fun translate(dx: Double, dy: Double) {}
     override fun contains(p: Pt): Boolean = box.contains(p)
@@ -143,8 +147,9 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             )
             val old = nodes[id]
             val part = old?.first ?: MapNodePart(id)
-            part.layerId = layer(id)
-            if (old?.second == look) continue
+            val nextLayer = layer(id)
+            if (old?.second == look && part.layerId == nextLayer) continue
+            part.layerId = nextLayer
             val (pieces, bounds) = nodePieces(look)
             part.box = bounds
             part.pieces = pieces
@@ -167,14 +172,11 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             val look = EdgeLook(edge, child.style.border, EDGE_WIDTH, routing)
             val old = edges[edge.child]
             val part = old?.first ?: MapEdgePart(edge.child)
-            part.layerId = layer(edge.child)
-            if (old?.second == look) continue
-            val line = edgeItem(look)
-            val meshed = ItemMesher.mesh(line)
-            part.box = meshed?.bounds ?: Rect(edge.from.x, edge.from.y, 0.0, 0.0)
-            part.pieces = listOf(MapPiece.Item(line))
+            val nextLayer = layer(edge.child)
+            if (old?.second == look && part.layerId == nextLayer) continue
+            part.layerId = nextLayer
+            updateLine(part, edgeItem(look), sink)
             edges[edge.child] = part to look
-            if (meshed == null) sink.remove(part) else sink.upsert(part, meshed.parts, meshed.bounds)
             changed = true
         }
         for (id in edges.keys.filter { it !in seenEdges }) {
@@ -191,14 +193,16 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             val look = RelationLook(relation, from, to)
             val old = relations[relation.id]
             val part = old?.first ?: MapRelationPart(relation.id)
-            part.layerId = layer(relation.from)
-            if (old?.second == look) continue
+            val nextLayer = layer(relation.from)
+            if (old?.second == look && part.layerId == nextLayer) continue
+            part.layerId = nextLayer
             val line = relationItem(look)
-            val meshed = line?.let(ItemMesher::mesh)
-            part.box = meshed?.bounds ?: from.union(to)
-            part.pieces = listOfNotNull(line?.let { MapPiece.Item(it) })
+            if (line == null) {
+                part.box = from.union(to)
+                part.pieces = emptyList()
+                sink.remove(part)
+            } else updateLine(part, line, sink)
             relations[relation.id] = part to look
-            if (meshed == null) sink.remove(part) else sink.upsert(part, meshed.parts, meshed.bounds)
             changed = true
         }
         for (id in relations.keys.filter { it !in seenRelations }) {
@@ -206,8 +210,20 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             changed = true
         }
 
-        if (changed) items = edges.values.map { it.first } + relations.values.map { it.first } + nodes.values.map { it.first }
+        if (changed) items = buildList {
+            for (edge in layout.edges) edges[edge.child]?.let { add(it.first) }
+            for (id in state.relations.keys) relations[id]?.let { add(it.first) }
+            for (id in layout.placements.keys) nodes[id]?.let { add(it.first) }
+        }
         return changed
+    }
+
+    private fun updateLine(part: MapPart, line: ConnectorItem, sink: MapSceneSink) {
+        part.pieces = listOf(MapPiece.Item(line))
+        val mesh = if (sink.wantsMeshes) ItemMesher.mesh(line) else null
+        part.box = mesh?.bounds ?: line.paintBounds()
+        if (sink.wantsMeshes && mesh == null) sink.remove(part)
+        else sink.upsert(part, mesh?.parts.orEmpty(), part.box)
     }
 
     fun forget() {
@@ -229,9 +245,11 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
     }
 
     fun relationAt(p: Pt, reach: Double): RelationId? {
-        for ((id, entry) in relations.entries.reversed()) {
-            val (a, b) = relationEnds(entry.second.from, entry.second.to) ?: continue
-            if (distanceToSegment(p, a, b) <= reach) return id
+        for (part in items.asReversed()) {
+            if (part !is MapRelationPart) continue
+            val look = relations.getValue(part.id).second
+            val (a, b) = relationEnds(look.from, look.to) ?: continue
+            if (distanceToSegment(p, a, b) <= reach) return part.id
         }
         return null
     }
@@ -271,10 +289,14 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
             }
         }
         chips.remove(node.id)
-        frame.sources?.let { row -> parts += chipParts(node, row) }
+        frame.sources?.let { row ->
+            parts += chipParts(node, row)
+            chips[node.id]?.lastOrNull()?.let { bounds = bounds.union(it.first.outset(1.0)) }
+        }
         if (look.hidden > 0) {
-            val badge = badgeRect(r, look.side)
-            parts += badgeParts(badge, look.hidden.toString(), style.border, fill ?: if (look.night) NIGHT_PAPER else Rgba(255, 255, 255))
+            val text = look.hidden.toString()
+            val badge = badgeRect(r, look.side, text)
+            parts += badgeParts(badge, text, style.border, fill ?: if (look.night) NIGHT_PAPER else Rgba(255, 255, 255))
             bounds = bounds.union(badge.outset(EDGE_WIDTH))
         }
         return parts to bounds
@@ -319,20 +341,19 @@ class MapProjection(private val titles: MapTitles, private val labels: TextMeasu
         return listOf(MapPiece.Item(pill), MapPiece.Glyphs(glyphs, CHIP_INK, r.left + CHIP_PAD, r.top + (r.h - h) / 2))
     }
 
-    private fun badgeRect(r: Rect, side: GrowSide): Rect {
+    private fun badgeRect(r: Rect, side: GrowSide, text: String): Rect {
         val d = BADGE
+        val w = max(d, titles.width(text, BADGE_TEXT) + 8)
         val c = when (side) {
             GrowSide.RIGHT -> Pt(r.right + d / 2 + 2, r.centerY)
             GrowSide.LEFT -> Pt(r.left - d / 2 - 2, r.centerY)
             GrowSide.DOWN -> Pt(r.centerX, r.bottom + d / 2 + 2)
             GrowSide.INDENT -> Pt(r.left + NodeMetrics.PAD_X, r.bottom + d / 2 + 2)
         }
-        return Rect(c.x - d / 2, c.y - d / 2, d, d)
+        return Rect(c.x - w / 2, c.y - d / 2, w, d)
     }
 
-    private fun badgeParts(r: Rect, text: String, ink: Rgba, paper: Rgba): List<MapPiece> {
-        val w = max(r.w, titles.width(text, BADGE_TEXT) + 8)
-        val pill = Rect(r.centerX - w / 2, r.top, w, r.h)
+    private fun badgeParts(pill: Rect, text: String, ink: Rgba, paper: Rgba): List<MapPiece> {
         val shape = ShapeItem(ShapeKind.ROUNDED_RECT, pill.topLeft, Pt(pill.right, pill.bottom), ink, EDGE_WIDTH, paper).also {
             it.adj = doubleArrayOf(0.5)
         }

@@ -6,6 +6,7 @@ import com.xnotes.edit.PageSpace
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
 import com.xnotes.map.*
+import com.xnotes.map.ui.MapPaint
 import com.xnotes.pen.pencil.PencilSample
 import com.xnotes.platform.ios.CgImageCodec
 import com.xnotes.platform.ios.CgTextMeasurer
@@ -81,8 +82,7 @@ class DocumentPanelsTest {
             map.replace(initial)
             panels.edit { layers.create("Overlay") }; panels.edit { layers.move(base, 1) }
             assertEquals(base, layers.entries.last().id)
-            val scene = PanelMapScene(wantsMeshes = false)
-            fun parts() = scene.update(map.state, map.collapsed, layers.entries.map { it.id }, false)
+            fun parts() = MapPaint(session.canvas!!, CgTextMeasurer).parts
             assertEquals(base, parts().single().layerId)
             panels.deleteLayer(base); assertTrue(parts().isEmpty()); assertEquals(1, layers.entries.size)
             editor.replay(true); assertEquals(initial, map.state); assertEquals(base, parts().single().layerId)

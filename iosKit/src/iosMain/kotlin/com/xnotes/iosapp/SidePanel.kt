@@ -27,6 +27,7 @@ import com.xnotes.iosapp.home.*
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
 import com.xnotes.platform.ios.paperRect
+import com.xnotes.platform.ios.CgTextMeasurer
 import kotlinx.coroutines.delay
 
 private fun Panel.icon(): ImageVector = when (this) {
@@ -196,6 +197,10 @@ private fun LayersTab(editor: InkEditor, style: TextStyle, palette: ToolbarPalet
             }
         }
         val mode = panels.layerPreview.takeIf { it != LayerPreviewMode.PAGE || paged } ?: LayerPreviewMode.CONTENT
+        val preview = if (mode == LayerPreviewMode.NONE) null else remember(editor, panels.page, editor.revision, editor.mapSession?.mapVersion) {
+            panels.page?.let { LayerPreview(it.items, it.paperRect(checkNotNull(editor.session.note))) }
+                ?: LayerPreview(checkNotNull(editor.session.canvas), CgTextMeasurer)
+        }
         PanelList(rows, { it.id }, active, enabled, palette.text, Modifier.weight(1f).padding(horizontal = Space.s8), { from, to ->
             panels.edit { layers.move(from.id, rows.indexOf(from) - rows.indexOf(to)) }
         }) { layer ->
@@ -218,7 +223,7 @@ private fun LayersTab(editor: InkEditor, style: TextStyle, palette: ToolbarPalet
                 }
                 Row(Modifier.weight(1f).alpha(if (layer.visible) 1f else 0.4f).heightIn(min = MinTouchTarget).padding(vertical = Space.s4),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
-                    if (mode != LayerPreviewMode.NONE) LayerThumb(editor, layer.id, mode, style)
+                    if (preview != null) LayerThumb(editor, preview, layer.id, mode, style)
                     BasicText(nameOf(layer.id), maxLines = 2, overflow = TextOverflow.Ellipsis, style = style.copy(color = ink, fontSize = TextSize.bodyLarge))
                 }
                 Control(if (layer.locked) XnotesIcons.lock else XnotesIcons.unlock, text(if (layer.locked) "layers_unlock" else "layers_lock"), if (layer.locked) ink else quiet) {

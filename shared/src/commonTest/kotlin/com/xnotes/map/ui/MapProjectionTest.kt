@@ -56,6 +56,27 @@ class MapProjectionTest {
         assertTrue(sink.removes.isEmpty())
     }
 
+    @Test fun reopeningABranchRestoresTheSameStackAsAFreshProjection() {
+        val (root, _, _) = tree()
+        f.root("overlapping", Pt(260.0, 0.0))
+        project()
+        val before = projection.items.filterIsInstance<MapNodePart>().map { it.id }
+        f.model.setCollapsed(root, true)
+        project()
+        f.model.setCollapsed(root, false)
+        project()
+        assertEquals(before, projection.items.filterIsInstance<MapNodePart>().map { it.id })
+    }
+
+    @Test fun aLayerRemapReachesTheRendererEvenWithoutLayoutChanges() {
+        tree()
+        project(layerFor = { "before" })
+        sink.clearLog()
+        assertTrue(project(layerFor = { "after" }))
+        assertEquals(projection.items.toSet(), sink.upserts.toSet())
+        assertTrue(sink.upserts.all { it.layerId == "after" })
+    }
+
     @Test fun anEditRemeshesOnlyWhatItChanged() {
         val (r, a, _) = tree()
         project()
@@ -167,6 +188,33 @@ class MapProjectionTest {
         val mid = Pt((p.x + q.x) / 2, (p.y + q.y) / 2)
         assertEquals(rel, projection.relationAt(Pt(mid.x, mid.y + 5.0), 8.0))
         assertNull(projection.relationAt(Pt(mid.x, mid.y + 30.0), 8.0))
+    }
+
+    @Test fun unfoldingAnEarlierRelationKeepsTheTopLineSelectable() {
+        val root = f.root("r")
+        val child = f.child(root, "c")
+        val target = f.root("end", Pt(1200.0, 0.0))
+        val other = f.root("start", Pt(450.0, 0.0))
+        e.addRelation(child, target)
+        val top = requireNotNull(e.addRelation(other, target))
+        project()
+        f.model.setCollapsed(root, true)
+        project()
+        f.model.setCollapsed(root, false)
+        project()
+        assertEquals(top, projection.items.filterIsInstance<MapRelationPart>().last().id)
+        val y = projection.node(target)!!.bounds().centerY
+        assertEquals(top, projection.relationAt(Pt(900.0, y), 20.0))
+    }
+
+    @Test fun foldedCountFitsInsideThePaintBoundsEvenWithWideNumbers() {
+        val root = f.root()
+        val layout = MapLayout.compute(f.state, emptySet(), f.metrics)
+        projection.update(f.state, layout.copy(hiddenCount = mapOf(root to 12345)), sink)
+        val part = projection.node(root)!!
+        val badge = part.pieces.filterIsInstance<MapPiece.Item>().last().item.bounds()
+        assertTrue(badge.w > MapProjection.BADGE)
+        assertEquals(part.paintBounds(), part.paintBounds().union(badge))
     }
 
     @Test fun clearingTakesEverythingOffTheScene() {

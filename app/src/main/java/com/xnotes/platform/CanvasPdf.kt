@@ -1,7 +1,5 @@
 package com.xnotes.platform
 
-import com.xnotes.core.geometry.Rect
-import com.xnotes.core.model.forExport
 import android.content.Context
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
@@ -12,7 +10,6 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.xnotes.core.infinite.BackgroundPattern
 import com.xnotes.core.infinite.CanvasPdfLayout
 import com.xnotes.core.infinite.InfiniteDocument
-import com.xnotes.core.infinite.isFinite
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.PagePattern
@@ -21,6 +18,7 @@ import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.paintPagePattern
 import com.xnotes.core.pal.Mark
 import com.xnotes.core.pal.Renderer
+import com.xnotes.map.ui.MapPart
 import java.io.BufferedOutputStream
 import java.io.OutputStream
 
@@ -38,12 +36,7 @@ object CanvasPdfExporter {
         title: String = doc.title,
     ) {
         PDFBoxResourceLoader.init(context.applicationContext)
-        // A non-finite item is outside the page by construction (contentBounds skips it too), and
-        // drawn anyway it would put a NaN coordinate into the content stream and corrupt the file.
-        // Recordings are left out, and the page fits what is left.
-        val items = doc.items.filter { it.paintBounds().isFinite() }.forExport()
-        val bounds = if (items.size == doc.itemCount) doc.contentBounds() else items.fold(null as Rect?) { acc, it -> acc?.union(it.paintBounds()) ?: it.paintBounds() }
-        val layout = CanvasPdfLayout.of(bounds, doc.dpi)
+        val (items, layout) = CanvasPdfLayout.page(doc, AndroidTextMeasurer())
         onProgress(0, items.size)
         val mem = MemoryUsageSetting.setupMixed(SCRATCH_MAIN_MEM_BYTES).setTempDir(context.cacheDir)
         val outDoc = PDDocument(mem)
@@ -91,9 +84,7 @@ object CanvasPdfExporter {
         r.beginMark(Mark.Decoration)
         paintRuling(doc, r, layout)
         r.endMark()
-        items.forEachIndexed { index, item ->
-            if (isCancelled()) return false
-            r.beginMark(PdfTags.markOf(item))
+        fun paintItem(item: CanvasItem) {
             if (PdfItemRaster.needsRaster(item)) {
                 PdfItemRaster.item(item, cover)?.let { raster ->
                     r.drawItemBitmap(raster.bmp, raster.rect)
@@ -104,10 +95,13 @@ object CanvasPdfExporter {
             } else {
                 item.paint(r)
             }
-            r.endMark()
-            // Let the ribbon go the moment the single pass is past it, so a dense canvas's whole
-            // worth of geometry is never resident at once — least of all during the write below.
             PdfItemRaster.releaseInkGeometry(item)
+        }
+        items.forEachIndexed { index, item ->
+            if (isCancelled()) return false
+            r.beginMark(PdfTags.markOf(item))
+            if (item is MapPart) item.paint(r, ::paintItem) else paintItem(item)
+            r.endMark()
             onProgress(index + 1, items.size)
         }
         r.endPage()
