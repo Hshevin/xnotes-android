@@ -1,5 +1,6 @@
 package com.xnotes.iosapp
 
+import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.shapes.Head
@@ -52,6 +53,8 @@ class SettingsTransferTest {
             updateDoubleTap("lasso"); updateSqueeze("undo")
             updateKeepAwake(true); updateMomentum(false); updateMinimap(false); updateTabs(false)
             noteNameTemplate = "📖 YYYY"; newPage = PageSizeChoice(PageSize.CUSTOM, Orientation.LANDSCAPE, 150.25, 92.0)
+            newNoteStyle = PageStyle(Rgba(250, 249, 240), "dots", Rgba(1, 2, 3, 90), 31.5)
+            newCanvas = CanvasBackground(PagePattern.LINES, Rgba(7, 8, 9, 80), 44.0, Rgba(251, 250, 240))
             hidePageBorders = true; updatePreferBodyPageNumbers(false)
             updateZoomLimits(60, 350, true)
             homeOpensTo = "last"; tapPreviews = true; showFolderCounts = false
@@ -67,7 +70,8 @@ class SettingsTransferTest {
         home.setView(ExplorerView(ExplorerLayout.LIST, TileSize.XL, ThumbShape.PAGE, false, false, false, true, false,
             GroupBy.COLOUR, ExplorerSortKey.SIZE, false, FolderPlacement.MIXED, true, false))
         prefs.updatePerFolderViews(true)
-        views.defaults = NoteView(ViewingMode.COVER, true, 99, 7, 98, 10, Rgba(1, 2, 3), Rgba(4, 5, 6), keepImages = false)
+        views.defaults = NoteView(ViewingMode.COVER, true, 99, 7, 98, 10, Rgba(1, 2, 3), Rgba(4, 5, 6), keepImages = false,
+            verticalScroll = false, freeMovement = true, rotation = 90)
         with(tools) {
             pickColor(3); setCustomColor(Rgba(31, 32, 33))
             setPenStyle(Tool.TAPER); setNeon(true); setOpacityEnabled(true); setOpacity(0.75)
@@ -163,6 +167,8 @@ class SettingsTransferTest {
             assertEquals(view, state.defaultView)
             assertEquals(reading, NoteViews(dest).defaults)
             assertEquals(prefs.newPage, open.newPage)
+            assertEquals(prefs.newNoteStyle, open.newNoteStyle)
+            assertEquals(prefs.newCanvas, open.newCanvas)
             assertEquals(prefs.noteToolbar, open.noteToolbar)
             assertEquals(prefs.canvasToolbar, open.canvasToolbar)
             assertEquals((2..4).map(prefs::tap), (2..4).map(open::tap))
