@@ -118,7 +118,7 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         val style = input.typingStyle ?: FlowEditor(input.flow).styleAtRangeStart(input.selection)
         val para = input.flow.paragraphs.getOrNull(input.selection.normalized().start.para)
         look = TextLook(style, format.shownSize(), input.flow.defaultFace, input.flow.defaultColor, para?.headingLevel ?: 0, para?.list ?: ListKind.NONE,
-            para?.codeLang != null, para?.align ?: ParaAlign.LEFT, para?.indent ?: 0, para?.table)
+            para?.codeLang, para?.align ?: ParaAlign.LEFT, para?.indent ?: 0, para?.table)
         editingTable?.let { if (CellIndex(input.flow.paragraphs).blockOf(it) == null) editingTable = null }
         view.setNeedsDisplay()
         ensureCaretVisible()
@@ -300,9 +300,14 @@ internal class TextSurface(val editor: InkEditor, private val space: InkSpace,
         }
     }
 
+    fun pickCodeLanguage(token: String) {
+        edit { setCodeLanguage(token) }
+        editor.tools.setCodeLanguage(token)
+    }
+
     fun toggleCodeBlock() {
         val current = target ?: return
-        if (look?.code != true) edit { setCodeLanguage("plain") }
+        if (look?.code != true) edit { setCodeLanguage(editor.tools.codeLanguage) }
         else edit { FlowEditor(current.flow).setParaStyle(current.input.selection) { it.codeLang = null } }
     }
 

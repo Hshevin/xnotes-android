@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -275,7 +276,7 @@ internal fun GlideIcon(
     val icon = iconOverride ?: button.icon
     val isChosen = chosen == true
     GlidePiece(key, ghost = { ToolbarIconGhost(icon, palette, bar, isChosen, enabled) }) {
-        ToolbarIcon(button, palette, chosen, enabled, iconOverride, onClick)
+        ToolbarIcon(button, palette, chosen, enabled, iconOverride, onClick = onClick)
     }
 }
 
@@ -286,6 +287,8 @@ internal fun ToolbarIcon(
     chosen: Boolean? = null,
     enabled: Boolean = true,
     iconOverride: ImageVector? = null,
+    onLongClick: (() -> Unit)? = null,
+    longClickLabel: String? = null,
     onClick: () -> Unit,
 ) {
     val label = text(button.labelKey)
@@ -299,7 +302,7 @@ internal fun ToolbarIcon(
     )
     Box(
         Modifier.size(bar.button)
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .combinedClickable(interaction, indication = null, enabled = enabled, role = Role.Button, onLongClickLabel = longClickLabel, onLongClick = onLongClick, onClick = onClick)
             .semantics {
                 contentDescription = label
                 if (chosen != null) selected = chosen

@@ -7,13 +7,14 @@ import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
 import platform.UIKit.UIViewController
 import platform.UniformTypeIdentifiers.UTType
+import platform.UniformTypeIdentifiers.UTTypeFolder
 import platform.UniformTypeIdentifiers.UTTypePDF
 import platform.darwin.NSObject
 
 /** Files' picker. It copies the selections into the app inbox; no source URL is deleted. */
 internal class FilePicker {
     // Each scene may have a different picker, and the controller's delegate is weak.
-    private var pending: Delegate? = null
+    private var pending: UIDocumentPickerDelegateProtocol? = null
     fun dispose() { pending = null }
 
     fun pickPages(from: UIViewController, pdfOnly: Boolean = false, done: (List<Path>) -> Unit) {
@@ -31,6 +32,23 @@ internal class FilePicker {
         pending = delegate
         picker.delegate = delegate
         from.presentViewController(picker, animated = true, completion = null)
+    }
+
+    /** The folder itself rather than a copy; its access is only good while the URL's scope is open. */
+    fun pickFolder(from: UIViewController, done: (NSURL) -> Unit) {
+        if (from.presentedViewController != null || from.view.window == null) return
+        val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeFolder), asCopy = false)
+        val delegate = FolderDelegate { url -> pending = null; url?.let(done) }
+        pending = delegate
+        picker.delegate = delegate
+        from.presentViewController(picker, animated = true, completion = null)
+    }
+
+    private class FolderDelegate(private val done: (NSURL?) -> Unit) : NSObject(), UIDocumentPickerDelegateProtocol {
+        override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) =
+            done(didPickDocumentsAtURLs.firstOrNull() as? NSURL)
+
+        override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) = done(null)
     }
 
     private class Delegate(private val done: (List<Path>) -> Unit) : NSObject(), UIDocumentPickerDelegateProtocol {

@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import com.xnotes.core.tabs.TabStrip
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.iosapp.home.HomeState
+import com.xnotes.iosapp.home.fmt
 import com.xnotes.iosapp.home.nowMillis
 import com.xnotes.iosapp.home.renameError
 import com.xnotes.kio.KFiles
@@ -40,6 +41,12 @@ internal class WindowPane(val home: HomeState, val owner: String = Uuids.random(
     }
 }
 
+/** A note that cannot open because its PDF is gone: where it was to be shown, and at which page. */
+internal class MissingPdf(val pane: WindowPane, val path: Path, val page: Int)
+
+/** Copies already pointed out since the app started. */
+private val warned = mutableSetOf<Path>()
+
 /** A gesture may start in the first pane while the second one is saving. Recheck both together. */
 internal suspend fun awaitWorkspaceEditors(editors: List<InkEditor>): Boolean {
     while (true) {
@@ -63,6 +70,8 @@ internal class WindowWorkspace(
     private val worker: SaveWorker = SaveWorker.Background,
     private val locate: (String) -> Path? = documentIndex.let { index -> { id -> index.locations(id).singleOrNull()?.toPath() } },
     private val record: (Path) -> Unit = documentIndex::record,
+    private val copies: (Path) -> List<Path> = documentIndex::duplicates,
+    private val identify: (Path) -> String? = documentIndex.let { index -> { path -> index.read(path.toString())?.documentId } },
 ) {
     val tabs = DocumentTabs(scene, defaults, root).also(leases::register)
     val tray = WindowTray(scene, defaults)
@@ -89,6 +98,9 @@ internal class WindowWorkspace(
             if (value != splitRatio) colors.cancelPreview()
             splitRatio = value
         }
+    /** A note whose PDF cannot be found waits here for the user's answer. */
+    var missing by mutableStateOf<MissingPdf?>(null)
+        private set
     var busy by mutableStateOf(false)
         private set
     val split get() = panes.size == 2
@@ -184,6 +196,7 @@ internal class WindowWorkspace(
         pane.editor = editor
         fun index() { scope.launch(Dispatchers.Default) { runCatching { record(session.path) } } }
         index()
+        if (held.writable) warnOfCopy(pane, editor, path)
         editor.onSaved = { index(); leases.notifyChange() }
         editor.onRequestEnablePageIds = { index -> enablePageIds(pane, index) }
         editor.onFocus = { focus(pane) }
@@ -339,6 +352,7 @@ internal class WindowWorkspace(
                 }
             }
             var error = "open_corrupt"
+            var pdfGone = false
             if (owned == null) withContext(Dispatchers.Default) {
                 val result = runCatching {
                     when {
@@ -348,12 +362,18 @@ internal class WindowWorkspace(
                     }
                 }.getOrNull()
                 owned = result as? LiteOpen.Opened
-                error = when ((result as? LiteOpen.Refused)?.reason) {
+                val reason = (result as? LiteOpen.Refused)?.reason
+                pdfGone = reason == LiteRefusal.MISSING_PDF
+                error = when (reason) {
                     LiteRefusal.NOT_FOUND -> "open_missing"
                     LiteRefusal.UNSUPPORTED_KIND -> if (DocumentKind.ofName(path.name) == DocumentKind.MIND_MAP) "open_legacy_map" else "open_unsupported"
                     LiteRefusal.FUTURE_VERSION -> "open_future"
                     else -> if (result == null) "tab_unavailable" else "open_corrupt"
                 }
+            }
+            if (pdfGone) {
+                missing = MissingPdf(if (append) focused else pane, path, page)
+                return false
             }
             val opened = owned
             if (opened == null || expected != null && opened.session.documentId != expected) {
@@ -703,6 +723,82 @@ internal class WindowWorkspace(
             commit(panes.map { if (it === pane) next else it }, if (focused === pane) next else focused)
             return true
         } finally { owned?.session?.close() }
+    }
+
+    private fun warnOfCopy(pane: WindowPane, editor: InkEditor, path: Path) {
+        if (!warned.add(path)) return
+        scope.launch {
+            val found = withContext(Dispatchers.Default) { runCatching { record(path); copies(path) }.getOrDefault(emptyList()) }
+            if (found.isEmpty() || disposed || pane.editor !== editor || editor.notice != null) return@launch
+            editor.showNotice(text("duplicate_note"), text("make_independent") to { makeIndependent(pane) }, 10_000)
+        }
+    }
+
+    private fun makeIndependent(pane: WindowPane) {
+        val ref = pane.file ?: return
+        val editor = pane.editor ?: return
+        if (pane !in panes || editor.readOnly) return
+        runChange {
+            val views = panes.filter { it.path == ref.path }.sortedBy { it !== pane }
+            if (!awaitWorkspaceEditors(views.mapNotNull { it.editor })) return@runChange
+            views.forEach { it.editor?.replacing = true }
+            try {
+                val id = withContext(Dispatchers.Default) {
+                    if (storage.makeIndependent(ref.path)) runCatching { record(ref.path); identify(ref.path) }.getOrNull() else null
+                }
+                if (id == null || views.any { view -> !reload(view, (view.file ?: ref).copy(id = id)) }) {
+                    pane.say(text("make_independent_failed"))
+                    return@runChange
+                }
+                leases.notifyChange()
+                panes.firstOrNull { it.path == ref.path }?.say(text("made_independent"))
+            } finally { views.forEach { it.editor?.replacing = false } }
+        }
+    }
+
+    fun dismissMissing(note: MissingPdf) { if (missing === note) missing = null }
+
+    /** Searches the work folder, then puts the PDF back when exactly the same one turns up. */
+    suspend fun findPdf(note: MissingPdf): Boolean {
+        val found = withContext(Dispatchers.Default) {
+            val active = { coroutineContext.ensureActive() }
+            val id = storage.missingPdfId(note.path) ?: return@withContext false
+            val pdf = storage.findOriginalPdf(id, active) ?: return@withContext false
+            storage.relinkPdf(note.path, pdf, active) == LiteRelink.RELINKED
+        }
+        if (found) reopen(note)
+        return found
+    }
+
+    suspend fun relinkPdf(note: MissingPdf, source: Path): LiteRelink {
+        val result = withContext(Dispatchers.Default) {
+            val active = { coroutineContext.ensureActive() }
+            storage.relinkPdf(note.path, source, active)
+        }
+        if (result == LiteRelink.RELINKED) reopen(note)
+        return result
+    }
+
+    private fun reopen(note: MissingPdf) {
+        if (missing !== note) return
+        missing = null
+        leases.notifyChange()
+        open(note.pane.takeIf { it in panes } ?: focused, note.path)
+    }
+
+    /** The writing on blank pages, as a new note beside the one that lost its PDF. */
+    suspend fun openInkOnly(note: MissingPdf): Boolean {
+        val stem = DocumentKind.stripSuffix(note.path.name)
+        val copy = withContext(Dispatchers.Default) { storage.inkCopy(note.path, fmt("ink_only_name", stem)) } ?: return false
+        if (missing !== note) return true
+        missing = null
+        leases.notifyChange()
+        val pane = note.pane.takeIf { it in panes } ?: focused
+        runChange {
+            if (replace(pane, copy.path, note.page))
+                focused.say(if (copy.omitted == 0) text("ink_only_opened") else fmt("ink_only_omitted", copy.omitted))
+        }
+        return true
     }
 
     private fun enablePageIds(pane: WindowPane, page: Int) {

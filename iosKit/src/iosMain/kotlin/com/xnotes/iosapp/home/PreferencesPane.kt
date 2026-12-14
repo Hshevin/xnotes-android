@@ -33,6 +33,7 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.core.util.NameTemplate
 import com.xnotes.explorer.ExplorerLayout
 import com.xnotes.explorer.clockText
+import com.xnotes.iosapp.CodeColors
 import com.xnotes.iosapp.FingerAction
 import com.xnotes.iosapp.IosPreferencesState
 import com.xnotes.iosapp.SettingsTransfer
@@ -51,7 +52,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.Month
+import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeFont
+import platform.UniformTypeIdentifiers.UTTypePlainText
 import platform.UniformTypeIdentifiers.UTTypeZIP
 
 private fun pencilActionLabel(action: String): String = text(when (action) {
@@ -240,6 +243,9 @@ internal fun PreferencesPane(state: HomeState) {
         SectionTitle(text("pref_pdf_export"))
         PrefCard { OptionSwitch(text("pref_pdf_heading_bookmarks"), prefs.pdfHeadingBookmarks) { prefs.pdfHeadingBookmarks = it } }
 
+        SectionTitle(text("pref_code"))
+        CodePreference(state)
+
         SectionTitle(text("pref_fonts"))
         FontPreference(state)
 
@@ -371,6 +377,30 @@ private fun PageSizePreference(prefs: IosPreferencesState) {
         },
         onCustomW = { custom(it, h) }, onCustomH = { custom(w, it) },
     )
+}
+
+@Composable
+private fun CodePreference(state: HomeState) {
+    val controller = LocalUIViewController.current
+    val scope = rememberCoroutineScope()
+    val picker = remember { FilePicker() }
+    PrefCard { OptionSwitch(text("pref_code_highlighting"), CodeColors.enabled) { CodeColors.enabled = it } }
+    FieldTitle(text("pref_code_theme"))
+    Help("pref_code_theme_help")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+        HomeChip(text("default_choice"), CodeColors.themeName == null) { CodeColors.resetTheme() }
+        CodeColors.themeName?.let { HomeChip(it, true) {} }
+        HomeChip(text("import_theme"), false, XnotesIcons.plus) {
+            picker.pick(controller, listOfNotNull(UTType.typeWithFilenameExtension("toml"), UTTypePlainText)) { paths ->
+                val file = paths.firstOrNull() ?: return@pick
+                scope.launch {
+                    val bytes = withContext(Dispatchers.Default) { runCatching { KFiles.system.read(file) { readByteArray() } }.getOrNull().also { runCatching { KFiles.system.delete(file) } } }
+                    val done = bytes != null && CodeColors.importTheme(bytes, file.name.substringBeforeLast('.'))
+                    state.say(text(if (done) "code_theme_imported" else "code_theme_failed"))
+                }
+            }
+        }
+    }
 }
 
 @Composable

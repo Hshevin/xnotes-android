@@ -52,6 +52,7 @@ internal sealed interface HomeSheet {
     class DeleteForever(val item: TrashItem) : HomeSheet
     class DeleteDirect(val items: List<Path>) : HomeSheet
     class ExportPdf(val item: Path) : HomeSheet
+    class ExportPdfs(val items: List<Path>) : HomeSheet
     class Preview(val item: IosDocumentEntry) : HomeSheet
     class Merge(val items: List<Path>) : HomeSheet
 }
@@ -197,6 +198,12 @@ internal fun SelectionBar(all: List<Path>) {
         if (picked.size >= 2 && picked.all { DocumentKind.ofName(it.name) == DocumentKind.NOTE }) {
             HomeIconButton(XnotesIcons.layers, text("merge_ellipsis")) { sheet.value = HomeSheet.Merge(picked) }
         }
+        if (picked.any { DocumentKind.ofName(it.name) in listOf(DocumentKind.NOTE, DocumentKind.CANVAS, null) }) {
+            HomeIconButton(XnotesIcons.pdfFile, text("export_pdf")) {
+                val only = picked.singleOrNull()?.takeIf { DocumentKind.ofName(it.name) != null }
+                sheet.value = if (only != null) HomeSheet.ExportPdf(only) else HomeSheet.ExportPdfs(picked)
+            }
+        }
         if (onlyFiles) HomeIconButton(XnotesIcons.save, text("save_copy_ellipsis")) { state.selected = emptySet(); IosShare.saveFiles(controller, picked) }
         HomeIconButton(XnotesIcons.moveToFolder, text("move_to_folder_ellipsis")) { sheet.value = HomeSheet.MoveTo(picked) }
         HomeIconButton(XnotesIcons.copy, text("copy")) { actions.copy(picked, cut = false) }
@@ -312,6 +319,24 @@ internal fun HomeSheets(state: HomeState, dark: Boolean) {
             },
             onCancel = { sheet.value = null },
         )
+        is HomeSheet.ExportPdfs -> {
+            var progress by remember(s) { mutableStateOf<Triple<Int, Int, String>?>(null) }
+            val flag = remember(s) { CancelFlag() }
+            LaunchedEffect(s) {
+                val result = PdfBatch.export(s.items, dark, { done, total, name -> progress = Triple(done, total, name) }) { flag.cancelled }
+                if (flag.cancelled) return@LaunchedEffect
+                sheet.value = null
+                val file = result.file
+                if (file != null) {
+                    state.selected = emptySet()
+                    IosShare.shareFiles(controller, listOf(file))
+                }
+                if (result.found == 0) state.say(text("export_pdfs_none"))
+                else if (file == null) state.say(text("export_pdf_failed"))
+                else if (result.written < result.found) state.say(fmt("export_pdfs_partly", result.written, result.found - result.written))
+            }
+            ExportProgress(progress?.let { DocumentKind.stripSuffix(it.third) }, progress?.first ?: 0, progress?.second ?: 0) { flag.cancelled = true; sheet.value = null }
+        }
     }
 }
 
@@ -322,7 +347,6 @@ private class CancelFlag {
 
 @Composable
 private fun ExportPdfDialog(source: Path, dark: Boolean, onFinished: (Path?) -> Unit, onCancel: () -> Unit) {
-    val p = LocalHome.current
     var done by remember(source) { mutableIntStateOf(0) }
     var total by remember(source) { mutableIntStateOf(0) }
     val flag = remember(source) { CancelFlag() }
@@ -335,12 +359,18 @@ private fun ExportPdfDialog(source: Path, dark: Boolean, onFinished: (Path?) -> 
         )
         if (!flag.cancelled) onFinished(exported)
     }
+    ExportProgress(if (total > 0) null else shownName(source), done, total) { flag.cancelled = true; onCancel() }
+}
+
+@Composable
+private fun ExportProgress(name: String?, done: Int, total: Int, cancel: () -> Unit) {
+    val p = LocalHome.current
     val shape = RoundedCornerShape(HomeSize.sheetCorner)
-    Dialog(onDismissRequest = { flag.cancelled = true; onCancel() }) {
+    Dialog(onDismissRequest = cancel) {
         Column(Modifier.width(HomeSize.dialogWidth).clip(shape).background(p.sheet).border(HomeSize.hairline, p.border, shape).padding(Space.s24)) {
             Label(text("exporting_pdf"), p.text, TextSize.heading, Modifier.semantics { heading() }, FontWeight.Medium)
             Spacer(Modifier.height(Space.s12))
-            val detail = if (total > 0) "$done / $total" else shownName(source)
+            val detail = listOfNotNull("$done / $total".takeIf { total > 0 }, name).joinToString(" · ")
             Label(detail, p.textDim, TextSize.bodyLarge)
             if (total > 0) {
                 Spacer(Modifier.height(Space.s12))
@@ -351,7 +381,7 @@ private fun ExportPdfDialog(source: Path, dark: Boolean, onFinished: (Path?) -> 
             }
             Spacer(Modifier.height(Space.s24))
             Row(Modifier.align(Alignment.End)) {
-                DialogButton(text("cancel"), primary = false, enabled = true) { flag.cancelled = true; onCancel() }
+                DialogButton(text("cancel"), primary = false, enabled = true, onClick = cancel)
             }
         }
     }

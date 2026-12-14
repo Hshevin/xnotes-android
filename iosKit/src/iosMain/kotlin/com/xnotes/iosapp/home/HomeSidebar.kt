@@ -77,7 +77,7 @@ internal fun HomeSidebar(state: HomeState, recoveries: Int, modifier: Modifier =
     val (top, bottom) = destinations(state, recoveries, trashCount(state))
     SidebarSheet(HomeSize.sidebar, modifier) {
         Row(Modifier.fillMaxWidth().height(HomeSize.header).padding(start = Space.s20, end = Space.s8), verticalAlignment = Alignment.CenterVertically) {
-            Label(text("app_name"), p.text, TextSize.heading, Modifier.weight(1f).semantics { heading() }, FontWeight.SemiBold)
+            WorkFolder(state, Modifier.weight(1f))
             HomeIconButton(XnotesIcons.prev, text("collapse_sidebar")) { state.toggleRail() }
         }
         Spacer(Modifier.height(Space.s8))

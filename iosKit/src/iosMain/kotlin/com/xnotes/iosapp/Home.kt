@@ -202,6 +202,7 @@ private fun DocumentsHome(sceneId: String) {
                 }
             }
             ColorTransferOverlay(window.colors)
+            window.missing?.let { key(it) { MissingPdfDialog(window, it) } }
             EyedropperOverlay(palette)
         }
     }

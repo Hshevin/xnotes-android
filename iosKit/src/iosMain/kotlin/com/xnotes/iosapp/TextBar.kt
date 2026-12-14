@@ -32,10 +32,12 @@ import kotlin.math.roundToInt
 /** How the text at the caret is set, for the bar to show. */
 internal data class TextLook(
     val style: CharStyle, val size: Double, val face: FontFace, val color: Rgba?,
-    val heading: Int, val list: ListKind, val code: Boolean, val align: ParaAlign, val indent: Int, val table: FlowTable?,
-)
+    val heading: Int, val list: ListKind, val codeLang: String?, val align: ParaAlign, val indent: Int, val table: FlowTable?,
+) {
+    val code get() = codeLang != null
+}
 
-private enum class BarSheet { COLOR, HIGHLIGHT, FONT, HEADING, TABLE, SLASH }
+private enum class BarSheet { COLOR, HIGHLIGHT, FONT, HEADING, TABLE, CODE, SLASH }
 
 /** Android's strip of text controls along the foot of the page, in its order. */
 @Composable
@@ -119,7 +121,13 @@ private fun FormatButtons(surface: TextSurface, palette: ToolbarPalette, insertT
     }
     ToolbarIcon(ToolbarButton.LIST_ORDERED, palette, look?.list == ListKind.ORDERED, prose) { surface.format("ordered") }
     ToolbarIcon(ToolbarButton.LIST, palette, look?.list == ListKind.BULLET, prose) { surface.format("list") }
-    if (page) ToolbarIcon(ToolbarButton.CODE, palette, look?.code == true, prose) { surface.toggleCodeBlock() }
+    if (page) Box {
+        ToolbarIcon(ToolbarButton.CODE, palette, look?.code == true, prose, onLongClick = { sheet = BarSheet.CODE }, longClickLabel = text("code_language")) { surface.toggleCodeBlock() }
+        if (sheet == BarSheet.CODE) HomeMenu(::close) {
+            val now = look?.codeLang?.ifEmpty { "plain" } ?: surface.editor.tools.codeLanguage
+            for (token in CodeColors.languages) MenuRow(if (token == "plain") text("code_plain") else token, chosen = token == now) { close(); surface.pickCodeLanguage(token) }
+        }
+    }
     ToolbarIcon(ToolbarButton.EQUATION, palette, style.math, on) { if (surface.selected) surface.edit { toggleMath() } else surface.editor.notice = text("select_latex_first") }
     if (page) Box {
         val table = look?.table

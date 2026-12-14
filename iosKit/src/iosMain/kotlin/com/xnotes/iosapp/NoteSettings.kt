@@ -443,7 +443,9 @@ private fun filterSummary(view: NoteView) = buildList {
 private fun ColumnScope.FiltersPage(editor: InkEditor, back: () -> Unit) {
     val view = editor.view
     PanelHeader("pdf_color_filter", back) {
-        editor.changeView(NoteView(mode = view.mode, scrollbar = view.scrollbar))
+        val plain = NoteView()
+        editor.changeView(view.copy(contrast = plain.contrast, invert = plain.invert, brightness = plain.brightness, sepia = plain.sepia,
+            multiply = plain.multiply, screen = plain.screen, keepImages = plain.keepImages))
     }
     // Applied as the finger lifts: every change draws the PDF again.
     @Composable fun Filter(key: String, value: Int, max: Int, change: (Int) -> NoteView) =
@@ -455,6 +457,8 @@ private fun ColumnScope.FiltersPage(editor: InkEditor, back: () -> Unit) {
     BlendRow("filter_multiply", view.multiply, NoteView.MULTIPLY_OFF) { editor.changeView(view.copy(multiply = it)) }
     CardDivider(Space.s4)
     BlendRow("filter_screen", view.screen, NoteView.SCREEN_OFF) { editor.changeView(view.copy(screen = it)) }
+    CardDivider(Space.s4)
+    PanelSwitch(text("keep_images"), view.keepImages) { editor.changeView(view.copy(keepImages = it)) }
 }
 
 /** A blend filter. Off is the blend's own identity colour, so it needs no switch. */
