@@ -21,24 +21,33 @@ import okio.Path
 import platform.Foundation.NSUserDefaults
 
 /** Reads and validates off the main thread. Only applying a backup touches the destination. */
-internal class SettingsTransfer(private val defaults: NSUserDefaults, private val fonts: UserFontStore) {
+internal class SettingsTransfer(
+    private val defaults: NSUserDefaults,
+    private val fonts: UserFontStore,
+    private val themes: CodeThemeStore = CodeColors.store,
+) {
     class Backup internal constructor(
         internal val restore: (NSUserDefaults) -> Unit,
         internal val fonts: List<FontImport>,
+        internal val theme: CodeThemeStore.Imported?,
+        internal val resetTheme: Boolean,
     )
 
     fun export(to: Path) {
         val fields = Fields(current = Values(defaults))
         fields.settings()
-        val json = buildString {
-            JsonWrite(this).writeValue(mapOf("format" to FORMAT, "version" to 1, "settings" to fields.output))
-        }
-        SettingsArchive.write(to, json.encodeToByteArray(), fonts.files())
+        val theme = themes.current
+        val root = linkedMapOf<String, Any>("format" to FORMAT, "version" to 1, "settings" to fields.output,
+            "code_theme" to (theme != null))
+        theme?.name?.let { root["code_theme_name"] = it }
+        val json = buildString { JsonWrite(this).writeValue(root) }
+        SettingsArchive.write(to, json.encodeToByteArray(), fonts.files(), theme?.bytes)
     }
 
     fun read(from: Path): Backup? = runCatching {
         val files = mutableListOf<FontImport>()
-        val json = SettingsArchive.read(from) { name, bytes ->
+        var themeBytes: ByteArray? = null
+        val json = SettingsArchive.read(from, theme = { themeBytes = it }) { name, bytes ->
             val font = FontImport(bytes, if (name.endsWith(".mono.ttf")) name.removeSuffix(".mono.ttf") + ".ttf" else name)
             require(font.problem == null)
             files += font
@@ -48,17 +57,22 @@ internal class SettingsTransfer(private val defaults: NSUserDefaults, private va
         if (parser.peek() != JsonPull.Token.END_DOCUMENT || root["format"] != FORMAT || root["version"] != 1.0) return null
         val changes = mutableListOf<Values.() -> Unit>()
         Fields(input = root["settings"] as? Map<*, *> ?: return null, changes = changes).settings()
+        val theme = themeBytes?.let {
+            requireNotNull(CodeThemeStore.parse(it, (root["code_theme_name"] as? String)?.ifEmpty { null }))
+        }
         Backup({ store ->
             val destination = Values(store)
             for (change in changes) destination.change()
             destination.save()
-        }, files)
+        }, files, theme, root["code_theme"] == false)
     }.getOrNull()
 
     fun apply(backup: Backup) {
         for (font in backup.fonts) {
             if (fonts.import(font) is UserFonts.Result.Refused) throw IOException("Cannot save imported font")
         }
+        if (backup.theme != null) themes.save(backup.theme)
+        else if (backup.resetTheme) themes.reset()
         backup.restore(defaults)
     }
 
@@ -166,8 +180,10 @@ private fun Fields.settings() {
     val dark = (input["prefs"] as? ObjectFields)?.get("ui_appearance") == "dark"
     val preferred = if (dark) "view_defaults_dark" else "view_defaults_light"
     val other = if (dark) "view_defaults_light" else "view_defaults_dark"
-    group(preferred) { reading() }
-    if (current != null || input[preferred] !is ObjectFields) group(other) { reading() }
+    // Android omits factory-default fields. Older iPad backups lack the option altogether.
+    val androidViews = "ipad" !in input && "view_defaults_light" in input && "view_defaults_dark" in input
+    group(preferred) { reading(androidViews) }
+    if (current != null || input[preferred] !is ObjectFields) group(other) { reading(androidViews) }
 
     int("toolbar_color_count", 1..InkPalette.MAX_SWATCHES, { prefs.toolbarColors }) { prefs.toolbarColors = it }
     field("toolbar_layout", { prefs.noteToolbar.sectionsJson() }, { layout(it, IosPreferencesState.NOTE_BAR) }) { prefs.noteToolbar = it }
@@ -180,6 +196,8 @@ private fun Fields.settings() {
     field("new_note_style", { prefs.newNoteStyle.takeUnless(PageStyle::isEmpty)?.let(NewDocumentDefaults::write) }, NewDocumentDefaults::style) { prefs.newNoteStyle = it }
     field("new_canvas_background", { prefs.newCanvas?.let(NewDocumentDefaults::write) }, NewDocumentDefaults::canvas) { prefs.newCanvas = it }
     group("ipad") {
+        // Android always highlights supported languages and has no enable/disable preference.
+        flag("code_highlighting", { prefs.codeHighlighting }) { prefs.codeHighlighting = it }
         choice("pencil_double_tap", IosPreferencesState.PENCIL_ACTIONS, { prefs.doubleTapAction }) { prefs.updateDoubleTap(it) }
         choice("pencil_squeeze", IosPreferencesState.PENCIL_ACTIONS, { prefs.squeezeAction }) { prefs.updateSqueeze(it) }
         flag("keep_awake", { prefs.keepAwake }) { prefs.updateKeepAwake(it) }
@@ -297,8 +315,10 @@ private fun Fields.explorer() {
     flag("timeline_by_created", { home.timelineByCreated }) { home = home.copy(timelineByCreated = it) }
 }
 
-private fun Fields.reading() {
+private fun Fields.reading(androidViews: Boolean) {
     field("mode", { view.mode.name.lowercase() }, { id -> ViewingMode.entries.find { it.name.lowercase() == id } }) { view = view.copy(mode = it) }
+    if (androidViews && "keepImages" !in input) changes += { view = view.copy(keepImages = true) }
+    else flag("keepImages", { view.keepImages }) { view = view.copy(keepImages = it) }
     flag("scrollbar", { view.scrollbar }) { view = view.copy(scrollbar = it) }
     flag("verticalScroll", { view.verticalScroll }) { view = view.copy(verticalScroll = it) }
     flag("freeMovement", { view.freeMovement }) { view = view.copy(freeMovement = it) }

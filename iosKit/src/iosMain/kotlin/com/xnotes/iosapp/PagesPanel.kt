@@ -28,6 +28,7 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.iosapp.home.*
 import com.xnotes.iosapp.ui.icons.XnotesIcons
 import com.xnotes.iosapp.ui.theme.*
+import com.xnotes.platform.ios.FlowCodeProvider
 import com.xnotes.platform.ios.paperRect
 import com.xnotes.storage.lite.LiteNoteSetup
 import kotlinx.coroutines.delay
@@ -81,7 +82,11 @@ internal fun PagesTab(editor: InkEditor, dark: Boolean, style: TextStyle, palett
     val enabled = editor.canChangePanel
     val numbering = PageNumbering(rows.size, doc.bodyStartPage ?: 0)
     val byBody = AppPreferences.preferBodyPageNumbers && numbering.hasBodyOffset
-    val painter = remember(doc, dark) { PageImages(doc, dark, filterProvider = { editor.view.pdfFilter }, thumbnail = true) }
+    val theme = CodeColors.active(dark)
+    val painter = remember(doc, dark, theme) {
+        PageImages(doc, dark, filterProvider = { editor.view.pdfFilter }, thumbnail = true,
+            code = FlowCodeProvider { layout, _ -> editor.codeHighlights.apply(layout, theme) })
+    }
     DisposableEffect(painter) { onDispose { painter.close() } }
     val numbers = remember(rows) { rows.withIndex().associate { it.value to it.index } }
     val controller = LocalUIViewController.current
@@ -133,7 +138,7 @@ internal fun PagesTab(editor: InkEditor, dark: Boolean, style: TextStyle, palett
             val chosen = page == current
             val picked = page in edits.picked
             var menu by remember { mutableStateOf(false) }
-            val picture by produceState<ImageBitmap?>(null, painter, index, revision, editor.view) {
+            val picture by produceState<ImageBitmap?>(null, painter, index, revision, editor.view, editor.codeHighlights) {
                 // Wait out a run of strokes; the last picture stays up until the new one is drawn.
                 if (value != null) delay(400)
                 while (editor.active) delay(200)

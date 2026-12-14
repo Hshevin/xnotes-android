@@ -32,9 +32,14 @@ val simulatorImportFiles by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("bin/iosSimulatorArm64/debugTest/imports"))
 }
 
+val simulatorQueries by tasks.registering(Sync::class) {
+    from(rootProject.file("app/src/main/assets/scm"))
+    into(layout.buildDirectory.dir("bin/iosSimulatorArm64/debugTest/scm"))
+}
+
 tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
-    dependsOn(simulatorImportFiles)
-    inputs.files(simulatorImportFiles)
+    dependsOn(simulatorImportFiles, simulatorQueries)
+    inputs.files(simulatorImportFiles, simulatorQueries)
     standalone.set(false)
     providers.gradleProperty("iosTestDevice").orNull?.let { device.set(it) }
 }

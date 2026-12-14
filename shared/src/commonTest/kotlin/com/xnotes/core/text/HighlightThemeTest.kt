@@ -7,6 +7,15 @@ import kotlin.test.Test
 class HighlightThemeTest {
 
     @Test
+    fun overlappingCapturesKeepTheirOrderAcrossUtf8AndUtf16Boundaries() {
+        val text = "\"中🚲\\n\""
+        val spans = highlightSpans(text, text.encodeToByteArray().size,
+            intArrayOf(0, 11, 0, 8, 10, 1, 1, 8, 2), arrayOf("string", "escape", "content"))
+        assertEquals(listOf("string", "escape", "content"), spans.map { it.capture })
+        assertEquals(listOf(text, "\\n", "中🚲"), spans.map { text.substring(it.start, it.end) })
+    }
+
+    @Test
     fun neovimRootsTakeTheirSlotsColour() {
         val t = HighlightTheme.DARK
         assertEquals(t.colorFor("keyword"), t.colorFor("conditional"))

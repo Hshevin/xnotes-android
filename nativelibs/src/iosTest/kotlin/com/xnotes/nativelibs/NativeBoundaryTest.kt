@@ -1,6 +1,8 @@
 package com.xnotes.nativelibs
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertNull
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -37,6 +39,24 @@ class NativeBoundaryTest {
         }
         doc.close()
         assertFailsWith<IllegalStateException> { doc.pageCount }
+    }
+
+    @Test
+    fun queriesApplyPredicatesAndKeepNestedCapturesInByteOffsets() {
+        val source = "ok + BAD + bad + skip".encodeToByteArray()
+        val query = """
+            ((identifier) @constant (#match? @constant "^[A-Z]+$"))
+            ((identifier) @name (#any-of? @name "ok" "skip") (#not-eq? @name "skip"))
+            ((identifier) @same (#eq? @same "ok") (#not-match? @same "^bad$"))
+        """.trimIndent().encodeToByteArray()
+        assertContentEquals(arrayOf("constant", "name", "same"), TreeSitter.captureNames("python", query))
+        assertContentEquals(intArrayOf(0, 2, 1, 0, 2, 2, 5, 8, 0), TreeSitter.highlight("python", source, query))
+        assertContentEquals(intArrayOf(), TreeSitter.highlight("python", byteArrayOf(), query))
+        assertNull(TreeSitter.highlight("unknown", source, query))
+        assertNull(TreeSitter.captureNames("python", "(bad_node) @a".encodeToByteArray()))
+        assertNull(TreeSitter.highlight("python", source, "(".encodeToByteArray()))
+        val many = "BAD\n".repeat(600).encodeToByteArray()
+        assertEquals(1800, assertNotNull(TreeSitter.highlight("python", many, query)).size)
     }
 
     @Test

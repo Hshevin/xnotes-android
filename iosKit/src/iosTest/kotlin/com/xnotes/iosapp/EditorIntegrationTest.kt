@@ -5,6 +5,12 @@ package com.xnotes.iosapp
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.text.FlowEditor
+import com.xnotes.core.text.FlowLayout
+import com.xnotes.core.text.FlowPos
+import com.xnotes.core.text.HighlightTheme
+import com.xnotes.core.text.Paragraph
+import com.xnotes.core.text.Run
 import com.xnotes.core.tools.Tool
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
@@ -12,7 +18,7 @@ import com.xnotes.pen.pencil.PencilSample
 import com.xnotes.platform.ios.CgImageCodec
 import com.xnotes.platform.ios.CgTextMeasurer
 import com.xnotes.storage.lite.*
-import platform.Foundation.NSMakeRange
+import platform.Foundation.*
 import kotlin.test.*
 
 class EditorIntegrationTest {
@@ -38,6 +44,35 @@ class EditorIntegrationTest {
             val editor = InkEditor(assertIs<LiteOpen.Opened>(store.create(docs, "Integration", kind)).session, SaveWorker.Inline) {}
             try { test(editor) } finally { editor.releaseOwner() }
         } finally { fs.deleteRecursively(root) }
+    }
+
+    @Test fun liveCodePublishesTheLastEditAndStopsWhenTheViewCloses() = withEditor(LiteKind.NOTE) { editor ->
+        val flow = editor.session.note!!.flow
+        val line = Paragraph(mutableListOf(Run("return ")), codeLang = "python")
+        flow.paragraphs += line
+        val original = editor.codeHighlights
+        val paged = PagedView(editor, false) { fail("page rendering failed") }
+        fun advance(seconds: Double) = NSRunLoop.currentRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(seconds))
+        try {
+            val edit = FlowEditor(flow)
+            edit.insertText(flow.endPos(), "1")
+            editor.invalidate?.invoke()
+            edit.insertText(flow.endPos(), "23")
+            editor.invalidate?.invoke()
+            assertSame(original, editor.codeHighlights)
+            val limit = NSProcessInfo.processInfo.systemUptime + 5.0
+            while (original === editor.codeHighlights && NSProcessInfo.processInfo.systemUptime < limit) advance(0.01)
+            val layout = FlowLayout(CgTextMeasurer, CgTextMeasurer.math)
+            editor.codeHighlights.apply(layout, HighlightTheme.LIGHT)
+            assertTrue(layout.codeSpans(line).orEmpty().any {
+                it.start == 7 && it.end == 10 && it.color == HighlightTheme.LIGHT.colorFor("number")
+            })
+            edit.insertText(FlowPos.START, "#")
+            editor.invalidate?.invoke()
+        } finally { paged.close() }
+        val last = editor.codeHighlights
+        advance(0.25)
+        assertSame(last, editor.codeHighlights)
     }
 
     @Test fun deletingComposingPageRefreshesHitTestingAndInvalidatesOldKeyboardRanges() = withEditor(LiteKind.NOTE) { editor ->

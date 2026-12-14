@@ -133,8 +133,8 @@ internal fun FilePreview(e: IosDocumentEntry, dark: Boolean, modifier: Modifier 
         }
         if (pages > 1) {
             val px = with(LocalDensity.current) { 87.dp.roundToPx() }
-            val strip by produceState<List<ImageBitmap>?>(null, e.path, e.modified) {
-                value = withContext(Dispatchers.Default) { PageStrip.load(e.path, PREVIEW_PAGES, px) }
+            val strip by produceState<List<ImageBitmap>?>(null, e.path, e.modified, HomeThumbs.appearance(dark)) {
+                value = withContext(Dispatchers.Default) { PageStrip.load(e.path, PREVIEW_PAGES, px, dark) }
             }
             Column(verticalArrangement = Arrangement.spacedBy(Space.s12)) {
                 Label(text("pages"), p.textDim, TextSize.label, weight = FontWeight.Medium)

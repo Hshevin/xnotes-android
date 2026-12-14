@@ -39,6 +39,7 @@ internal class InkEditor(
     private val leave: () -> Unit,
 ) {
     internal val history = History()
+    var codeHighlights by mutableStateOf(CodeHighlights())
     var fileName by mutableStateOf(session.path.name)
         private set
     fun renamed() { fileName = session.path.name }

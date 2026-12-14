@@ -124,6 +124,42 @@ std::array<float, 4> Box(const DisplayMap& map, const float* xs, const float* ys
     return {l, t, r, b};
 }
 
+// m, then n, in PDF's row-vector order.
+FS_MATRIX Concat(const FS_MATRIX& m, const FS_MATRIX& n) {
+    return {m.a * n.a + m.b * n.c,       m.a * n.b + m.b * n.d,
+            m.c * n.a + m.d * n.c,       m.c * n.b + m.d * n.d,
+            m.e * n.a + m.f * n.c + n.e, m.e * n.b + m.f * n.d + n.f};
+}
+
+// Appends obj's display box (l, t, r, b) when it is an image, or those of the images inside it
+// when it is a form XObject; to_page maps the space obj sits in to page space. PDFium parses
+// forms at most 40 deep, which bounds the recursion.
+void AddImages(FPDF_PAGEOBJECT obj, const FS_MATRIX& to_page, const DisplayMap& map, float w,
+               float h, std::vector<float>* out) {
+    FS_MATRIX m;
+    if (!FPDFPageObj_GetMatrix(obj, &m)) return;
+    const FS_MATRIX u = Concat(m, to_page);
+    switch (FPDFPageObj_GetType(obj)) {
+        case FPDF_PAGEOBJ_IMAGE: {
+            // u maps the unit square to page space; the box is clipped to the page.
+            const float xs[] = {u.e, u.a + u.e, u.c + u.e, u.a + u.c + u.e};
+            const float ys[] = {u.f, u.b + u.f, u.d + u.f, u.b + u.d + u.f};
+            auto box = Box(map, xs, ys, 4);
+            box[0] = std::max(box[0], 0.f);
+            box[1] = std::max(box[1], 0.f);
+            box[2] = std::min(box[2], w);
+            box[3] = std::min(box[3], h);
+            if (box[2] > box[0] && box[3] > box[1]) out->insert(out->end(), box.begin(), box.end());
+            break;
+        }
+        case FPDF_PAGEOBJ_FORM: {
+            const int count = FPDFFormObj_CountObjects(obj);
+            for (int i = 0; i < count; ++i) AddImages(FPDFFormObj_GetObject(obj, i), u, map, w, h, out);
+            break;
+        }
+    }
+}
+
 // PageText's flag bits.
 constexpr int8_t kTextGenerated = 1;
 constexpr int8_t kTextHyphen = 2;
@@ -295,6 +331,22 @@ void xn_pdf_text(void *handle, int index, int turn, int geometry, void *context,
         turned |= angle != 0;
     }
     visit(context, count, codes.data(), flags.data(), geometry ? boxes.data() : nullptr, turned ? angles.data() : nullptr);
+}
+
+void xn_pdf_image_rects(void *handle, int index, int turn, void *context, xn_pdf_rects_visitor visit) {
+    turn &= 3;
+    FPDF_PAGE page = GetPage(static_cast<Document *>(handle), index);
+    if (!page) return;
+    const DisplayMap map = MapFor(page, turn);
+    const bool across = turn % 2 == 1;
+    const float w = across ? FPDF_GetPageHeightF(page) : FPDF_GetPageWidthF(page);
+    const float h = across ? FPDF_GetPageWidthF(page) : FPDF_GetPageHeightF(page);
+    std::vector<float> rects;
+    const int count = FPDFPage_CountObjects(page);
+    for (int i = 0; i < count; ++i) {
+        AddImages(FPDFPage_GetObject(page, i), {1, 0, 0, 1, 0, 0}, map, w, h, &rects);
+    }
+    if (rects.size() <= INT_MAX) visit(context, rects.data(), static_cast<int>(rects.size()));
 }
 
 void xn_pdf_links(void *handle, int index, int turn, void *context, xn_pdf_link_visitor visit) {

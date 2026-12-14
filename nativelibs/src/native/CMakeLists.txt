@@ -38,7 +38,7 @@ endfunction()
 include("${CMAKE_BINARY_DIR}/manifest.cmake")
 
 add_library(xnotests STATIC tree_bridge.c "${CPP}/tree-sitter/lib/src/lib.c")
-target_include_directories(xnotests PRIVATE include "${CMAKE_BINARY_DIR}" "${CPP}/tree-sitter/lib/include" "${CPP}/tree-sitter/lib/src")
+target_include_directories(xnotests PRIVATE include "${CPP}" "${CMAKE_BINARY_DIR}" "${CPP}/tree-sitter/lib/include" "${CPP}/tree-sitter/lib/src")
 foreach(source IN LISTS GRAMMAR_SOURCES)
     get_filename_component(dir "${CPP}/${source}" DIRECTORY)
     target_sources(xnotests PRIVATE "${CPP}/${source}")

@@ -28,6 +28,50 @@ class PagedRenderEngineTest {
     }
 
     @Test
+    fun keepImagesPreservesOnlyTheTurnedFormImageOnThePageAndClippedTiles() {
+        val bytes = MiniPdf.Writer().run {
+            put("%PDF-1.7\n")
+            obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            obj(2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>")
+            obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 80 40] /Rotate 90 /Contents 4 0 R " +
+                "/Resources << /XObject << /Form 5 0 R >> >> >>")
+            stream(4, "", "q 1 0 0 1 10 5 cm /Form Do Q".encodeToByteArray())
+            stream(5, "/Type /XObject /Subtype /Form /BBox [0 0 20 10] /Resources << /XObject << /Pic 6 0 R >> >>",
+                "q 20 0 0 10 0 0 cm /Pic Do Q".encodeToByteArray())
+            stream(6, "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8",
+                byteArrayOf(100, 40, 10))
+            val xref = table(7)
+            put("trailer\n<< /Size 7 /Root 1 0 R >>\n")
+            end(xref)
+            out.toByteArray()
+        }
+        assertNotNull(Pdfium.open(bytes)).use { pdf ->
+            assertContentEquals(floatArrayOf(5f, 10f, 15f, 30f), pdf.imageRects(0))
+            assertContentEquals(floatArrayOf(50f, 5f, 70f, 15f), pdf.imageRects(0, 1))
+            PagedPdfRasterCache().use { cache ->
+                val keep = IosPdfColorFilter(invert = 100)
+                val all = keep.copy(keepImages = false)
+                val raw = cache.baseSurface(pdf, 0, 1, 160, 80)
+                val filtered = cache.baseSurface(pdf, 0, 1, 160, 80, all)
+                assertFalse(cache.hasBase(0, 1, 160, 80, keep))
+                val mixed = cache.baseSurface(pdf, 0, 1, 160, 80, keep)
+                assertEquals(Rgba(100, 40, 10), raw.pixel(120, 20))
+                assertEquals(Rgba(155, 215, 245), filtered.pixel(120, 20))
+                assertEquals(Rgba(0, 0, 0), mixed.pixel(90, 20))
+                for (y in 0 until 80) for (x in 0 until 160) {
+                    val expected = if (x in 100 until 140 && y in 10 until 30) raw else filtered
+                    assertEquals(expected.pixel(x, y), mixed.pixel(x, y))
+                }
+                val tile = cache.regionSurface(pdf, 0, 1, 160, 80, 110, 18, 40, 20, keep)
+                assertFalse(cache.hasRegion(0, 1, 160, 80, 110, 18, 40, 20, all))
+                for (y in 0 until 20) for (x in 0 until 40) {
+                    assertEquals(mixed.pixel(x + 110, y + 18), tile.pixel(x, y))
+                }
+            }
+        }
+    }
+
+    @Test
     fun colorFilterIdentityLeavesPixelsUntouched() {
         assertTrue(IosPdfColorFilter.NONE.isIdentity)
         assertFalse(IosPdfColorFilter.NONE.lightensBlack)

@@ -8,10 +8,12 @@ import com.xnotes.core.model.Page
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.resolvedPageColor
 import com.xnotes.core.tools.Tool
+import com.xnotes.platform.ios.FlowCodeProvider
 import com.xnotes.platform.ios.SharpTileSpec
 import com.xnotes.platform.ios.computeSharpTile
 import com.xnotes.platform.ios.paperRect
 import kotlinx.cinterop.*
+import kotlinx.coroutines.*
 import platform.CoreGraphics.*
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.base64EncodedStringWithOptions
@@ -35,7 +37,11 @@ internal class PagedView(
     private val fail: () -> Unit,
 ) : UIScrollView(frame = CGRectZero.readValue()) {
     private val doc = checkNotNull(editor.session.note)
-    private val painter = PageImages(doc, dark, filterProvider = { editor.view.pdfFilter }, fadeProvider = { editor.audio.fade })
+    private val highlightScope = MainScope()
+    private var highlightJob: Job? = null
+    private var codeTheme = CodeColors.active(dark)
+    private val painter = PageImages(doc, dark, filterProvider = { editor.view.pdfFilter }, fadeProvider = { editor.audio.fade },
+        code = FlowCodeProvider { layout, _ -> editor.codeHighlights.apply(layout, codeTheme) })
     private val renderQueue = dispatch_queue_create("com.xnotes.paged.render", null)
     private val paper = UIView()
     private var placement = place(doc.pages.toList())
@@ -112,7 +118,29 @@ internal class PagedView(
         }
     }
 
+    private fun scheduleHighlight() {
+        highlightJob?.cancel()
+        if (closed || codeTheme == null) return
+        highlightJob = highlightScope.launch {
+            delay(150)
+            val next = editor.codeHighlights.update(doc.flow) ?: return@launch
+            editor.codeHighlights = next
+            repaintCode()
+        }
+    }
+
+    private fun repaintCode() {
+        painter.invalidateFlow()
+        renderGen++
+        sharpGen++
+        // A page under the pen gets a fresh base when its wet overlay is removed.
+        for ((index, view) in visible.toList()) {
+            if (index !in wet && index in places.indices) refreshPageInPlace(index, view)
+        }
+    }
+
     private val invalidatePages: () -> Unit = {
+        scheduleHighlight()
         renderGen++
         sharpGen++
         val nextPages = painter.displayPages.toList()
@@ -555,6 +583,7 @@ internal class PagedView(
         configure(editor.finger)
         editor.viewport = port
         editor.invalidate = invalidatePages
+        scheduleHighlight()
         editor.invalidatePage = invalidateSinglePage
         editor.audio.visiblePageCenter = { idx ->
             val rect = places.getOrNull(idx)
@@ -779,6 +808,12 @@ internal class PagedView(
     }
 
     fun configure(finger: Boolean) {
+        val theme = CodeColors.active(dark)
+        if (theme != codeTheme) {
+            codeTheme = theme
+            scheduleHighlight()
+            repaintCode()
+        }
         input.shapeDraw.syncTool()
         showsVerticalScrollIndicator = editor.view.scrollbar
         showsHorizontalScrollIndicator = editor.view.scrollbar
@@ -816,6 +851,7 @@ internal class PagedView(
         if (closed) return
         editor.autoScroll = false
         closed = true; followAutoScroll(); renderGen++; sharpGen++; delegate = null; clearSharpTiles()
+        highlightScope.cancel()
         touches.close()
         editor.search.attachProviders(null, null)
         textInput.close(); input.close(); painter.close()

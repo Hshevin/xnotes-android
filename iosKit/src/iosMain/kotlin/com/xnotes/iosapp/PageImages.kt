@@ -51,6 +51,7 @@ internal class PageImages(
     /** Small pictures keep their ruling at least one pixel wide. */
     private val thumbnail: Boolean = false,
     private val forExport: Boolean = false,
+    code: FlowCodeProvider? = CodeColors.provider(dark),
 ) : AutoCloseable {
     private val lock = NSRecursiveLock()
     private inline fun <R> NSRecursiveLock.locked(block: () -> R): R {
@@ -58,7 +59,7 @@ internal class PageImages(
         return try { block() } finally { unlock() }
     }
     private var closed = false
-    private val drawing = CgPageDrawing(doc, catalog)
+    private val drawing = CgPageDrawing(doc, catalog, code)
     private val pdfCache = PagedPdfRasterCache()
     private val frames = mutableMapOf<Boolean, FlowFrame>()
     val slotHeight get() = lock.locked { drawing.slotHeight }

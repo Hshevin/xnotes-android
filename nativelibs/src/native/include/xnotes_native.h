@@ -21,6 +21,8 @@ int xn_pdf_is_cached(void *handle, int index);
 typedef void (*xn_pdf_text_visitor)(void *context, int count, const int32_t *codes, const int8_t *flags,
                                     const float *boxes, const float *angles);
 void xn_pdf_text(void *handle, int index, int turn, int geometry, void *context, xn_pdf_text_visitor visit);
+typedef void (*xn_pdf_rects_visitor)(void *context, const float *rects, int length);
+void xn_pdf_image_rects(void *handle, int index, int turn, void *context, xn_pdf_rects_visitor visit);
 typedef void (*xn_pdf_link_visitor)(void *context, const float *box, int dest, const char *uri, int uri_size);
 void xn_pdf_links(void *handle, int index, int turn, void *context, xn_pdf_link_visitor visit);
 typedef void (*xn_pdf_bookmark_visitor)(void *context, const uint16_t *title, int length, int page, int level);
@@ -30,7 +32,11 @@ void xn_pdf_close(void *handle);
 int xn_ts_count(void);
 const char *xn_ts_name(int index);
 char *xn_ts_parse(int index, const void *bytes, int length);
-void xn_ts_free(char *expression);
+// Successful results are owned by the caller. count is the number of int32 values.
+int32_t *xn_ts_highlight(int index, const void *text, int length, const void *scm, int size, int *count);
+typedef void (*xn_ts_name_visitor)(void *context, const char *name, int length);
+bool xn_ts_capture_names(int index, const void *scm, int size, void *context, xn_ts_name_visitor visit);
+void xn_ts_free(void *result);
 
 #ifdef __cplusplus
 }

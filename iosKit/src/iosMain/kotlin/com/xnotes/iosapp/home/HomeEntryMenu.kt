@@ -303,6 +303,7 @@ internal fun HomeSheets(state: HomeState, dark: Boolean) {
             }
         }) { sheet.value = null }
         is HomeSheet.ExportPdf -> ExportPdfDialog(
+            dark = dark,
             source = s.item,
             onFinished = { out ->
                 sheet.value = null
@@ -320,13 +321,14 @@ private class CancelFlag {
 }
 
 @Composable
-private fun ExportPdfDialog(source: Path, onFinished: (Path?) -> Unit, onCancel: () -> Unit) {
+private fun ExportPdfDialog(source: Path, dark: Boolean, onFinished: (Path?) -> Unit, onCancel: () -> Unit) {
     val p = LocalHome.current
     var done by remember(source) { mutableIntStateOf(0) }
     var total by remember(source) { mutableIntStateOf(0) }
     val flag = remember(source) { CancelFlag() }
     LaunchedEffect(source) {
         val exported = IosShare.exportPdfToTemp(
+            dark = dark,
             source = source,
             onProgress = { d, t -> done = d; total = t },
             isCancelled = { flag.cancelled },

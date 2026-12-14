@@ -15,6 +15,9 @@ targets:
       - path: ../app/src/main/assets/licenses
         type: folder
         buildPhase: resources
+      - path: ../app/src/main/assets/scm
+        type: folder
+        buildPhase: resources
       - path: ../app/src/main/assets/templates
         type: folder
         buildPhase: resources

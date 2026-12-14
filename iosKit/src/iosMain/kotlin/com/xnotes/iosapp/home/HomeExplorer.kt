@@ -256,7 +256,7 @@ private fun GroupHeader(label: String, count: Int, color: com.xnotes.core.model.
 @Composable
 internal fun rememberPreview(e: IosDocumentEntry, dark: Boolean): DocPreview? {
     val cached = HomeThumbs.cached(e, dark)
-    if (cached == null) LaunchedEffect(e.path, e.modified, dark) { HomeThumbs.load(e, dark) }
+    if (cached == null) LaunchedEffect(e.path, e.modified, HomeThumbs.appearance(dark)) { HomeThumbs.load(e, dark) }
     return cached
 }
 

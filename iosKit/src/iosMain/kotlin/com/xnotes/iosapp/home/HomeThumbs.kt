@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Document
 import com.xnotes.core.pal.NightInk
+import com.xnotes.core.text.HighlightTheme
+import com.xnotes.iosapp.AppPreferences
+import com.xnotes.iosapp.CodeColors
 import com.xnotes.iosapp.PageImages
 import com.xnotes.iosapp.PanelMapScene
 import com.xnotes.iosapp.bitmap
@@ -24,9 +27,9 @@ import kotlin.math.roundToInt
 /** What a tile shows of a document once it has been read: its first page or drawing, how many pages, and whether it marks up a PDF. */
 internal class DocPreview(val image: ImageBitmap?, val pages: Int, val pdf: Boolean)
 
-internal fun Document.thumbnailImages(dark: Boolean): PageImages {
+internal fun Document.thumbnailImages(dark: Boolean, codeDark: Boolean = dark): PageImages {
     val filter = noteViews.load(identity.documentId).pdfFilter
-    return PageImages(this, dark, filterProvider = { filter }, thumbnail = true)
+    return PageImages(this, dark, filterProvider = { filter }, thumbnail = true, code = CodeColors.provider(codeDark))
 }
 
 /** First-page previews for the home tiles, read one document at a time and kept for as long as the file is unchanged. */
@@ -34,7 +37,9 @@ internal object HomeThumbs {
     /** Long side of a rendered preview, in pixels: a medium tile at 2x with room to spare. */
     private const val EDGE = 480
     private const val CANVAS_H = 340
-    private val previews = mutableStateMapOf<String, DocPreview>()
+    data class Appearance(val dark: Boolean, val theme: HighlightTheme?, val filters: Int, val reload: Int)
+    private class Cached(val appearance: Appearance, val preview: DocPreview)
+    private val previews = mutableStateMapOf<String, Cached>()
     // PDFium and the document reader are not shared between threads; one reader keeps them serial.
     internal val reader = Mutex()
 
@@ -43,17 +48,22 @@ internal object HomeThumbs {
     /** A note's PDF filter changed, which its file knows nothing of. */
     fun refilter() { filters++; previews.clear() }
 
-    private fun key(entry: IosDocumentEntry, dark: Boolean) = "${entry.path}|${entry.modifiedAtMillis}|$dark|$filters"
+    fun appearance(dark: Boolean) = Appearance(dark, CodeColors.active(dark), filters, AppPreferences.reloadRevision)
 
-    fun cached(entry: IosDocumentEntry, dark: Boolean): DocPreview? = previews[key(entry, dark)]
+    private fun key(entry: IosDocumentEntry, dark: Boolean) = "${entry.path}|${entry.modifiedAtMillis}|$dark"
+
+    fun cached(entry: IosDocumentEntry, dark: Boolean): DocPreview? {
+        val cached = previews[key(entry, dark)] ?: return null
+        return cached.preview.takeIf { cached.appearance == appearance(dark) }
+    }
 
     suspend fun load(entry: IosDocumentEntry, dark: Boolean): DocPreview {
-        val key = key(entry, dark)
-        previews[key]?.let { return it }
+        val style = appearance(dark)
+        cached(entry, dark)?.let { return it }
         val made = reader.withLock {
-            previews[key] ?: withContext(Dispatchers.Default) { render(entry, dark) }
+            cached(entry, dark) ?: withContext(Dispatchers.Default) { render(entry, dark) }
         }
-        previews[key] = made
+        if (style == appearance(dark)) previews[key(entry, dark)] = Cached(style, made)
         return made
     }
 

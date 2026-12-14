@@ -335,13 +335,14 @@ internal class PageEdits(private val editor: InkEditor, private val panels: Docu
         var complete = false
         try {
             val frozen = doc.copyWriteSnapshot(fixedItems = true)
+            val code = CodeColors.provider(editor.dark)
             val paths = withContext(Dispatchers.Default) {
                 val stop = { !isActive || cancelled() }
                 fs.createDirectory(dir, mustCreate = true)
                 val snapshot = frozen.deepCopy(CgTextMeasurer)
                 if (image) {
                     onProgress(0, indices.size)
-                    PageImages(snapshot, dark = false, forExport = true).use { painter ->
+                    PageImages(snapshot, dark = false, forExport = true, code = code).use { painter ->
                         indices.mapIndexed { done, index ->
                             if (stop()) throw CancellationException()
                             val out = dir / "${snapshot.title}-p${(index + 1).toString().padStart(2, '0')}.png"
@@ -357,7 +358,7 @@ internal class PageEdits(private val editor: InkEditor, private val panels: Docu
                     }
                 } else {
                     val out = dir / "${snapshot.title}.pdf"
-                    if (!PdfExport.exportPages(snapshot, indices, out, onProgress, stop, AppPreferences.pdfHeadingBookmarks)) throw CancellationException()
+                    if (!PdfExport.exportPages(snapshot, indices, out, onProgress, stop, AppPreferences.pdfHeadingBookmarks, code)) throw CancellationException()
                     listOf(out)
                 }
             }

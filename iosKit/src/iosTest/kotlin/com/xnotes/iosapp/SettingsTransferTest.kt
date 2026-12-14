@@ -25,7 +25,8 @@ class SettingsTransferTest {
     private val suite = Uuids.random()
     private val defaults = NSUserDefaults(suiteName = suite)
     private val fonts = UserFontStore(root / "fonts")
-    private val transfer = SettingsTransfer(defaults, fonts)
+    private val themes = CodeThemeStore(defaults, root / "code.toml")
+    private val transfer = SettingsTransfer(defaults, fonts, themes)
     private val prefs = IosPreferencesState(defaults)
     private val tools = ToolSettings(defaults)
     private val views = NoteViews(defaults)
@@ -45,6 +46,7 @@ class SettingsTransferTest {
 
     private fun configure() {
         with(prefs) {
+            codeHighlighting = false
             appearance = "dark"; splitPosition = "top"; zoomLockPan = "double"
             updateTap(2, FingerAction.PREVIOUS); updateTap(3, FingerAction.TABS); updateTap(4, FingerAction.REDO)
             updateDoubleTap("lasso"); updateSqueeze("undo")
@@ -65,7 +67,7 @@ class SettingsTransferTest {
         home.setView(ExplorerView(ExplorerLayout.LIST, TileSize.XL, ThumbShape.PAGE, false, false, false, true, false,
             GroupBy.COLOUR, ExplorerSortKey.SIZE, false, FolderPlacement.MIXED, true, false))
         prefs.updatePerFolderViews(true)
-        views.defaults = NoteView(ViewingMode.COVER, true, 99, 7, 98, 10, Rgba(1, 2, 3), Rgba(4, 5, 6))
+        views.defaults = NoteView(ViewingMode.COVER, true, 99, 7, 98, 10, Rgba(1, 2, 3), Rgba(4, 5, 6), keepImages = false)
         with(tools) {
             pickColor(3); setCustomColor(Rgba(31, 32, 33))
             setPenStyle(Tool.TAPER); setNeon(true); setOpacityEnabled(true); setOpacity(0.75)
@@ -92,6 +94,51 @@ class SettingsTransferTest {
 
     private fun json() = SettingsArchive.read(zip) { _, _ -> fail("Unexpected font") }
 
+    @Test fun helixFileSurvivesRelaunchAndBackupWhileBadImportsLeaveTheThemeUntouched() {
+        val name = "自定义.toml"
+        val bytes = """
+            keyword = "#112233"
+            function = "#445566"
+            string = "#778899"
+            comment = "#abcdef"
+            "ui.background" = { bg = "#102030" }
+        """.trimIndent().encodeToByteArray()
+        assertTrue(prefs.codeHighlighting)
+        assertTrue(themes.importTheme(bytes, name))
+        val loaded = assertNotNull(CodeThemeStore(defaults, root / "code.toml").current)
+        assertEquals(name, loaded.name)
+        assertEquals(Rgba(17, 34, 51), loaded.theme.colorFor("keyword.return"))
+        assertEquals(Rgba(16, 32, 48), loaded.theme.background)
+        assertFalse(themes.importTheme("bogus".encodeToByteArray(), "broken.toml"))
+        assertFalse(themes.importTheme(bytes + 0xff.toByte(), null))
+        assertEquals(name, themes.current?.name)
+        assertContentEquals(bytes, fs.read(root / "code.toml") { readByteArray() })
+        transfer.export(zip)
+        var extracted: ByteArray? = null
+        val header = SettingsArchive.read(zip, theme = { extracted = it }) { _, _ -> fail("Unexpected font") }
+        assertContentEquals(bytes, extracted)
+        assertContains(header, "\"code_theme\":true")
+        assertContains(header, "\"code_theme_name\":\"自定义.toml\"")
+        assertFalse("code_theme_path" in header)
+        val saved = assertNotNull(transfer.read(zip))
+        themes.reset()
+        assertNull(themes.current)
+        transfer.export(zip)
+        val builtin = assertNotNull(transfer.read(zip))
+        transfer.apply(saved)
+        assertEquals(name, themes.current?.name)
+        assertContentEquals(bytes, fs.read(root / "code.toml") { readByteArray() })
+        transfer.apply(read("{}")) // Older backups did not carry a theme choice.
+        assertEquals(name, themes.current?.name)
+        SettingsArchive.write(zip, header.encodeToByteArray(), emptyList(), "bad theme".encodeToByteArray())
+        assertNull(transfer.read(zip))
+        assertEquals(name, themes.current?.name)
+        transfer.apply(builtin)
+        assertNull(themes.current)
+        assertFalse(fs.exists(root / "code.toml"))
+        assertNull(defaults.stringForKey("code_theme_name"))
+    }
+
     @Test fun exportRoundTripsIncludingBothBarsViewsAndTools() {
         configure()
         transfer.export(zip)
@@ -103,7 +150,7 @@ class SettingsTransferTest {
         val other = Uuids.random()
         val dest = NSUserDefaults(suiteName = other)
         try {
-            val next = SettingsTransfer(dest, fonts)
+            val next = SettingsTransfer(dest, fonts, CodeThemeStore(dest, root / "other.toml"))
             val open = IosPreferencesState(dest)
             val state = HomeState(dest, open, root)
             val ink = ToolSettings(dest)
@@ -111,6 +158,7 @@ class SettingsTransferTest {
             next.apply(backup)
             open.reload()
             ink.reload()
+            assertFalse(open.codeHighlighting)
             assertEquals(1, open.viewRevision)
             assertEquals(view, state.defaultView)
             assertEquals(reading, NoteViews(dest).defaults)
@@ -209,6 +257,16 @@ class SettingsTransferTest {
         assertEquals(ExplorerLayout.COLUMNS, home.defaultView.layout); assertFalse(home.defaultView.showKind)
         assertEquals(NoteView(mode = ViewingMode.DOUBLE, invert = 20, screen = Rgba(1, 2, 3)), views.defaults)
         for (name in listOf("home.pinnedFolders", "home.recents", "home.folderViews")) assertNull(defaults.objectForKey(name))
+    }
+
+    @Test fun androidOmitsTheFactoryKeepImagesValueButOldIpadBackupsLeaveItAlone() {
+        views.defaults = NoteView(keepImages = false)
+        transfer.apply(read("""{"ipad":{},"view_defaults_light":{},"view_defaults_dark":{}}"""))
+        assertFalse(views.defaults.keepImages)
+        transfer.apply(read("""{"view_defaults_light":{},"view_defaults_dark":{"keepImages":false}}"""))
+        assertTrue(views.defaults.keepImages)
+        transfer.apply(read("""{"prefs":{"ui_appearance":"dark"},"view_defaults_light":{},"view_defaults_dark":{"keepImages":false}}"""))
+        assertFalse(views.defaults.keepImages)
     }
 
     @Test fun badFieldsAreSkippedIndividuallyIncludingNestedObjects() {

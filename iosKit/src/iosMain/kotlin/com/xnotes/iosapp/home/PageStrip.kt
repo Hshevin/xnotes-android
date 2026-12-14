@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 
 internal object PageStrip {
     /** Render up to [max] pages on light paper at a fixed height. Call on a worker. */
-    suspend fun load(path: Path, max: Int, heightPx: Int): List<ImageBitmap> {
+    suspend fun load(path: Path, max: Int, heightPx: Int, dark: Boolean = false): List<ImageBitmap> {
         if (max <= 0 || heightPx <= 0) return emptyList()
         val work = currentCoroutineContext()
         return HomeThumbs.reader.withLock {
@@ -24,7 +24,7 @@ internal object PageStrip {
             try {
                 store.NoteSources(listOf(path)) { work.ensureActive() }.use { sources ->
                     val doc = sources.read(::originalPdf).single()
-                    doc.thumbnailImages(dark = false).use { images ->
+                    doc.thumbnailImages(dark = false, codeDark = dark).use { images ->
                         List(minOf(max, doc.pages.size)) { i ->
                             work.ensureActive()
                             autoreleasepool {

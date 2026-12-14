@@ -29,14 +29,16 @@ internal data class NoteView(
     val sepia: Int = 0,
     val multiply: Rgba = MULTIPLY_OFF,
     val screen: Rgba = SCREEN_OFF,
+    val keepImages: Boolean = true,
     val verticalScroll: Boolean = true,
     val freeMovement: Boolean = false,
     /** Degrees clockwise the whole note is turned while it is read. */
     val rotation: Int = 0,
 ) {
-    val pdfFilter get() = IosPdfColorFilter(contrast, invert, brightness, sepia, multiply, screen)
+    val pdfFilter get() = IosPdfColorFilter(contrast, invert, brightness, sepia, multiply, screen, keepImages)
 
     fun fields(): Map<String, String> = mapOf(
+        "keepImages" to keepImages.toString(),
         "mode" to mode.name, "scrollbar" to scrollbar.toString(), "verticalScroll" to verticalScroll.toString(),
         "freeMovement" to freeMovement.toString(), "rotation" to "$rotation",
         "contrast" to "$contrast", "invert" to "$invert", "brightness" to "$brightness", "sepia" to "$sepia",
@@ -48,6 +50,7 @@ internal data class NoteView(
         fun color(key: String, now: Rgba) = fields[key]?.split(' ')?.mapNotNull { it.toIntOrNull()?.coerceIn(0, 255) }
             ?.takeIf { it.size == 3 }?.let { (r, g, b) -> Rgba(r, g, b) } ?: now
         return NoteView(
+            keepImages = fields["keepImages"]?.toBooleanStrictOrNull() ?: keepImages,
             mode = ViewingMode.entries.firstOrNull { it.name == fields["mode"] } ?: mode,
             scrollbar = fields["scrollbar"]?.toBooleanStrictOrNull() ?: scrollbar,
             verticalScroll = fields["verticalScroll"]?.toBooleanStrictOrNull() ?: verticalScroll,

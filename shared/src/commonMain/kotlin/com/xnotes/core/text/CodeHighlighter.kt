@@ -5,6 +5,45 @@ import com.xnotes.core.model.Rgba
 /** One capture over a code block's text, char offsets, capture name from the .scm query. */
 class HighlightSpan(val start: Int, val end: Int, val capture: String)
 
+/** Convert tree-sitter's byte triples to flow offsets without reordering overlapping captures. */
+fun highlightSpans(text: String, utf8Length: Int, raw: IntArray, names: Array<String>): List<HighlightSpan> {
+    val byteToChar = byteToCharIndex(text, utf8Length)
+    val out = ArrayList<HighlightSpan>(raw.size / 3)
+    var k = 0
+    while (k + 2 < raw.size) {
+        val s = byteToChar[raw[k].coerceIn(0, utf8Length)]
+        val e = byteToChar[raw[k + 1].coerceIn(0, utf8Length)]
+        val name = names.getOrNull(raw[k + 2]) ?: ""
+        if (e > s && name.isNotEmpty()) out.add(HighlightSpan(s, e, name))
+        k += 3
+    }
+    return out
+}
+
+/** utf8 byte offset -> char offset (tree-sitter speaks bytes, the flow speaks chars). */
+private fun byteToCharIndex(text: String, utf8Len: Int): IntArray {
+    val map = IntArray(utf8Len + 1)
+    var byte = 0
+    for (ci in text.indices) {
+        map[byte] = ci
+        val c = text[ci]
+        byte += when {
+            c.code < 0x80 -> 1
+            c.code < 0x800 -> 2
+            c.isSurrogate() -> 2 // each half of a 4-utf8-byte astral char
+            else -> 3
+        }
+        if (byte > utf8Len) break
+    }
+    // Fill gaps (multi-byte interiors) with the following char's index; end maps to length.
+    var last = text.length
+    for (b in utf8Len downTo 0) {
+        if (map[b] == 0 && b != 0) map[b] = last else last = map[b]
+    }
+    map[utf8Len] = text.length
+    return map
+}
+
 /** A resolved colour span the layout paints code segments with (derived, never persisted). */
 class CodeSpan(val start: Int, val end: Int, val color: Rgba)
 

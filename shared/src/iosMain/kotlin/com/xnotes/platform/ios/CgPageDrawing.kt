@@ -15,9 +15,18 @@ fun Page.paperRect(doc: Document) = insets(doc).let {
     Rect(-it.left, -it.top, width + it.left + it.right, height + it.top + it.bottom)
 }
 
+/** Supplies derived code colours for this pass. No theme or captures are stored in the note. */
+fun interface FlowCodeProvider {
+    fun configure(layout: FlowLayout, flow: TextFlow)
+}
+
 /** Page decoration and flow layout shared by the iPad viewer and its vector PDF export. */
 /** [catalog] supplies templates a note names but has not embedded yet, as the new-note preview does. */
-class CgPageDrawing(private val doc: Document, private val catalog: TemplateCatalog? = null) : AutoCloseable {
+class CgPageDrawing(
+    private val doc: Document,
+    private val catalog: TemplateCatalog? = null,
+    private val code: FlowCodeProvider? = null,
+) : AutoCloseable {
     private val assets = lazy { (IosStorageLocations.cache / Uuids.random()).also { KFiles.system.createDirectory(it, mustCreate = true) } }
     private val layout = TemplateLayoutCache(TemplateEval(CgTemplateGlyphs))
     private val templates = mutableMapOf<String, Template>()
@@ -31,6 +40,7 @@ class CgPageDrawing(private val doc: Document, private val catalog: TemplateCata
         textLayout.accentColor = { ink }
         val rule = if (ink.luminance() > 0.5) Rgba(140, 140, 140) else Rgba(100, 100, 100)
         textLayout.ruleColor = { rule }
+        code?.configure(textLayout, doc.flow)
         return textLayout.layout(doc.flow,
             pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi,
             firstPage = if (pages.size > 1 && pages[0].cover) 1 else 0, addedPage = PageBox(width, height))

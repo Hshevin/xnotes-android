@@ -16,6 +16,7 @@ data class IosPdfColorFilter(
     val sepia: Int = 0,
     val multiply: Rgba = Rgba(255, 255, 255),
     val screen: Rgba = Rgba(0, 0, 0),
+    val keepImages: Boolean = true,
 ) {
     val isIdentity: Boolean
         get() = contrast == 100 && invert == 0 && brightness == 100 && sepia == 0 &&
@@ -28,13 +29,16 @@ data class IosPdfColorFilter(
         get() = !isIdentity && (matrix[4] + matrix[9] + matrix[14]) / 3f > 127.5f
 
     /** Transforms packed ARGB pixels in place, preserving each pixel's alpha channel. */
-    fun applyToArgbPixels(pixels: IntArray) {
+    fun applyToArgbPixels(pixels: IntArray) = applyToArgbPixels(pixels, null)
+
+    internal fun applyToArgbPixels(pixels: IntArray, preserve: BooleanArray?) {
         if (isIdentity || pixels.isEmpty()) return
         val m = matrix
         val m00 = m[0]; val m01 = m[1]; val m02 = m[2]; val m04 = m[4]
         val m10 = m[5]; val m11 = m[6]; val m12 = m[7]; val m14 = m[9]
         val m20 = m[10]; val m21 = m[11]; val m22 = m[12]; val m24 = m[14]
         for (i in pixels.indices) {
+            if (preserve != null && preserve[i]) continue
             val argb = pixels[i]
             val r = (argb ushr 16) and 0xFF
             val g = (argb ushr 8) and 0xFF
@@ -173,6 +177,48 @@ class PagedPdfRasterCache(
     private val baseCache = LinkedHashMap<BaseKey, CgSurface>()
     private val regionCache = LinkedHashMap<RegionKey, CgSurface>()
 
+    private class Images(val rects: FloatArray, val width: Float, val height: Float)
+    private val images = mutableMapOf<Pair<Int, Int>, Images>()
+
+    /** Map turned display points onto the full raster before intersecting this tile, as on Android. */
+    private fun imageMask(
+        pdf: PdfiumDocument, index: Int, turn: Int, fullW: Int, fullH: Int,
+        x: Int, y: Int, width: Int, height: Int,
+    ): BooleanArray? {
+        val page = images.getOrPut(index to turn) {
+            val rects = pdf.imageRects(index, turn) ?: return null
+            if (rects.isEmpty()) return@getOrPut Images(rects, 0f, 0f)
+            val (w, h) = pdf.pageSize(index)
+            if (turn and 1 == 0) Images(rects, w.toFloat(), h.toFloat()) else Images(rects, h.toFloat(), w.toFloat())
+        }
+        if (page.width <= 0 || page.height <= 0) return null
+        val sx = fullW / page.width
+        val sy = fullH / page.height
+        val rects = page.rects
+        var mask: BooleanArray? = null
+        for (i in rects.indices step 4) {
+            val left = ((rects[i] * sx).roundToInt() - x).coerceIn(0, width)
+            val top = ((rects[i + 1] * sy).roundToInt() - y).coerceIn(0, height)
+            val right = ((rects[i + 2] * sx).roundToInt() - x).coerceIn(0, width)
+            val bottom = ((rects[i + 3] * sy).roundToInt() - y).coerceIn(0, height)
+            if (left >= right || top >= bottom) continue
+            if (mask == null) mask = BooleanArray(width * height)
+            for (row in top until bottom) mask.fill(true, row * width + left, row * width + right)
+        }
+        return mask
+    }
+
+    private fun render(
+        pdf: PdfiumDocument, index: Int, turn: Int, fullW: Int, fullH: Int,
+        x: Int, y: Int, width: Int, height: Int, filter: IosPdfColorFilter,
+    ): CgSurface {
+        val pixels = pdf.renderRegion(index, turn, fullW, fullH, x, y, width, height)
+        val preserve = if (filter.keepImages && !filter.isIdentity)
+            imageMask(pdf, index, turn, fullW, fullH, x, y, width, height) else null
+        filter.applyToArgbPixels(pixels, preserve)
+        return CgSurfaceFactory.opaqueArgb(pixels, width, height)
+    }
+
     var baseRenderCount: Int = 0
         private set
     var regionRenderCount: Int = 0
@@ -213,10 +259,8 @@ class PagedPdfRasterCache(
             baseCache[key] = cached
             return cached
         }
-        val pixels = pdf.renderRegion(pdfIndex, turn, wide, high, 0, 0, wide, high)
+        val surface = render(pdf, pdfIndex, turn, wide, high, 0, 0, wide, high, filter)
         baseRenderCount++
-        filter.applyToArgbPixels(pixels)
-        val surface = CgSurfaceFactory.opaqueArgb(pixels, wide, high)
         putLru(baseCache, maxBaseEntries, key, surface)
         return surface
     }
@@ -238,10 +282,8 @@ class PagedPdfRasterCache(
             regionCache[key] = cached
             return cached
         }
-        val pixels = pdf.renderRegion(pdfIndex, turn, fullWide, fullHigh, clipX, clipY, clipW, clipH)
+        val surface = render(pdf, pdfIndex, turn, fullWide, fullHigh, clipX, clipY, clipW, clipH, filter)
         regionRenderCount++
-        filter.applyToArgbPixels(pixels)
-        val surface = CgSurfaceFactory.opaqueArgb(pixels, clipW, clipH)
         putLru(regionCache, maxRegionEntries, key, surface)
         return surface
     }
@@ -249,6 +291,7 @@ class PagedPdfRasterCache(
     fun clear() {
         for (surface in baseCache.values) surface.recycle()
         baseCache.clear()
+        images.clear()
         for (surface in regionCache.values) surface.recycle()
         regionCache.clear()
     }

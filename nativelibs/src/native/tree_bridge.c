@@ -1,6 +1,5 @@
 #include "xnotes_native.h"
-#include "tree_sitter/api.h"
-#include <stdlib.h>
+#include "ts_highlight.h"
 
 #define XNOTES_LANGUAGE(name, symbol) const TSLanguage *symbol(void);
 #include "languages.inc"
@@ -37,4 +36,33 @@ char *xn_ts_parse(int index, const void *bytes, int length) {
     return expression;
 }
 
-void xn_ts_free(char *expression) { free(expression); }
+static TSQuery *query_for(int index, const void *scm, int size) {
+    if (!xn_ts_name(index) || size < 0 || (!scm && size)) return NULL;
+    uint32_t offset;
+    TSQueryError error;
+    return ts_query_new(languages[index].load(), scm ? scm : "", size, &offset, &error);
+}
+
+int32_t *xn_ts_highlight(int index, const void *text, int length, const void *scm, int size, int *count) {
+    if (length < 0 || (!text && length) || !count) return NULL;
+    TSQuery *query = query_for(index, scm, size);
+    if (!query) return NULL;
+    int32_t *result = highlight_captures(languages[index].load(), query, text ? text : "", length, count);
+    ts_query_delete(query);
+    return result;
+}
+
+bool xn_ts_capture_names(int index, const void *scm, int size, void *context, xn_ts_name_visitor visit) {
+    TSQuery *query = query_for(index, scm, size);
+    if (!query) return false;
+    uint32_t count = ts_query_capture_count(query);
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t length;
+        const char *name = ts_query_capture_name_for_id(query, i, &length);
+        visit(context, name, (int)length);
+    }
+    ts_query_delete(query);
+    return true;
+}
+
+void xn_ts_free(void *result) { free(result); }

@@ -51,6 +51,7 @@ private inline fun <T : Any> T.withContext(block: (COpaquePointer) -> Unit) {
     }
 }
 
+private class ImageRectsResult(var value: FloatArray? = null)
 private class TextResult(var value: PdfiumPageText? = null)
 
 class PdfiumDocument internal constructor(private var handle: COpaquePointer?) : AutoCloseable {
@@ -111,6 +112,17 @@ class PdfiumDocument internal constructor(private var handle: COpaquePointer?) :
     }
 
     internal fun isPageCached(index: Int) = Pdfium.serialized { xn_pdf_is_cached(document(), index) != 0 }
+
+    /** Embedded images, including forms, as left/top/right/bottom in turned display points. */
+    fun imageRects(index: Int, turn: Int = 0): FloatArray? = Pdfium.serialized {
+        val result = ImageRectsResult()
+        result.withContext { context ->
+            xn_pdf_image_rects(document(), index, turn, context, staticCFunction { ctx, rects, length ->
+                ctx!!.asStableRef<ImageRectsResult>().get().value = FloatArray(length) { rects!![it] }
+            })
+        }
+        result.value
+    }
 
     fun pageLinks(index: Int, turn: Int = 0): List<PdfiumLink> = Pdfium.serialized {
         buildList {

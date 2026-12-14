@@ -5,8 +5,7 @@ import com.xnotes.core.text.*
 import com.xnotes.edit.SlashEdit
 import platform.Foundation.*
 
-// TreeSitter currently exposes parsing on iOS, but no highlight captures for FlowLayout.
-internal val codeLanguages: List<String> = listOf("plain")
+internal val codeLanguages: List<String> get() = CodeColors.languages
 
 internal class TextCommands(private val surface: TextSurface) {
     data class Slash(val query: SlashCommands.Query, val entries: List<SlashCommands.Entry>, val armed: SlashCommands.Entry?)

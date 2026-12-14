@@ -10,11 +10,16 @@ import okio.use
 object SettingsArchive {
     private const val SETTINGS_ENTRY_MAX = 32L * 1024 * 1024
     private const val JSON = "settings.json"
+    private const val THEME = "code-theme.toml"
 
-    fun write(to: Path, json: ByteArray, fonts: List<Path>) = atomicWrite(KFiles.system, to) { sink ->
+    fun write(to: Path, json: ByteArray, fonts: List<Path>, theme: ByteArray? = null) = atomicWrite(KFiles.system, to) { sink ->
         bundleWriter(sink).use { zip ->
             require(json.size <= SETTINGS_ENTRY_MAX)
             zip.putDeflated(JSON, json)
+            if (theme != null) {
+                require(theme.size <= SETTINGS_ENTRY_MAX)
+                zip.putDeflated(THEME, theme)
+            }
             for (file in fonts) {
                 require(checkNotNull(KFiles.system.metadata(file).size) <= SETTINGS_ENTRY_MAX)
                 zip.deflated("fonts/" + file.name) { target -> KFiles.system.read(file) { readAll(target) } }
@@ -22,7 +27,7 @@ object SettingsArchive {
         }
     }
 
-    fun read(from: Path, font: (String, ByteArray) -> Unit): String = bundleDirectory(from).use { zip ->
+    fun read(from: Path, theme: (ByteArray) -> Unit = {}, font: (String, ByteArray) -> Unit): String = bundleDirectory(from).use { zip ->
         val names = mutableSetOf<String>()
         var json: String? = null
         for (entry in zip.entries) {
@@ -32,6 +37,7 @@ object SettingsArchive {
                 name.split('/').none { it == "." || it == ".." })
             entry.checkedSource().use { data ->
                 when {
+                    name == THEME -> theme(data.readByteArray())
                     name == JSON -> json = data.readByteArray().decodeToString(throwOnInvalidSequence = true)
                     name.startsWith("fonts/") && name.length > 6 -> {
                         val leaf = name.removePrefix("fonts/")

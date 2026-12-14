@@ -74,6 +74,7 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
     var reloadRevision by mutableStateOf(0)
         private set
 
+    var codeHighlighting by flag("code.highlighting", true)
     var fingerDrawing by flag(FINGER); private set
     var doubleTapAction by choice(DOUBLE_TAP, ACTION_SYSTEM, PENCIL_ACTIONS); private set
     var squeezeAction by choice(SQUEEZE, ACTION_SYSTEM, PENCIL_ACTIONS); private set

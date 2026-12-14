@@ -45,6 +45,7 @@ object PdfExport {
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         headingBookmarks: Boolean = true,
+        code: FlowCodeProvider? = null,
     ): Boolean {
         if (isCancelled()) return false
         val note = session.note
@@ -52,7 +53,7 @@ object PdfExport {
             require(target != fileIdentity(session.path) && target != note?.pdfFile?.let(::fileIdentity))
         }
         return writePdf(out, isCancelled) { context ->
-            if (note != null) paintNote(context, note, onProgress, isCancelled, headingBookmarks = headingBookmarks)
+            if (note != null) paintNote(context, note, onProgress, isCancelled, headingBookmarks = headingBookmarks, code = code)
             else paintCanvas(context, checkNotNull(session.canvas), onProgress, isCancelled)
         }
     }
@@ -61,10 +62,11 @@ object PdfExport {
     fun exportPages(
         doc: Document, indices: List<Int>, out: Path,
         progress: (Int, Int) -> Unit, cancelled: () -> Boolean, headingBookmarks: Boolean = true,
+        code: FlowCodeProvider? = null,
     ): Boolean {
         require(indices.isNotEmpty() && fileIdentity(out) == null)
         return writePdf(out, cancelled) { context ->
-            paintNote(context, doc, progress, cancelled, indices, headingBookmarks) && !cancelled()
+            paintNote(context, doc, progress, cancelled, indices, headingBookmarks, code) && !cancelled()
         }
     }
 
@@ -97,7 +99,7 @@ object PdfExport {
 
     private fun paintNote(
         context: OwnedContext, doc: Document, progress: (Int, Int) -> Unit, cancelled: () -> Boolean,
-        indices: List<Int> = doc.pages.indices.toList(), headingBookmarks: Boolean,
+        indices: List<Int> = doc.pages.indices.toList(), headingBookmarks: Boolean, code: FlowCodeProvider?,
     ): Boolean {
         require(doc.pages.isNotEmpty() && doc.dpi > 0)
         val total = indices.size
@@ -106,7 +108,7 @@ object PdfExport {
         val source = if (indices.any { doc.pages[it].pdfPage != null }) {
             PDFDocument(NSURL.fileURLWithPath(checkNotNull(doc.pdfFile).toString())).also { check(!it.isLocked()) }
         } else null
-        CgPageDrawing(doc).use { drawing ->
+        CgPageDrawing(doc, code = code).use { drawing ->
             val flow = if (doc.flow.isEmpty) null else drawing.layoutFlow(doc.pages, black)
             indices.forEachIndexed { done, index ->
                 if (cancelled()) return false
