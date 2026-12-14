@@ -75,6 +75,9 @@ data class Preferences(
     val pdfHeadingBookmarks: Boolean = true,
     val autoScrollSpeed: Int = AUTOSCROLL_DEFAULT,
 ) {
+    // Preserve the four legacy values for settings exchanged with iPad. Only pane order matters here.
+    val newSplitFirst: Boolean get() = newSplitPosition == "left" || newSplitPosition == "top"
+
     fun newPagePixels(dpi: Int = PageSize.DEFAULT_DPI): Pair<Double, Double> = defaultPageChoice.pixels(dpi)
 
     val defaultPageChoice: PageSizeChoice

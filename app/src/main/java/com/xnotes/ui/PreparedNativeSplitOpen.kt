@@ -4,7 +4,6 @@ internal data class NativeSplitSource(val uri:String,val name:String?=null,val e
 
 internal data class NativeSplitOpenLayout(
     val ratio:Float=.5f,
-    val sideBySide:Boolean?=null,
     val reversed:Boolean=false,
     val focused:Pane=Pane.PRIMARY,
     val firstPosition:Editor.ReadingPosition?=null,

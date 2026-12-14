@@ -241,10 +241,9 @@ fun PreferencesPane(
                 Chip(stringResource(R.string.theme_light), prefs.uiAppearance == "light") { update(prefs.copy(uiAppearance = "light")) }
             }
             FieldLabel(stringResource(R.string.pref_new_split_position))
-            OptionDropdown(listOf("left" to stringResource(R.string.split_position_left),
-                "right" to stringResource(R.string.split_position_right),
-                "top" to stringResource(R.string.split_position_top),
-                "bottom" to stringResource(R.string.split_position_bottom)), prefs.newSplitPosition) {
+            OptionDropdown(listOf("left" to stringResource(R.string.split_position_first),
+                "right" to stringResource(R.string.split_position_second)),
+                if (prefs.newSplitFirst) "left" else "right") {
                 update(prefs.copy(newSplitPosition = it))
             }
             FieldLabel(stringResource(R.string.pref_corners))

@@ -15,10 +15,22 @@ class LastPresentationV2Test {
     private fun roundTrip(value:LastPresentation) {
         assertEquals(value,LastPresentationCodec.parse(LastPresentationCodec.encode(value)))
     }
+    @Test fun legacyDirectionIsIgnoredWithoutLosingPaneOrderRatioOrFocus() {
+        val value = LastPresentation.Native(listOf(ColdNativeSlot.Note(Pane.PRIMARY, note, view),
+            ColdNativeSlot.Shared(Pane.SECONDARY, Pane.PRIMARY)), ColdNativeLayout(Pane.SECONDARY, .35f, reversed = true))
+        val json = org.json.JSONObject(LastPresentationCodec.encode(value).decodeToString())
+        val layout = json.getJSONObject("layout")
+        assertFalse(layout.has("sideBySide"))
+        for (direction in listOf(true, false)) {
+            layout.put("sideBySide", direction)
+            assertEquals(value, LastPresentationCodec.parse(json.toString().toByteArray()))
+        }
+    }
+
     @Test fun nativeNoteSharedAndCanvasHaveExplicitTypedRoundTrips() {
         roundTrip(LastPresentation.Native(listOf(ColdNativeSlot.Note(Pane.SECONDARY,note,view)),ColdNativeLayout(Pane.SECONDARY)))
         roundTrip(LastPresentation.Native(listOf(ColdNativeSlot.Note(Pane.PRIMARY,note,view),
-            ColdNativeSlot.Shared(Pane.SECONDARY,Pane.PRIMARY,view.copy(fitWidth=false))),ColdNativeLayout(Pane.SECONDARY,.4f,false,true)))
+            ColdNativeSlot.Shared(Pane.SECONDARY,Pane.PRIMARY,view.copy(fitWidth=false))),ColdNativeLayout(Pane.SECONDARY,.4f,true)))
         roundTrip(LastPresentation.Native(listOf(ColdNativeSlot.Canvas(Pane.PRIMARY,canvas,ColdCanvasView(10.0,30.0,.5))),ColdNativeLayout(Pane.PRIMARY)))
     }
     @Test fun mutableSlotInputsCannotChangeAnAlreadyCapturedDescription() {

@@ -74,7 +74,7 @@ class PreparedNativeSplitOpenHostTest {
             val tokens=listOf(f.editor.penInputOwnerToken,secondary.penInputOwnerToken)
             var guards=0
             val cap=requireNotNull(f.editor.prepareNativePairOpen(NativeSplitSource(f.targetUri),NativeSplitSource(f.sourceUri),
-                NativeSplitOpenLayout(.31f,true,false,Pane.SECONDARY,
+                NativeSplitOpenLayout(.31f,false,Pane.SECONDARY,
                     secondary.readingPosition().copy(zoom=1.4,x=13.0,y=23.0),f.editor.readingPosition().copy(zoom=1.8,x=31.0,y=41.0)),
                 guardOwners={owners,_->guards++;assertTrue(owners.isEmpty());emptySet()}))
             try {
@@ -114,7 +114,7 @@ class PreparedNativeSplitOpenHostTest {
             val previous=f.editor.state.document
             assertSame(previous,peer.state.document);assertTrue(f.editor.noteOpen && peer.noteOpen)
             val cap=requireNotNull(f.editor.prepareNativePairOpen(NativeSplitSource(f.targetUri),NativeSplitSource(f.targetUri),
-                NativeSplitOpenLayout(.34f,false,true,Pane.SECONDARY,
+                NativeSplitOpenLayout(.34f,true,Pane.SECONDARY,
                     f.editor.readingPosition().copy(zoom=1.2,x=13.0,y=29.0),
                     peer.readingPosition().copy(zoom=1.6,x=47.0,y=61.0)),
                 guardOwners={owners,current->assertEquals(listOf(f.editor),owners);assertTrue(current());emptySet()}))
@@ -126,7 +126,7 @@ class PreparedNativeSplitOpenHostTest {
                 assertSame(f.editor.state.document,peer.state.document);assertSame(f.editor,peer.documentOwner)
                 assertEquals(f.targetUri,f.editor.currentUri);assertEquals(f.targetUri,peer.currentUri)
                 assertEquals(Pane.SECONDARY,cap.focusedPane);assertEquals(Pane.SECONDARY,f.editor.focusedPane)
-                assertEquals(.34f,f.editor.splitRatio,0f);assertEquals(false,f.editor.splitSideBySide);assertTrue(f.editor.splitReversed)
+                assertEquals(.34f,f.editor.splitRatio,0f);assertTrue(f.editor.splitReversed)
                 val first=f.editor.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore
                 val second=peer.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore
                 assertEquals(1.2,first.zoom,0.0);assertEquals(13.0,first.scrollX,0.0);assertEquals(29.0,first.scrollY,0.0)
@@ -144,7 +144,7 @@ class PreparedNativeSplitOpenHostTest {
             val model=owner.state.document;val ownerToken=owner.penInputOwnerToken;val peerToken=f.editor.penInputOwnerToken
             add(owner,160.0)
             val cap=requireNotNull(f.editor.prepareNativePairOpen(NativeSplitSource(f.targetUri),NativeSplitSource(f.targetUri),
-                NativeSplitOpenLayout(.27f,false,true,Pane.SECONDARY,
+                NativeSplitOpenLayout(.27f,true,Pane.SECONDARY,
                     owner.readingPosition().copy(zoom=1.3,x=12.0,y=22.0),f.editor.readingPosition().copy(zoom=1.6,x=32.0,y=42.0))))
             try {
                 assertSame(owner,cap.first);assertSame(f.editor,cap.second);assertTrue(cap.commit())
@@ -252,7 +252,7 @@ class PreparedNativeSplitOpenHostTest {
                 val histories=listOf(f.editor.history,peer.history)
                 val tokens=listOf(f.editor.penInputOwnerToken,peer.penInputOwnerToken)
                 val pair = requireNotNull(f.editor.prepareNativePairOpen(NativeSplitSource(f.sourceUri), NativeSplitSource(f.targetUri),
-                    NativeSplitOpenLayout(.29f, false, true, Pane.SECONDARY,
+                    NativeSplitOpenLayout(.29f, true, Pane.SECONDARY,
                         Editor.ReadingPosition(1.25,17.0,27.0,com.xnotes.canvas.ViewOverrides()),
                         Editor.ReadingPosition(1.75,47.0,57.0,com.xnotes.canvas.ViewOverrides()))))
                 try { assertTrue(pair.commit()) } finally { pair.close() }
@@ -269,7 +269,7 @@ class PreparedNativeSplitOpenHostTest {
                 assertEquals(1.75,saved.getDouble("zoom"),0.0)
                 assertEquals(47.0,saved.getDouble("x"),0.0);assertEquals(57.0,saved.getDouble("y"),0.0)
                 assertEquals(.29,saved.getDouble("ratio"),.000001)
-                assertFalse(saved.getBoolean("sideBySide"));assertTrue(saved.getBoolean("reversed"))
+                assertFalse(saved.has("sideBySide"));assertTrue(saved.getBoolean("reversed"))
                 assertEquals(Pane.SECONDARY.name,saved.getString("focused"))
                 assertEquals(1.25,(f.editor.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore).zoom,0.0)
                 assertEquals(57.0,(peer.state.pendingInitialView as com.xnotes.canvas.InitialView.Restore).scrollY,0.0)

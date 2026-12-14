@@ -1243,10 +1243,9 @@ private fun EditorScreen(
             return
         }
         if (com.xnotes.core.util.DocumentKind.CANVAS in kinds) { openPairOneByOne(firstUri, secondUri); return }
-        val layout=com.xnotes.ui.NativeSplitOpenLayout(sideBySide=editor.splitSideBySide)
         openNativeSplit {valid,guard->
             editor.prepareNativePairOpen(com.xnotes.ui.NativeSplitSource(firstUri,names[0]),
-                com.xnotes.ui.NativeSplitSource(secondUri,names[1]),layout=layout,stillCurrent=valid,guardOwners=guard)
+                com.xnotes.ui.NativeSplitSource(secondUri,names[1]),stillCurrent=valid,guardOwners=guard)
         }
     }
 
@@ -2097,8 +2096,8 @@ internal fun SplitHost(editor: Editor, actions: PaneActions, homes: Set<com.xnot
     }
     if (!primaryVisible && !secondVisible) return
 
-    val sideBySide = editor.splitSideBySide ?: (LocalConfiguration.current.orientation ==
-        android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+    val sideBySide = LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val ratio = editor.splitRatio.coerceIn(MIN_PANE_RATIO, 1f - MIN_PANE_RATIO)
     val reversed=editor.splitReversed
     fun inputIdle()=editor.openPanes.none {it.stylusInContact}
@@ -2228,10 +2227,6 @@ private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, clo
         )
     }
     val idle = { app.openPanes.none { it.stylusInContact } }
-    val toggleDirection: (() -> Unit)? = if (app.inSplit) ({
-        val automatic = editor.view.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        if (idle()) app.splitSideBySide = !(app.splitSideBySide ?: automatic)
-    }) else null
     val split: (() -> Unit)? = if (!app.inSplit) ({ actions.onSplitDocument(editor) }) else null
     val swapSides: (() -> Unit)? = if (app.inSplit) ({ if (idle()) { app.splitReversed = !app.splitReversed; app.tabs.sync() } }) else null
     val exitSplit: (() -> Unit)? = if (closable) ({ actions.onExitSplit(editor) }) else null
@@ -2246,7 +2241,6 @@ private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, clo
             onInsertImage = { actions.onInsertCanvasImage(editor, null) },
             onExitSplit = exitSplit,
             onSplitDocument = split,
-            onToggleSplitDirection = toggleDirection,
             onSwapSides = swapSides,
             onInsertAudio = { actions.onInsertAudio(editor) },
             onRecordAudio = { actions.onRecordAudio(editor) },
@@ -2263,7 +2257,6 @@ private fun EditorToolbar(editor: Editor, app: Editor, actions: PaneActions, clo
             onAddStickers = actions.onAddStickers,
             onExitSplit = exitSplit,
             onSplitDocument = split,
-            onToggleSplitDirection = toggleDirection,
             onSwapSides = swapSides,
             onImportTemplate = actions.onImportTemplate,
             onInsertAudio = { actions.onInsertAudio(editor) },

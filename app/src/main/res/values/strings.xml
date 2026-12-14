@@ -1256,10 +1256,8 @@
     <string name="toolbar_size_regular">Regular</string>
     <string name="toolbar_size_comfortable">Comfortable</string>
     <string name="pref_new_split_position">New split home position</string>
-    <string name="split_position_left">Left</string>
-    <string name="split_position_right">Right</string>
-    <string name="split_position_top">Top</string>
-    <string name="split_position_bottom">Bottom</string>
+    <string name="split_position_first">Left or top</string>
+    <string name="split_position_second">Right or bottom</string>
     <string name="legacy_map_unsupported">Old mind maps and map splits are no longer supported.</string>
     <string name="map_title">Mind map</string>
     <string name="map_no_documents">No mind maps</string>

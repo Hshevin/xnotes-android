@@ -122,18 +122,21 @@ internal fun EditorToolbar(
     val sections = layout.sections.map { s -> s.visibleEntries.mapNotNull { e -> e.item.takeIf { it.shownFor(editor) } } }.filter { it.isNotEmpty() }
     BarLine(
         hug = AppPreferences.toolbarLook.floating,
+        leading = {
+            GlideIcon(ToolbarButton.BACK, "back", palette, onClick = back)
+            if (backToMap != null) GlidePiece("back-to-map", ghost = { BackToMapPill(null, palette, titleStyle) {} }) {
+                BackToMapPill(editor, palette, titleStyle, backToMap)
+            }
+            if (filename.isNotEmpty() && !bar.vertical) GlidePiece("title") {
+                BasicText(
+                    filename, Modifier.widthIn(max = ToolbarSize.maxFilename).padding(end = Space.s8),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
+                )
+            }
+            LeadingSeparator(palette)
+        },
         trailing = trailing,
     ) {
-        GlideIcon(ToolbarButton.BACK, "back", palette, onClick = back)
-        if (backToMap != null) GlidePiece("back-to-map", ghost = { BackToMapPill(null, palette, titleStyle) {} }) {
-            BackToMapPill(editor, palette, titleStyle, backToMap)
-        }
-        if (filename.isNotEmpty() && !bar.vertical) GlidePiece("title") {
-            BasicText(
-                filename, Modifier.widthIn(max = ToolbarSize.maxFilename).padding(end = Space.s12),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle,
-            )
-        }
         if (!editor.readOnly || editor.session.note != null) PanelActions(editor, palette)
         if (editor.readOnly) {
             if (!bar.vertical) BasicText(
@@ -209,6 +212,15 @@ internal fun ToolbarSeparator(palette: ToolbarPalette) {
     Box(
         (if (bar.vertical) Modifier.padding(vertical = Space.s4).height(MenuSize.hairline).width(bar.rule)
         else Modifier.padding(horizontal = Space.s4).width(MenuSize.hairline).height(bar.rule)).background(palette.border),
+    )
+}
+
+@Composable
+private fun LeadingSeparator(palette: ToolbarPalette) {
+    val bar = LocalBar.current
+    Box(
+        (if (bar.vertical) Modifier.padding(top = Space.s4).height(MenuSize.hairline).width(bar.rule)
+        else Modifier.padding(start = Space.s4).width(MenuSize.hairline).height(bar.rule)).background(palette.border),
     )
 }
 

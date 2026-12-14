@@ -46,7 +46,6 @@ fun InfiniteToolbar(
     onInsertImage: () -> Unit = {},
     onExitSplit: (() -> Unit)? = null,
     onSplitDocument: (() -> Unit)? = null,
-    onToggleSplitDirection: (() -> Unit)? = null,
     onSwapSides: (() -> Unit)? = null,
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
@@ -84,7 +83,11 @@ fun InfiniteToolbar(
     // opens it, so the five colours are both the ink and the way to change it.
     var switcherIndex by remember { mutableStateOf<Int?>(null) }
 
-    ToolbarFrame(trailing = { SplitControls(onSplitDocument, onToggleSplitDirection, onSwapSides, onExitSplit) }) {
+    val title = if (editor.document.displayName == null && editor.document.path == null) stringResource(R.string.untitled) else editor.title
+    ToolbarFrame(
+        leading = { ToolbarLeading(title, onOpenBackstage) { renaming = true } },
+        trailing = { SplitControls(onSplitDocument, onSwapSides, onExitSplit) },
+    ) {
         val sections = editor.toolbarLayout.visibleSections
         sections.forEachIndexed { index, section ->
             if (index > 0) GlidePiece("sep-$index") { Separator() }
@@ -93,10 +96,6 @@ fun InfiniteToolbar(
                 GlideSlot(item) { when (item) {
                     ToolbarItem.RULER -> ToolbarIcon(XnotesIcons.ruler, stringResource(R.string.tool_ruler), active = editor.rulerVisible) { editor.toggleRuler() }
                     ToolbarItem.AI -> ToolbarIcon(XnotesIcons.ai, stringResource(R.string.ai_label), active = aiActive, onClick = onToggleAi)
-                    ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
-                    ToolbarItem.TITLE -> ToolbarTitle(
-                        if (editor.document.displayName == null && editor.document.path == null) stringResource(R.string.untitled) else editor.title,
-                    ) { renaming = true }
 
                     ToolbarItem.PEN -> PenGroupButton(editor, editor.toolbarTool, editor.penMemory, onSelect = editor::armTool)
 

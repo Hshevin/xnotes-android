@@ -859,7 +859,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         } ?: emptyList() else with(ed.state) {
             listOf(ed.view.width,ed.view.height,viewportW,viewportH,zoom,scrollX,scrollY,rotationDeg,verticalScroll,
                 insetLeft,insetTop,insetRight,insetBottom,didInitialFit,pendingInitialView,
-                ed.splitSideBySide,ed.splitReversed,ed.focusedPane)
+                ed.splitReversed,ed.focusedPane)
         }
         fun current()=input==ed.hostInputRevision && replacement==ed.replacementSequence &&
             noteWrite===ed.noteWriteJob && canvasWrite===ed.canvasWriteJob && sessionWrite===ed.sessionWriteJob &&
@@ -3746,7 +3746,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         if(slots.none {it is ColdNativeSlot.Note || it is ColdNativeSlot.Canvas}) return recorded(NativeCheckpointResult.Superseded)
         if(slots.any {it is ColdNativeSlot.Canvas} && slots.size!=1) return recorded(NativeCheckpointResult.Superseded)
         val focus=focusedPane.takeIf {p->slots.any {it.pane==p}} ?: slots.first().pane
-        val value=LastPresentation.Native(slots,ColdNativeLayout(focus,splitRatio,splitSideBySide,splitReversed))
+        val value=LastPresentation.Native(slots,ColdNativeLayout(focus,splitRatio,splitReversed))
         fun proof()=current() && proofs.all {it.current()} && slots.filterIsInstance<ColdNativeSlot.Shared>().all {shared->
             val borrower=if(shared.pane==Pane.PRIMARY) this else secondary
             val owner=if(shared.ownerPane==Pane.PRIMARY) this else secondary
@@ -3779,7 +3779,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             editor(slot.pane).prepareColdSlot(slot.hint, slot.reopenFromFile, null, slot.view)
         override fun attachShared(slot:ColdNativeSlot.Shared)=editor(slot.pane).adoptColdSharedView(editor(slot.ownerPane),slot.view)
         override fun applyLayout(layout:ColdNativeLayout) {
-            splitRatio=layout.ratio;splitSideBySide=layout.sideBySide;splitReversed=layout.reversed
+            splitRatio=layout.ratio;splitReversed=layout.reversed
             focusedPane=layout.focusedPane
             for(ed in listOfNotNull(this@Editor,secondary)) ed.presentationChanged()
         }
@@ -4829,7 +4829,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                     else if(retained.size==1 && previous in changed) retained.single().inheritPenInput(snapshot)
                     layout.firstPosition?.let(firstTarget::restoreReadingPosition)
                     layout.secondPosition?.let(secondTarget::restoreReadingPosition)
-                    splitRatio=layout.ratio.coerceIn(.18f,.82f);splitSideBySide=layout.sideBySide
+                    splitRatio=layout.ratio.coerceIn(.18f,.82f)
                     splitReversed=layout.reversed xor (firstTarget.pane!=Pane.PRIMARY);focusedPane=focus.pane
                     true
                 }
@@ -10481,7 +10481,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private var sharedOwner: Editor? = null
     val documentOwner: Editor get() = sharedOwner ?: this
     val isSharedView: Boolean get() = sharedOwner != null || sharedPeer() != null
-    var splitSideBySide by mutableStateOf<Boolean?>(null)
     var splitReversed by mutableStateOf(false)
 
     data class ReadingPosition(val zoom: Double, val x: Double, val y: Double, val overrides: com.xnotes.canvas.ViewOverrides)
@@ -10570,7 +10569,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val json = org.json.JSONObject().put("format", "xnotes-split").put("version", 2).put("secondOpen", second?.noteOpen == true)
             .put("primaryOpen", noteOpen).put("ratio", splitRatio.toDouble())
             .put("focused", focusedPane.name).put("reversed", splitReversed)
-        splitSideBySide?.let { json.put("sideBySide", it) }
         if (second?.noteOpen == true) {
             val primaryPosition=readingPositionForPersistence();val secondPosition=second.readingPositionForPersistence()
             json.put("shared", isSharedView)
@@ -10630,9 +10628,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     fun startFreshSplit(current: Pane) {
-        val position = preferences.newSplitPosition
-        splitSideBySide = position == "left" || position == "right"
-        val currentFirst = position == "right" || position == "bottom"
+        val currentFirst = !preferences.newSplitFirst
         splitReversed = (current == Pane.PRIMARY) != currentFirst
         splitRatio = 0.5f
     }
@@ -10759,7 +10755,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         if (splitIncludesCanvas(json)) return
         splitReversed = json.optBoolean("reversed")
         splitRatio = json.optDouble("ratio", 0.5).toFloat().coerceIn(0.18f, 0.82f)
-        splitSideBySide = if (json.has("sideBySide")) json.optBoolean("sideBySide") else null
         if (json.optBoolean("primaryOpen") && json.optString("primaryId").isNotBlank() && json.optString("primaryId") != visibleDocumentId) {
             missingDocument=MissingDocument(json.optString("primaryId"),json.optString("primaryPath"),json,"primary")
             noteOpen=true

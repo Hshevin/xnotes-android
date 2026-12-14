@@ -199,7 +199,7 @@ internal class IosPreferencesState(defaults: NSUserDefaults = NSUserDefaults.sta
         val HOME_STARTS = listOf("top", "last", "shelves")
 
         private val IPAD_ITEMS = ToolbarItem.entries.toSet() - setOf(
-            ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR, ToolbarItem.SEARCH, ToolbarItem.LAYERS,
+            ToolbarItem.SIDEBAR, ToolbarItem.SEARCH, ToolbarItem.LAYERS,
         )
         val NOTE_BAR: Set<ToolbarItem> = ToolbarLayout.NOTE_ITEMS intersect IPAD_ITEMS
         val CANVAS_BAR: Set<ToolbarItem> = (ToolbarLayout.CANVAS_ITEMS intersect IPAD_ITEMS) - ToolbarItem.TEXT_BOX

@@ -1,8 +1,6 @@
 package com.xnotes.core.tools
 
 enum class ToolbarItem(val id: String) {
-    HOME("home"),
-    TITLE("title"),
     SIDEBAR("sidebar"),
     LAYERS("layers"),
     PEN("pen"),
@@ -132,7 +130,6 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
         private val OWN_SECTION = setOf(ToolbarItem.SEARCH)
 
         val CANVAS_ITEMS: Set<ToolbarItem> = setOf(
-            ToolbarItem.HOME, ToolbarItem.TITLE,
             ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MAP, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.RULER, ToolbarItem.SCREENSHOT,
@@ -142,7 +139,6 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
         val NOTE_ITEMS: Set<ToolbarItem> = ToolbarItem.entries.toSet() - setOf(ToolbarItem.LAYERS, ToolbarItem.MAP)
 
         val DEFAULT: ToolbarLayout = of(
-            listOf(ToolbarItem.HOME, ToolbarItem.TITLE),
             listOf(ToolbarItem.SIDEBAR),
             listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
             listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT, ToolbarItem.AI),
@@ -154,7 +150,6 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
         )
 
         val CANVAS_DEFAULT: ToolbarLayout = of(
-            listOf(ToolbarItem.HOME, ToolbarItem.TITLE),
             listOf(ToolbarItem.LAYERS),
             listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
             listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.SCREENSHOT, ToolbarItem.AI),
@@ -165,7 +160,6 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
         )
 
         val CANVAS_DEFAULT_BEFORE: ToolbarLayout = of(
-            listOf(ToolbarItem.HOME, ToolbarItem.TITLE),
             listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
             listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MAP, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.RULER, ToolbarItem.SCREENSHOT, ToolbarItem.AI),

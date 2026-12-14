@@ -107,10 +107,10 @@ internal class ColdPresentationCoordinator(
         val nativeIdentity=editor.captureNativePresentationIdentity()
         val nativeVersion=editor.presentationVersion
         val secondVersion=editor.secondary?.presentationVersion
-        val nativeLayout=listOf(editor.splitRatio,editor.splitSideBySide,editor.splitReversed,editor.focusedPane)
+        val nativeLayout=listOf(editor.splitRatio,editor.splitReversed,editor.focusedPane)
         fun current()=hostCurrent() && publication===epoch && frameProvider()==frame &&
             editor.presentationVersion==nativeVersion && editor.secondary?.presentationVersion==secondVersion &&
-            listOf(editor.splitRatio,editor.splitSideBySide,editor.splitReversed,editor.focusedPane)==nativeLayout &&
+            listOf(editor.splitRatio,editor.splitReversed,editor.focusedPane)==nativeLayout &&
             editor.matchesNativePresentationIdentity(nativeIdentity)
         for (pane in listOfNotNull(editor, editor.secondary)) {
             if ((frame.parked || pane.pane in frame.homePanes || !pane.noteOpen) && !pane.pauseParkedSession(::current)) return false

@@ -25,7 +25,9 @@ class SettingsTest {
 
     @Test fun newSplitPositionRoundTripsAndFallsBack() {
         for (position in listOf("left", "right", "top", "bottom")) {
-            assertEquals(position, Preferences.fromJson(Preferences(newSplitPosition = position).toJson()).newSplitPosition)
+            val prefs = Preferences.fromJson(Preferences(newSplitPosition = position).toJson())
+            assertEquals(position, prefs.newSplitPosition)
+            assertEquals(position == "left" || position == "top", prefs.newSplitFirst)
         }
         assertEquals("right", Preferences.fromJson(JSONObject()).newSplitPosition)
         assertEquals("right", Preferences.fromJson(JSONObject().put("new_split_position", "invalid")).newSplitPosition)

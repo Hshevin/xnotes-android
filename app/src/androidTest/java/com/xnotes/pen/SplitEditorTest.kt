@@ -168,7 +168,6 @@ class SplitEditorTest {
                         a.startFreshSplit(current)
                         val first = if (a.splitReversed) Pane.SECONDARY else Pane.PRIMARY
                         assertEquals(position == "right" || position == "bottom", first == current)
-                        assertEquals(position == "left" || position == "right", a.splitSideBySide)
                         assertEquals(0.5f, a.splitRatio, 0.001f)
                     }
                 }

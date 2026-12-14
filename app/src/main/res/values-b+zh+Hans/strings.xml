@@ -995,10 +995,8 @@
     <string name="pref_show_extensions">显示文件扩展名（.xnote、.xcanvas）</string>
     <string name="pref_dates">日期</string>
     <string name="pref_new_split_position">新分屏首页的位置</string>
-    <string name="split_position_left">左边</string>
-    <string name="split_position_right">右边</string>
-    <string name="split_position_top">上方</string>
-    <string name="split_position_bottom">下方</string>
+    <string name="split_position_first">左侧或上方</string>
+    <string name="split_position_second">右侧或下方</string>
 
     <!-- Page templates and customization -->
     <string name="caption_template">模板</string>
@@ -1207,7 +1205,7 @@
     <string name="tab_separate">拆开分屏</string>
     <string name="tab_open_beside">分屏打开</string>
     <string name="tab_show_in_folder">在文件夹中显示</string>
-    <string name="tab_swap_sides">左右互换</string>
+    <string name="tab_swap_sides">互换窗格</string>
     <string name="tab_show_here">在这边显示</string>
     <string name="tab_current">%1$s，当前标签页</string>
     <string name="tab_other_pane">%1$s，在另一侧分屏</string>

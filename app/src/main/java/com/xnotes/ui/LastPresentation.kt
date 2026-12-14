@@ -4,7 +4,7 @@ import com.xnotes.core.model.NativeRestoreHint
 internal data class ColdNativeView(val position:Editor.ReadingPosition,val fitWidth:Boolean,val zoomLocked:Boolean?=null)
 internal data class ColdCanvasView(val centerX:Double,val centerY:Double,val zoom:Double)
 internal data class ColdNativeLayout(val focusedPane:Pane,val ratio:Float=.5f,
-                                    val sideBySide:Boolean?=null,val reversed:Boolean=false)
+                                    val reversed:Boolean=false)
 internal sealed interface ColdNativeSlot {
     val pane:Pane
     data class Note(override val pane:Pane,val hint:NativeRestoreHint,val view:ColdNativeView?=null,val reopenFromFile:Boolean=false):ColdNativeSlot

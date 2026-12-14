@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="split_current_document">选择文件分屏</string>
-    <string name="split_change_direction">切换分屏方向</string>
     <string name="split_choose_document">选择本侧要打开的文件</string>
     <string name="split_current_location">当前文档的另一位置</string>
     <string name="split_picker_hint">选择当前工作文件夹中的 PDF 笔记、普通笔记或画布。</string>

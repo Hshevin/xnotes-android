@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="split_current_document">Choose a document to split</string>
-    <string name="split_change_direction">Switch split direction</string>
     <string name="split_choose_document">Choose a document for this pane</string>
     <string name="split_current_location">Another location in the current document</string>
     <string name="split_picker_hint">Choose an imported PDF note, a note or a canvas from this workspace.</string>

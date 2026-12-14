@@ -105,13 +105,19 @@ internal fun Modifier.barSurface(look: ToolbarLook, palette: ToolbarPalette): Mo
     }
 }
 
-/** One line of tools along the bar: [content] centres while it fits and scrolls once it overflows, while [trailing] stays pinned at the end. */
+/** One line of tools along the bar: [content] centres while it fits and scrolls once it overflows, while [leading] and [trailing] stay pinned at the ends. */
 @Composable
-internal fun BarLine(hug: Boolean, trailing: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
+internal fun BarLine(
+    hug: Boolean,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     val bar = LocalBar.current
     val scroll = rememberScrollState()
     if (bar.vertical) Box(Modifier.width(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxHeight())) {
         Column(Modifier.then(if (hug) Modifier else Modifier.fillMaxHeight()), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (leading != null) Column(Modifier.padding(top = Space.s4), horizontalAlignment = Alignment.CenterHorizontally) { leading() }
             Column(
                 Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().verticalScroll(scroll, overscrollEffect = null).padding(vertical = Space.s4),
                 verticalArrangement = Arrangement.Center,
@@ -122,6 +128,7 @@ internal fun BarLine(hug: Boolean, trailing: (@Composable () -> Unit)? = null, c
         BarGlideLeaving()
     } else Box(Modifier.height(bar.thickness).then(if (hug) Modifier else Modifier.fillMaxWidth())) {
         Row(Modifier.then(if (hug) Modifier else Modifier.fillMaxWidth()), verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) Row(Modifier.padding(start = Space.s4), verticalAlignment = Alignment.CenterVertically) { leading() }
             Row(
                 Modifier.weight(1f, fill = !hug).barGlideViewport().clipToBounds().horizontalScroll(scroll, overscrollEffect = null).padding(horizontal = Space.s4),
                 horizontalArrangement = Arrangement.Center,

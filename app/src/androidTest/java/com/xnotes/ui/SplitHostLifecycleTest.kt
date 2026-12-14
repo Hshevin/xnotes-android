@@ -1,5 +1,7 @@
 package com.xnotes.ui
 
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -32,6 +34,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class SplitHostLifecycleTest {
+    private val landscape = mutableStateOf(true)
     @Test fun singleCanvasWindowStylusUsesCurrentContentCoordinates() = withWorkspace { host, workspace ->
         val editor = host.onMain { workspace.editor(canvas = true) }
         val homes = mutableStateOf(emptySet<Pane>())
@@ -55,7 +58,7 @@ class SplitHostLifecycleTest {
     }
 
     @Test fun windowStylusRoutesToNoteAndPdfAfterUnequalSplitsAndExchanges() = withWorkspace { host, workspace ->
-        val editor = host.onMain { workspace.editor().also { it.splitSideBySide = true } }
+        val editor = host.onMain { workspace.editor() }
         val second = host.onMain { workspace.second(editor, pdf = true) }
         val homes = mutableStateOf(emptySet<Pane>())
         val look = mutableStateOf(ToolbarLook())
@@ -74,7 +77,7 @@ class SplitHostLifecycleTest {
         host.onMain { assertTrue(screenX(editor.view) > screenX(second.view)) }
         windowStroke(host, editor, second, editor)
         windowStroke(host, editor, editor, second)
-        host.change { editor.splitSideBySide = false; editor.splitRatio = .62f; editor.splitReversed = false }
+        host.change { landscape.value = false; editor.splitRatio = .62f; editor.splitReversed = false }
         windowStroke(host, editor, second, editor)
         windowStroke(host, editor, editor, second)
         host.change { editor.splitReversed = true }
@@ -115,7 +118,7 @@ class SplitHostLifecycleTest {
     }
 
     @Test fun pagedEmptySplitResizesWithoutRemountingTheOpenDocument() = withWorkspace { host, workspace ->
-        val editor = host.onMain { workspace.editor().also { it.splitSideBySide = true; it.pad.frontBuffering = false } }
+        val editor = host.onMain { workspace.editor().also { it.pad.frontBuffering = false } }
         val homes = mutableStateOf(emptySet<Pane>())
         val look = mutableStateOf(ToolbarLook())
         val counter = host.onMain { AttachmentCounter(editor.surfaces) }
@@ -125,7 +128,7 @@ class SplitHostLifecycleTest {
         val pad = host.onMain { editor.pad }
         host.change { workspace.emptySecond(editor); homes.value = setOf(Pane.SECONDARY) }
         for (direction in listOf(true, false)) for (ratio in listOf(.18f, .5f, .82f)) {
-            host.change { editor.splitSideBySide = direction; editor.splitRatio = ratio }
+            host.change { landscape.value = direction; editor.splitRatio = ratio }
             assertPagedRetained(host, editor, parent, counter, pad)
         }
         host.change { homes.value = emptySet(); editor.abandonSecondary() }
@@ -134,7 +137,7 @@ class SplitHostLifecycleTest {
 
     @Test fun exchangingAndClosingEitherPagedPaneRetainsTheSurvivingLogicalHost() {
         for (closePrimary in listOf(false, true)) withWorkspace { host, workspace ->
-            val editor = host.onMain { workspace.editor().also { it.splitSideBySide = true } }
+            val editor = host.onMain { workspace.editor() }
             val second = host.onMain { workspace.second(editor, pdf = true) }
             val homes = mutableStateOf(emptySet<Pane>())
             val look = mutableStateOf(ToolbarLook())
@@ -291,7 +294,10 @@ class SplitHostLifecycleTest {
                      look: androidx.compose.runtime.MutableState<ToolbarLook>,
                      shown: androidx.compose.runtime.State<Boolean>? = null) = host.setContent {
         XnotesTheme(editor.palette, editor.cornerStyle) {
-            CompositionLocalProvider(LocalToolbarLook provides look.value) {
+            val config = Configuration(LocalConfiguration.current).apply {
+                orientation = if (landscape.value) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+            }
+            CompositionLocalProvider(LocalConfiguration provides config, LocalToolbarLook provides look.value) {
                 if (shown?.value != false) SplitHost(editor, noActions(), homes.value, onDocumentFocus = {}) { Box(Modifier.fillMaxSize()) }
             }
         }
@@ -395,7 +401,7 @@ class SplitHostLifecycleTest {
         }
         try {
             injectWindowStylus(plan.screenStart, plan.screenEnd, rawButtons)
-            host.await("stroke in ${target.pane}, sideBySide=${workspace.splitSideBySide}, reversed=${workspace.splitReversed}, prior=${plan.before}, input=$received") { items(target).size > plan.before }
+            host.await("stroke in ${target.pane}, sideBySide=${landscape.value}, reversed=${workspace.splitReversed}, prior=${plan.before}, input=$received") { items(target).size > plan.before }
             host.onMain {
                 assertSame("pen input must focus its logical pane", target, workspace.active)
                 assertEquals(plan.before + 1, items(target).size)

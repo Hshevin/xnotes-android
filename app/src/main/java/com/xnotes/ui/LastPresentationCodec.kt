@@ -81,7 +81,6 @@ internal object LastPresentationCodec {
                 }
                 val layout=JSONObject().put("focusedPane",value.layout.focusedPane.name).put("ratio",value.layout.ratio.toDouble())
                     .put("reversed",value.layout.reversed)
-                value.layout.sideBySide?.let {layout.put("sideBySide",it)}
                 root.put("state","native").put("slots",slots).put("layout",layout)
             }
         }
@@ -129,8 +128,9 @@ internal object LastPresentationCodec {
             }
         }
         val layout=obj(root,"layout");keys(layout,setOf("focusedPane","ratio","sideBySide","reversed"))
+        optional(layout,"sideBySide") { boolean(layout,it) } // Validate legacy markers, then follow the current orientation.
         return LastPresentation.Native(slots,ColdNativeLayout(Pane.valueOf(string(layout,"focusedPane")),
-            bounded(layout,"ratio","0.18","0.82").toFloat(),optional(layout,"sideBySide") {boolean(layout,it)},boolean(layout,"reversed")))
+            bounded(layout,"ratio","0.18","0.82").toFloat(),boolean(layout,"reversed")))
     }
     private fun readView(json:MarkerObject):ViewOverrides {
         keys(json,viewKeys)

@@ -80,8 +80,6 @@ val MarkupMode.labelRes: Int
 @get:StringRes
 val ToolbarItem.labelRes: Int
     get() = when (this) {
-        ToolbarItem.HOME -> R.string.toolbar_home
-        ToolbarItem.TITLE -> R.string.toolbar_title
         ToolbarItem.SIDEBAR -> R.string.toolbar_sidebar
         ToolbarItem.PEN -> R.string.toolbar_pens
         ToolbarItem.HIGHLIGHTER -> R.string.tool_highlighter

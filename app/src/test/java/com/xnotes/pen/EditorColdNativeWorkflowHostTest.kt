@@ -111,7 +111,7 @@ class EditorColdNativeWorkflowHostTest {
             val value=LastPresentation.Native(listOf(
                 ColdNativeSlot.Note(Pane.PRIMARY,NativeRestoreHint(first.identity.documentId,null,DocumentKind.NOTE)),
                 ColdNativeSlot.Note(Pane.SECONDARY,NativeRestoreHint(UUID.randomUUID().toString(),null,DocumentKind.NOTE))),
-                ColdNativeLayout(Pane.SECONDARY,.35f,true,true))
+                ColdNativeLayout(Pane.SECONDARY,.35f,true))
             assertNull(f.editor.prepareColdNativePresentation(value) {true})
             assertFalse(f.editor.noteOpen);assertFalse(second.noteOpen)
         }

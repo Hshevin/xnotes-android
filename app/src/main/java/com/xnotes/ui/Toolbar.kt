@@ -85,7 +85,6 @@ fun Toolbar(
     onAddStickers: () -> Unit,
     onExitSplit: (() -> Unit)? = null,
     onSplitDocument: (() -> Unit)? = null,
-    onToggleSplitDirection: (() -> Unit)? = null,
     onSwapSides: (() -> Unit)? = null,
     onImportTemplate: () -> Unit = {},
     onInsertAudio: () -> Unit = {},
@@ -111,7 +110,11 @@ fun Toolbar(
     var configForTool by remember(editor) { mutableStateOf<Tool?>(null) }
     var switcherIndex by remember(editor) { mutableStateOf<Int?>(null) }
     var renaming by remember(editor) { mutableStateOf(false) }
-    ToolbarFrame(trailing = { SplitControls(onSplitDocument, onToggleSplitDirection, onSwapSides, onExitSplit) }) {
+    val title = if (editor.state.document.displayName == null && editor.state.document.path == null) stringResource(R.string.untitled) else editor.title
+    ToolbarFrame(
+        leading = { ToolbarLeading(title, onOpenBackstage) { renaming = true } },
+        trailing = { SplitControls(onSplitDocument, onSwapSides, onExitSplit) },
+    ) {
         // The bar is driven by the user-customisable layout; separators sit between non-empty
         // sections, and each item dispatches to its renderer (see ToolbarItemView).
         editor.toolbarLayout.visibleSections.forEachIndexed { si, section ->
@@ -125,8 +128,6 @@ fun Toolbar(
                     setConfigForTool = { configForTool = it },
                     switcherIndex = switcherIndex,
                     setSwitcherIndex = { switcherIndex = it },
-                    onRename = { renaming = true },
-                    onOpenBackstage = onOpenBackstage,
                     onInsertImage = onInsertImage,
                     onAddStickers = onAddStickers,
                     onInsertAudio = onInsertAudio,
@@ -163,8 +164,6 @@ private fun ToolbarItemView(
     setConfigForTool: (Tool?) -> Unit,
     switcherIndex: Int?,
     setSwitcherIndex: (Int?) -> Unit,
-    onRename: () -> Unit,
-    onOpenBackstage: () -> Unit,
     onInsertImage: () -> Unit,
     onAddStickers: () -> Unit,
     onInsertAudio: () -> Unit,
@@ -176,12 +175,6 @@ private fun ToolbarItemView(
     when (item) {
         // Canvas-only items; paged layers are the side panel's tab.
         ToolbarItem.LAYERS, ToolbarItem.MAP -> DisabledToolbarItem(item)
-        ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
-        // A name has no room down a side rail, and the tab strip already names the file when it shows.
-        ToolbarItem.TITLE -> ToolbarTitle(
-            if (editor.state.document.displayName == null && editor.state.document.path == null) stringResource(R.string.untitled) else editor.title,
-            onRename,
-        )
         ToolbarItem.SIDEBAR ->
             ToolbarIcon(XnotesIcons.sidebar, stringResource(R.string.side_panel), active = editor.sidebarVisible, shortcut = Keys.SIDEBAR) { editor.toggleSidebar() }
 
@@ -414,15 +407,13 @@ internal val LocalTabStripShown = androidx.compose.runtime.compositionLocalOf { 
 @Composable
 internal fun SplitControls(
     onSplitDocument: (() -> Unit)?,
-    onToggleSplitDirection: (() -> Unit)?,
     onSwapSides: (() -> Unit)?,
     onExitSplit: (() -> Unit)?,
 ) {
     onSplitDocument?.let { ToolbarIcon(XnotesIcons.split, stringResource(R.string.split_current_document), onClick = it) }
-    onToggleSplitDirection?.let { ToolbarIcon(XnotesIcons.split, stringResource(R.string.split_change_direction), onClick = it) }
     onSwapSides?.let { ToolbarIcon(XnotesIcons.swapSides, stringResource(R.string.tab_swap_sides), onClick = it) }
     onExitSplit?.let { ExitSplitButton(it) }
-    if (onSplitDocument != null || onToggleSplitDirection != null || onSwapSides != null || onExitSplit != null) BarEndGap()
+    if (onSplitDocument != null || onSwapSides != null || onExitSplit != null) BarEndGap()
 }
 
 @Composable
@@ -451,6 +442,19 @@ internal fun Swatch(
             .background(color)
             .clickable(onClick = onClick),
     )
+}
+
+@Composable
+internal fun ToolbarLeading(
+    title: String,
+    onOpenBackstage: () -> Unit,
+    onRename: () -> Unit,
+) {
+    BarEndGap()
+    ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home), onClick = onOpenBackstage)
+    // A name has no room down a side rail, and the tab strip already names the file when it shows.
+    ToolbarTitle(title, onRename)
+    Box(Modifier.padding(if (LocalBar.current.vertical) PaddingValues(top = Space.s4) else PaddingValues(start = Space.s4))) { Rule() }
 }
 
 @Composable
