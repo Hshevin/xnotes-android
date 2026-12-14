@@ -22,7 +22,7 @@
     <string name="storage_msg_note_not_writable">Can’t write to this note</string>
     <string name="storage_msg_legacy_note_read_only">The old note is read-only and was not changed. Save an editable copy and try again</string>
     <string name="storage_msg_file_read_only_upgrade">The file is read-only and can’t be upgraded. Save an editable copy</string>
-    <string name="storage_msg_split_missing_document_id">This older split file doesn’t record which document it holds. Find the document manually</string>
+    <string name="storage_msg_missing_restore_id">The recovery record is missing the document ID. Find the document manually</string>
     <string name="storage_msg_search_limit_reached">Checked 5000 items without finding it. Narrow the authorized folder or find the document manually</string>
     <string name="storage_msg_duplicate_documents_found">Found several copies of the same document. Choose the original manually, or make the copy a separate document</string>
     <string name="storage_msg_invalid_note_path">Invalid note location</string>

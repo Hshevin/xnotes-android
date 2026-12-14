@@ -82,17 +82,60 @@ class PdfExportTest {
         obj(2, "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>")
         val font = "/Resources << /Font << /F1 5 0 R >> >>"
         obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 220 140] /CropBox [10 20 210 120] /Rotate 90 $font /Contents 6 0 R /Annots [10 0 R] >>")
-        obj(4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 80] $font /Contents 7 0 R /Annots [8 0 R] >>")
+        obj(4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 80] $font /Contents 7 0 R /Annots [8 0 R 11 0 R 12 0 R] >>")
         obj(5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
         stream(6, "", "1 0 0 rg 10 20 80 45 re f 0 g BT /F1 12 Tf 50 80 Td (Rotated) Tj ET".encodeToByteArray())
         stream(7, "", "0 0 1 rg 0 50 45 30 re f 0 g BT /F1 12 Tf 30 30 Td (Original) Tj ET".encodeToByteArray())
         for (id in listOf(8, 10)) obj(id, "<< /Type /Annot /Subtype /Square /Rect [70 45 90 55] /F 4 /AP << /N 9 0 R >> >>")
         stream(9, "/Type /XObject /Subtype /Form /BBox [0 0 20 10] /Resources << >>\n",
             "0 1 0 rg 0 0 20 10 re f".encodeToByteArray())
-        val xref = table(11)
-        put("trailer\n<< /Size 11 /Root 1 0 R >>\n")
+        obj(11, "<< /Type /Annot /Subtype /Link /Rect [10 50 40 60] /Dest [3 0 R /Fit] /Border [0 0 0] >>")
+        obj(12, "<< /Type /Annot /Subtype /Link /Rect [60 10 110 20] /A << /S /URI /URI (https://example.org/source) >> /Border [0 0 0] >>")
+        val xref = table(13)
+        put("trailer\n<< /Size 13 /Root 1 0 R >>\n")
         end(xref)
         out.toByteArray()
+    }
+
+    @Test fun linksFollowExportOrderAndDoNotJumpToAnOmittedPage() {
+        val source = root / "Links.pdf"
+        fs.write(source) { write(originalPdf()) }
+        assertIs<LiteOpen.Opened>(store.importPdf(docs, "Links", source)).session.use {
+            val doc = it.note!!
+            val page = doc.pages[1]
+            val scale = doc.dpi / 72.0
+            page.rooms = listOf(Room(25 * scale, 12 * scale))
+            page.height += 12 * scale
+            assertTrue(PdfExport.exportPages(doc, listOf(1, 0), out, { _, _ -> }, { false }))
+            readPdf().use { pdf ->
+                val links = pdf.pageLinks(0)
+                val jumps = links.filter { l -> l.destPage == 1 }.sortedBy { l -> l.top }
+                assertEquals(2, jumps.size, links.toString())
+                assertEquals(20f, jumps.first().top, 0.1f)
+                assertEquals(25f, jumps.first().bottom, 0.1f)
+                assertEquals(37f, jumps.last().top, 0.1f)
+                assertEquals(42f, jumps.last().bottom, 0.1f)
+                val web = links.single { l -> l.uri == "https://example.org/source" }
+                assertEquals(60f, web.left, 0.1f)
+                assertEquals(72f, web.top, 0.1f)
+            }
+            fs.delete(out)
+            assertTrue(PdfExport.exportPages(doc, listOf(1), out, { _, _ -> }, { false }))
+            readPdf().use { pdf -> assertEquals("https://example.org/source", pdf.pageLinks(0).single().uri) }
+        }
+    }
+
+    @Test fun richTextAndTextBoxLinksAreClickable() {
+        session().use {
+            val doc = it.note!!
+            val linked = Run("Read more", com.xnotes.core.text.CharStyle.DEFAULT.copy(link = "https://example.org/article"))
+            doc.flow.paragraphs += Paragraph(mutableListOf(linked))
+            doc.pages.first().items += TextItem(Pt(10.0, 200.0), width = 500.0, text = "https://example.org/box", measurer = CgTextMeasurer)
+            assertTrue(PdfExport.export(it, out))
+        }
+        readPdf().use { pdf ->
+            assertEquals(setOf("https://example.org/article", "https://example.org/box"), pdf.pageLinks(0).map { it.uri }.toSet())
+        }
     }
 
     @Test fun importedPagesKeepVectorTextCropRotationAndMarkupAfterReordering() {
@@ -145,6 +188,11 @@ class PdfExportTest {
         }
         readPdf().use { pdf ->
             pdf.checkSize(1, 100.0, 140.0)
+            val web = pdf.pageLinks(1).single { it.uri != null }
+            assertEquals(30f, web.left, 0.1f)
+            assertEquals(80f, web.top, 0.1f)
+            assertEquals(40f, web.right, 0.1f)
+            assertEquals(130f, web.bottom, 0.1f)
             val actual = pdf.render(1, 100, 140)
             val original = assertNotNull(Pdfium.open(bytes)).use { it.render(1, 120, 80) }
             for ((x, y) in listOf(15 to 15, 115 to 75, 80 to 30)) {
@@ -200,6 +248,24 @@ class PdfExportTest {
         check(20, Rgba(200, 200, 100))
         check(50, Rgba(228, 100, 100))
         check(72, Rgba(200, 200, 200))
+    }
+
+    @Test fun canvasExportsShapeAndBoxLinksInVisibleBounds() {
+        session(LiteKind.CANVAS).use {
+            val doc = it.canvas!!
+            val shape = ShapeItem(ShapeKind.RECTANGLE, Pt(-500.0, -400.0), Pt(-100.0, -300.0), Rgba(0, 0, 0))
+            shape.label = ShapeLabel("https://example.org/label",
+                TextStyle(Rgba(0, 0, 0), 12.0, TextItem.DEFAULT_FACE), CgTextMeasurer)
+            doc.add(shape)
+            doc.add(TextItem(Pt(-500.0, -200.0), width = 400.0, text = "https://example.org/box", measurer = CgTextMeasurer))
+            assertTrue(PdfExport.export(it, out))
+        }
+        readPdf().use { pdf ->
+            val links = pdf.pageLinks(0)
+            assertEquals(setOf("https://example.org/label", "https://example.org/box"), links.map { it.uri }.toSet())
+            val (width, height) = pdf.pageSize(0)
+            assertTrue(links.all { it.left >= 0 && it.top >= 0 && it.right <= width + 0.1 && it.bottom <= height + 0.1 })
+        }
     }
 
     @Test fun canvasFitsVisibleDrawingAtNegativeCoordinatesOnOnePage() {

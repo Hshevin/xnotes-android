@@ -237,7 +237,7 @@ class PreparedNativeSplitOpenHostTest {
         assertArrayEquals(sourceBytes,f.source.readBytes());assertArrayEquals(targetBytes,f.target.readBytes())
         assertEquals(0,f.writes.get());assertEquals(0,f.deletes.get())
     }
-    @Test fun publicSplitFileOpenKeepsBothRetainedFormalToolsAndTheFocusedOwnersHold()=runParkingScenario {f->
+    @Test fun openingPairKeepsBothRetainedFormalToolsAndTheFocusedOwnersHold()=runParkingScenario {f->
         val peer=openParkingPanes(f)
         val sourceBytes=f.source.readBytes();val targetBytes=f.target.readBytes()
         withContext(Dispatchers.Main) {
@@ -251,13 +251,12 @@ class PreparedNativeSplitOpenHostTest {
                 val models=listOf(f.editor.state.document,peer.state.document)
                 val histories=listOf(f.editor.history,peer.history)
                 val tokens=listOf(f.editor.penInputOwnerToken,peer.penInputOwnerToken)
-                val file=File(File(f.context.filesDir,"splits").apply {mkdirs()},"retained.xsplit")
-                file.writeText(JSONObject().put("format","xnotes-split").put("version",2)
-                    .put("primaryPath",f.sourceUri).put("secondPath",f.targetUri).put("focused",Pane.SECONDARY.name)
-                    .put("ratio",.29).put("sideBySide",false).put("reversed",true)
-                    .put("primaryZoom",1.25).put("primaryX",17.0).put("primaryY",27.0)
-                    .put("zoom",1.75).put("x",47.0).put("y",57.0).toString())
-                assertTrue(f.editor.openSplitFile(android.net.Uri.fromFile(file).toString()))
+                val pair = requireNotNull(f.editor.prepareNativePairOpen(NativeSplitSource(f.sourceUri), NativeSplitSource(f.targetUri),
+                    NativeSplitOpenLayout(.29f, false, true, Pane.SECONDARY,
+                        Editor.ReadingPosition(1.25,17.0,27.0,com.xnotes.canvas.ViewOverrides()),
+                        Editor.ReadingPosition(1.75,47.0,57.0,com.xnotes.canvas.ViewOverrides()))))
+                try { assertTrue(pair.commit()) } finally { pair.close() }
+                f.editor.persistNativeSplitPresentation()
                 assertSame(models[0],f.editor.state.document);assertSame(models[1],peer.state.document)
                 assertSame(histories[0],f.editor.history);assertSame(histories[1],peer.history)
                 assertSame(tokens[0],f.editor.penInputOwnerToken);assertSame(tokens[1],peer.penInputOwnerToken)
@@ -287,10 +286,8 @@ class PreparedNativeSplitOpenHostTest {
             withContext(Dispatchers.Main) {
                 f.editor.openAsync(f.sourceUri,"old.xnote");val model=f.editor.state.document;var guards=0
                 if(saved) {
-                    val file=File(File(f.context.filesDir,"splits").apply {mkdirs()},"broken.xsplit")
-                    file.writeText(JSONObject().put("format","xnotes-split").put("version",2)
-                        .put("primaryPath",f.targetUri).put("secondPath",DocumentsContract.buildDocumentUri(f.authority,"missing").toString()).toString())
-                    assertFalse(f.editor.openSplitFile(android.net.Uri.fromFile(file).toString()))
+                    val missing = DocumentsContract.buildDocumentUri(f.authority,"missing").toString()
+                    assertNull(f.editor.prepareNativePairOpen(NativeSplitSource(f.targetUri), NativeSplitSource(missing)))
                 } else assertNull(f.editor.prepareNativePairOpen(NativeSplitSource(f.targetUri),NativeSplitSource(retry(f)),guardOwners={_,_->guards++;emptySet()}))
                 assertEquals(if(saved) 0 else 1,guards);assertSame(model,f.editor.state.document);assertTrue(f.editor.noteOpen);assertNull(f.editor.missingDocument)
                 assertFalse(f.editor.secondary?.noteOpen==true)

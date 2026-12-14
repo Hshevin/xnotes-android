@@ -13,7 +13,7 @@ import kotlinx.datetime.minus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
-enum class EntryKind { FOLDER, NOTE, PDF, CANVAS, MIND_MAP, SPLIT }
+enum class EntryKind { FOLDER, NOTE, PDF, CANVAS, MIND_MAP }
 
 enum class Hue { BLACK, WHITE, GREY, RED, ORANGE, YELLOW, GREEN, TEAL, BLUE, PURPLE, PINK }
 

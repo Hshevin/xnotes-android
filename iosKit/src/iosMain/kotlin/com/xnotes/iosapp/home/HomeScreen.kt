@@ -240,7 +240,7 @@ private fun Files(state: HomeState, listing: Listing, dark: Boolean, columns: In
             EmptyPane(
                 text(
                     when (state.kindFilter) {
-                        null, EntryKind.SPLIT -> "nothing_to_show"
+                        null -> "nothing_to_show"
                         EntryKind.PDF -> "no_pdf_notes_here"
                         EntryKind.FOLDER -> "kind_no_folders"
                         EntryKind.NOTE -> "kind_no_notes"

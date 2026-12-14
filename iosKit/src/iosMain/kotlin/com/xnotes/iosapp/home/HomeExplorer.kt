@@ -135,7 +135,6 @@ internal fun kindIcon(k: EntryKind): ImageVector = when (k) {
     EntryKind.NOTE, EntryKind.MIND_MAP -> XnotesIcons.file
     EntryKind.PDF -> XnotesIcons.pdf
     EntryKind.CANVAS -> XnotesIcons.canvas
-    EntryKind.SPLIT -> XnotesIcons.split
 }
 
 internal fun kindLabel(k: EntryKind): String = text(when (k) {
@@ -144,7 +143,6 @@ internal fun kindLabel(k: EntryKind): String = text(when (k) {
     EntryKind.PDF -> "kind_pdf_note"
     EntryKind.CANVAS -> "kind_canvas"
     EntryKind.MIND_MAP -> "map_title"
-    EntryKind.SPLIT -> "split_workspace"
 })
 
 internal fun sortLabel(k: ExplorerSortKey): String = text(when (k) {

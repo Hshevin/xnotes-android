@@ -5,8 +5,6 @@ enum class DocumentKind(val extension: String) {
 
     CANVAS("xcanvas"),
 
-    SPLIT("xsplit"),
-
     MIND_MAP("xmap"),
 
     PDF("pdf"),

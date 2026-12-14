@@ -28,7 +28,7 @@ enum class StorageMsg(val zh: String) {
     NOTE_NOT_WRITABLE("无法写入这份笔记"),
     LEGACY_NOTE_READ_ONLY("旧笔记是只读的，原文件没有改动。请另存一份可编辑的副本后重试"),
     FILE_READ_ONLY_UPGRADE("文件是只读的，无法升级。请另存一份可编辑的副本"),
-    SPLIT_MISSING_DOCUMENT_ID("这个旧分屏文件没有记下文档标识，请手动找到文档"),
+    MISSING_RESTORE_ID("恢复记录缺少文档标识，请手动找到文档"),
     SEARCH_LIMIT_REACHED("已查找 5000 个项目仍未找到。请缩小授权的文件夹范围，或手动找到文档"),
     DUPLICATE_DOCUMENTS_FOUND("找到同一份文档的多个副本。请手动选出原件，或把副本设为独立文档"),
     INVALID_NOTE_PATH("笔记路径无效"),

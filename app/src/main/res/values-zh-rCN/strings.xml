@@ -998,7 +998,6 @@
     <string name="split_position_right">右边</string>
     <string name="split_position_top">上方</string>
     <string name="split_position_bottom">下方</string>
-    <string name="split_delete_confirm">删除这个分屏文件？其中的文档会保留。</string>
 
     <!-- Page templates and customization -->
     <string name="caption_template">模板</string>

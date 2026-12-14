@@ -52,7 +52,8 @@ class WindowWorkspaceTest {
 
     private var movedTo: Path? = null
     private fun CoroutineScope.workspace(name: String = "test", worker: SaveWorker = SaveWorker.Inline) =
-        WindowWorkspace(name, this, prefs, library, defaults, docs, leases, worker, { movedTo }) {}
+        WindowWorkspace(name, this, prefs, library, defaults, docs, leases, worker, { movedTo },
+            preload = TabPreloader(this, library) { 16L shl 20 }) {}
 
     private fun exercise(test: suspend CoroutineScope.() -> Unit) = runBlocking {
         window = workspace()
@@ -68,6 +69,80 @@ class WindowWorkspaceTest {
         window.open(window.focused, path)
         finish()
         assertEquals(path, window.focused.path)
+    }
+
+    @Test fun onlyTwoHiddenTabsArePreparedAndHandedOffOnce() = exercise {
+        val files = listOf(file("First"), file("Second", LiteKind.CANVAS), file("Third"), file("Fourth"))
+        val refs = files.map { path ->
+            open(path)
+            window.focused.file!!
+        }
+        finish()
+        val cache = window.preload
+        assertNull(cache.take(refs.first()))
+        assertNull(cache.take(refs.last()))
+        assertNotNull(cache.take(refs[1])).use { cached ->
+            assertNotNull(cached.opened.session.canvas)
+            assertNull(cache.take(refs[1]))
+        }
+        val paths = fs.list(root / "Private").filter { it.name.startsWith("assets-") }
+        window.changeTabs(window.tabs.strip.select(window.tabs.keyOf(files[2])!!))
+        finish()
+        val session = window.focused.editor!!.session
+        assertEquals(files[2], session.path)
+        assertTrue(session.pageAssets in paths, "Switching must adopt the independent decode, not open a third copy")
+        assertNull(cache.take(refs[2]))
+    }
+
+    @Test fun stalePreloadCannotHideANewerSaveOrReplaceADifferentDocument() = exercise {
+        val a = file("A")
+        val b = file("B")
+        open(a)
+        open(b)
+        finish()
+        assertIs<LiteOpen.Opened>(library.open(a)).session.use {
+            it.note!!.pages.first().width = 742.0
+            it.markEdited()
+            assertEquals(LiteSave.Saved, it.save())
+        }
+        fun selectA() = window.changeTabs(window.tabs.strip.select(window.tabs.keyOf(a)!!))
+        selectA()
+        finish()
+        assertEquals(742.0, window.focused.editor!!.session.note!!.pages.first().width)
+        open(b)
+        finish()
+        fs.atomicMove(a, root / "Original")
+        assertEquals(a, file("A"))
+        selectA()
+        finish()
+        assertEquals(b, window.focused.path)
+    }
+
+    @Test fun closingMovingDisablingAndMemoryWarningsReleasePreloadedTabs() = exercise {
+        val a = file("A")
+        val b = file("B")
+        open(a)
+        val first = window.focused.file!!
+        open(b)
+        finish()
+        platform.Foundation.NSNotificationCenter.defaultCenter.postNotificationName(
+            platform.UIKit.UIApplicationDidReceiveMemoryWarningNotification, null)
+        assertNull(window.preload.take(first))
+        window.syncTabs()
+        finish()
+        window.closeTabs(listOf(window.tabs.keyOf(a)!!))
+        assertNull(window.preload.take(first))
+        open(a)
+        open(b)
+        finish()
+        leases.followMove(a, docs / "Moved.xnote")
+        assertNull(window.preload.take(first))
+        open(a)
+        open(b)
+        prefs.updateTabs(false)
+        window.syncTabs()
+        finish()
+        assertNull(window.preload.take(first))
     }
 
     @Test fun renamingABackgroundTabKeepsBothViewsHistoryAndTheWritingLease() = exercise {
