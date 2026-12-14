@@ -3,6 +3,7 @@
 package com.xnotes.platform.ios
 
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.infinite.CanvasRaster
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.pal.FillRule
@@ -40,8 +41,7 @@ object CgImageCodec : ImageCodec {
 
 internal fun decodeImage(image: ImageData, width: Double, height: Double): CGImageRef? {
     if (image.width <= 0 || image.height <= 0) return null
-    val scale = min(width / image.width, height / image.height).coerceAtMost(1.0)
-    val edge = ceil(max(image.width, image.height) * scale).toInt().coerceIn(1, MAX_EDGE)
+    val edge = ceil(CanvasRaster.sourceEdge(image, width, height)).toInt().coerceIn(1, MAX_EDGE)
     val url = checkNotNull(CFBridgingRetain(NSURL.fileURLWithPath(image.file.toString())))
     val source = try { CGImageSourceCreateWithURL(url.reinterpret(), null) } finally { CFRelease(url) } ?: return null
     try {

@@ -20,6 +20,8 @@ import platform.Foundation.NSSelectorFromString
 import platform.QuartzCore.*
 import platform.UIKit.*
 import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -37,9 +39,7 @@ internal class CanvasView(
     private val paper get() = doc.background.paperColor ?: if (dark) black else white
     private val paneTouches = PaneTouches(editor).also { it.observe(this) }
     private val night get() = NightInk.enabled(dark, paper)
-    private var lastNight = NightInk.enabled(dark, doc.background.paperColor ?: if (dark) black else white)
-    private var meshedAudioLook = AudioLook.current
-    private val cache = mutableMapOf<CanvasItem, List<MetalPart>>()
+    private val cache = CanvasRenderCache(ink)
     private val mapSession = CanvasMapSession(editor, doc, { night }) { cache.remove(it) }
     private val geometry = object : InfiniteDocument.Listener {
         override fun onItemChanged(item: CanvasItem) { cache.remove(item) }
@@ -171,16 +171,6 @@ internal class CanvasView(
     }
 
     private fun refreshItems() {
-        val currentNight = night
-        if (currentNight != lastNight) {
-            lastNight = currentNight
-            cache.clear()
-        }
-        val look = AudioLook.current
-        if (look != meshedAudioLook) {
-            meshedAudioLook = look
-            cache.keys.removeAll { it is AudioItem }
-        }
         items = doc.layers.stacked(doc.items + mapSession.parts); setNeedsLayout()
     }
     fun configure(finger: Boolean) {
@@ -331,16 +321,17 @@ internal class CanvasView(
             if (AppPreferences.minimap) editor.visibleCanvas = area
             val parts = mutableListOf<MetalPart>()
             grid(area)?.let(parts::add)
-            val visible = items.filter { it.paintBounds().intersects(area) }
-            cache.keys.retainAll(visible.toSet())
+            val visible = items.filter { it.paintBounds().intersects(area) && doc.layers.visible(it) }
+            val prepared = cache.prepare(visible, view.zoom, night, mapSession.meshes)
+            val live = wet.filter(doc.layers::visible)
             val stack = when {
-                wet.isEmpty() -> visible
-                editor.writingIntoMapNode -> doc.layers.stacked(visible + wet)
-                else -> doc.layers.stacked(visible.filterNot { it is MapPart } + wet + visible.filterIsInstance<MapPart>())
+                live.isEmpty() -> visible
+                editor.writingIntoMapNode -> doc.layers.stacked(visible + live)
+                else -> doc.layers.stacked(visible.filterNot { it is MapPart } + live + visible.filterIsInstance<MapPart>())
             }
             val fade = editor.audio.fade
-            for (item in stack) if (doc.layers.visible(item)) {
-                val baked = if (item in wet) prepare(item, bake = false) else cache.getOrPut(item) { prepare(item, bake = true) }
+            for (item in stack) {
+                val baked = if (item in live) cache.live(item, view.zoom, night) else prepared[item] ?: continue
                 val origin = (item as? MapPart)?.origin ?: Pt.ZERO
                 val alpha = if (fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA.toFloat() else 1f
                 if (origin != Pt.ZERO || alpha != 1f) {
@@ -354,27 +345,10 @@ internal class CanvasView(
                 parts.add(MetalMesh(chromePart.mesh, chromePart.color, false))
             }
             ink.present(metal, paper, viewport, parts)
-        } catch (_: Exception) { fail() }
-    }
-
-    private fun prepare(item: CanvasItem, bake: Boolean): List<MetalPart> {
-        val parts = mapSession.meshes[item] ?: ItemMesher.mesh(item)?.parts
-        if (parts != null && (item as? Labelled)?.label == null && parts.all { it.pass == InkPass.OPAQUE }) {
-            return parts.map { part ->
-                if (bake) ink.bake(part.mesh, part.color, night) else MetalMesh(part.mesh, part.color, night)
+            if (cache.needsFrame) dispatch_async(dispatch_get_main_queue()) {
+                if (editor.invalidate === invalidateItems && cache.needsFrame && window != null) setNeedsLayout()
             }
-        }
-        val box = item.paintBounds().outset(1.0)
-        val scale = minOf(maxOf(view.zoom, 1.0), 2048.0 / maxOf(box.w, box.h))
-        val surface = CgSurfaceFactory.create(ceil(box.w * scale).toInt(), ceil(box.h * scale).toInt())
-        return try {
-            surface.fill(Rgba(0, 0, 0, 0))
-            val renderer = surface.renderer(nightInk = night)
-            renderer.scale(surface.width / box.w, surface.height / box.h); renderer.translate(-box.x, -box.y)
-            item.paint(renderer)
-            val local = (item as? MapPart)?.localBounds?.outset(1.0) ?: box
-            listOf(ink.picture(surface, local))
-        } finally { surface.recycle() }
+        } catch (_: Exception) { fail() }
     }
 
     private fun grid(area: Rect): MetalMesh? {

@@ -57,10 +57,11 @@ private fun minimapImage(editor: InkEditor, paper: Rgba): MapImage? {
                     (frame.h * scale).roundToInt().coerceAtLeast(1))
                 try {
                     surface.fill(paper)
-                    val renderer = surface.renderer(nightInk = night)
-                    renderer.scale(scale, scale)
-                    renderer.translate(-frame.x, -frame.y)
-                    for (item in items) { ensureActive(); item.paint(renderer) }
+                    surface.withRenderer(night) { renderer ->
+                        renderer.scale(scale, scale)
+                        renderer.translate(-frame.x, -frame.y)
+                        for (item in items) { ensureActive(); item.paint(renderer) }
+                    }
                     MapImage(frame, surface.image().bitmap())
                 } finally { surface.recycle() }
             }

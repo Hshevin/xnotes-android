@@ -86,16 +86,17 @@ internal object HomeThumbs {
                     try {
                         surface.fill(paper)
                         if (bounds != null && bounds.w > 0 && bounds.h > 0) {
-                            val renderer = surface.renderer(nightInk = night)
-                            val pad = EDGE * 0.06
-                            val scale = minOf((EDGE - 2 * pad) / bounds.w, (CANVAS_H - 2 * pad) / bounds.h)
-                            renderer.translate(
-                                ((EDGE - bounds.w * scale) / 2).roundToInt().toDouble(),
-                                ((CANVAS_H - bounds.h * scale) / 2).roundToInt().toDouble(),
-                            )
-                            renderer.scale(scale, scale)
-                            renderer.translate(-bounds.x, -bounds.y)
-                            items.forEach { it.paint(renderer) }
+                            surface.withRenderer(night) { renderer ->
+                                val pad = EDGE * 0.06
+                                val scale = minOf((EDGE - 2 * pad) / bounds.w, (CANVAS_H - 2 * pad) / bounds.h)
+                                renderer.translate(
+                                    ((EDGE - bounds.w * scale) / 2).roundToInt().toDouble(),
+                                    ((CANVAS_H - bounds.h * scale) / 2).roundToInt().toDouble(),
+                                )
+                                renderer.scale(scale, scale)
+                                renderer.translate(-bounds.x, -bounds.y)
+                                items.forEach { it.paint(renderer) }
+                            }
                         }
                         DocPreview(surface.image().bitmap(), 0, false)
                     } finally { surface.recycle() }

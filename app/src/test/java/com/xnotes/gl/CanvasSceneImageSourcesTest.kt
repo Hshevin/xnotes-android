@@ -2,6 +2,7 @@ package com.xnotes.gl
 
 import android.os.SharedMemory
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.infinite.LiftTransform
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
 import org.junit.Assert.*
@@ -15,6 +16,37 @@ import java.nio.ByteBuffer
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class CanvasSceneImageSourcesTest {
+    @Test
+    @Config(shadows = [CanvasHaloInvalidationTest.Gles::class])
+    fun oneViewportUsesOnlyTheLargestVisibleCopyIncludingDraggedImages() = withScene { f ->
+        f.scene.onContextCreated(1)
+        val source = source("shared")
+        val small = item(source, 0.0)
+        val large = ImageItem(source, Rect(100.0, 0.0, 190.0, 100.0))
+        val hidden = ImageItem(source("hidden"), Rect(0.0, 0.0, 300.0, 300.0)).also { it.layerId = "hidden" }
+        val distant = item(source("distant"), 10000.0)
+        f.scene.decodeOn = { f.work.add(it) }
+        f.scene.batch {
+            listOf(small, large, hidden, distant).forEach(f::put)
+            f.scene.setHiddenLayers(setOf("hidden"))
+        }
+        val frame = FrameState.EMPTY.copy(widthPx = 400, heightPx = 200)
+        f.scene.drawContent(frame)
+        val targets = field<Map<ImageData, Int>>(f.scene, "imageTargets")
+        assertEquals(1, targets.size)
+        assertEquals(256, targets[source])
+        assertEquals(1, f.work.size)
+        f.scene.setLift(listOf(distant), LiftTransform.shift(-9950.0, 0.0))
+        f.scene.drawContent(frame)
+        assertEquals(128, targets[distant.image])
+        assertEquals(2, f.work.size)
+        f.scene.drawContent(frame.copy(scrollX = -20000.0))
+        assertTrue(targets.isEmpty())
+        assertEquals(0, f.textures.pendingCount)
+        f.work.forEach(Runnable::run)
+        assertEquals(0, f.decodeCalls)
+    }
+
     @Test fun geometryUpsertAndRemovingOneSharedMemberRetainThePendingSource() = withScene { f ->
         val source = source("shared")
         val first = item(source, 0.0)

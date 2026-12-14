@@ -552,25 +552,26 @@ private object StrokePreviewRender {
         val surface = CgSurfaceFactory.create(w, h)
         try {
             surface.fill(paper)
-            val r = surface.renderer(nightInk = NightInk.enabled(dark, paper))
-            val natural = if (config.scale && zoom.isFinite() && zoom > 0.0) zoom else 1.0
-            val width = config.baseWidth.coerceAtLeast(0.1)
-            val s = min(max(natural, FAINTEST / width), FIT * h / width)
-            r.scale(s, s)
-            val cw = w / s
-            val ch = h / s
-            val dp = density / s
-            val straight = tool == Tool.HIGHLIGHTER && config.straightLine
-            if (tool == Tool.HIGHLIGHTER) paintWords(r, cw, ch, dp, paper)
-            val stroke = Stroke(
-                tool,
-                config.copy(scale = true),
-                samples(tool, config.baseWidth, cw, ch, dp, straight).toMutableList(),
-                speedScale = 1.0 / dp,
-                straight = straight,
-                smoothScale = PagedStrokeCapture.smoothScaleFor(s),
-            )
-            stroke.paint(r)
+            surface.withRenderer(NightInk.enabled(dark, paper)) { r ->
+                val natural = if (config.scale && zoom.isFinite() && zoom > 0.0) zoom else 1.0
+                val width = config.baseWidth.coerceAtLeast(0.1)
+                val s = min(max(natural, FAINTEST / width), FIT * h / width)
+                r.scale(s, s)
+                val cw = w / s
+                val ch = h / s
+                val dp = density / s
+                val straight = tool == Tool.HIGHLIGHTER && config.straightLine
+                if (tool == Tool.HIGHLIGHTER) paintWords(r, cw, ch, dp, paper)
+                val stroke = Stroke(
+                    tool,
+                    config.copy(scale = true),
+                    samples(tool, config.baseWidth, cw, ch, dp, straight).toMutableList(),
+                    speedScale = 1.0 / dp,
+                    straight = straight,
+                    smoothScale = PagedStrokeCapture.smoothScaleFor(s),
+                )
+                stroke.paint(r)
+            }
             return surface.image().bitmap()
         } finally {
             surface.recycle()

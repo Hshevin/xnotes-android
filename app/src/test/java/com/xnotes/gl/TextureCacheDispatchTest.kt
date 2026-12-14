@@ -1,5 +1,6 @@
 package com.xnotes.gl
 
+import android.graphics.Bitmap
 import com.xnotes.core.model.ImageData
 import com.xnotes.platform.ImageDecoder
 import org.junit.After
@@ -19,6 +20,83 @@ import java.util.concurrent.RejectedExecutionException
 @Config(manifest = Config.NONE, sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.LEGACY)
 class TextureCacheDispatchTest {
+    @Test fun rapidPanningDoesNotAccumulateStaleWorkOnABlockedExecutor() {
+        val images = List(200) { ImageData(File("queued-$it"), 512, 512) }
+        val decoded = mutableListOf<ImageData>()
+        val cache = TextureCache { image, _ -> decoded += image; null }
+        val queue = ArrayDeque<Runnable>()
+        try {
+            cache.retainSources(Any(), images)
+            fun frame(pair: List<ImageData>) {
+                val targets = pair.associateWithTo(mutableMapOf()) { 128 }
+                cache.beginFrame(targets)
+                for ((image, edge) in targets) cache.textureFor(image, edge) { queue.addLast(it) }
+            }
+            images.chunked(2).forEach(::frame)
+            assertEquals(2, queue.size)
+            while (queue.isNotEmpty()) queue.removeFirst().run()
+            assertTrue(decoded.isEmpty())
+            frame(images.takeLast(2))
+            while (queue.isNotEmpty()) queue.removeFirst().run()
+            assertEquals(images.takeLast(2), decoded)
+        } finally { cache.release() }
+    }
+
+    @Test
+    @Config(shadows = [CanvasHaloInvalidationTest.Gles::class])
+    fun aNewVisiblePictureEvictsTheOffscreenTextureAndKeepsTheVisibleOne() {
+        val images = List(3) { ImageData(File("page-$it"), 128, 128) }
+        val budget = 2L * 128 * 128 * 4
+        val cache = TextureCache(budget) { _, edge -> Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888) }
+        try {
+            cache.onContextCreated(1)
+            cache.retainSources(Any(), images)
+            fun draw(vararg indices: Int) {
+                val wanted = indices.map { images[it] }.associateWithTo(mutableMapOf()) { 128 }
+                cache.beginFrame(wanted)
+                for ((image, target) in wanted) cache.textureFor(image, target, Runnable::run)
+                cache.beginFrame(wanted)
+                assertTrue(cache.residentBytes <= budget)
+            }
+            draw(0, 1)
+            draw(1)
+            draw(0, 2)
+            for (i in listOf(0, 2)) {
+                assertTrue(cache.textureFor(images[i], 128) { fail("Visible image must not be evicted") } != 0)
+            }
+            assertEquals(0, cache.textureFor(images[1], 128, Runnable::run))
+        } finally { cache.release() }
+    }
+
+    @Test
+    @Config(shadows = [CanvasHaloInvalidationTest.Gles::class])
+    fun twoHundredImagesSettleWithinTheBudgetWithoutRequeueingVisiblePictures() {
+        val budget = 4L * 1024 * 1024
+        val images = List(200) { ImageData(File("source-$it"), 2048, 2048) }
+        val calls = mutableListOf<Int>()
+        val cache = TextureCache(budget) { _, edge ->
+            calls += edge
+            Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888)
+        }
+        val queue = ArrayDeque<Runnable>()
+        try {
+            cache.onContextCreated(1)
+            cache.retainSources(Any(), images)
+            repeat(105) {
+                val wanted = images.associateWithTo(mutableMapOf()) { cache.desiredEdge(it, 1200.0) }
+                cache.beginFrame(wanted)
+                for ((image, edge) in wanted) cache.textureFor(image, edge) { queue.addLast(it) }
+                assertTrue(cache.pendingCount <= 2 && queue.size <= 2)
+                assertTrue(cache.residentBytes <= budget)
+                while (queue.isNotEmpty()) queue.removeFirst().run()
+            }
+            assertEquals(200, calls.size)
+            assertEquals(setOf(64), calls.toSet())
+            assertEquals(200, cache.textureCount)
+            assertEquals(0, cache.pendingCount)
+        } finally { cache.release() }
+    }
+
     @Before fun rejectInvalidImageBytes() {
         ShadowBitmapFactory.setAllowInvalidImageData(false)
     }
@@ -45,7 +123,7 @@ class TextureCacheDispatchTest {
         }
 
         repeat(8) {
-            f.cache.beginFrame()
+            f.cache.beginFrame(mutableMapOf(f.image to 128))
             f.request()
             f.cache.uploadPending()
         }

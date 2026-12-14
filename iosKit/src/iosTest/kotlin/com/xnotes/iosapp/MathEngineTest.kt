@@ -26,9 +26,10 @@ class MathEngineTest {
         val surface = CgSurfaceFactory.create(480, 240)
         return try {
             surface.fill(Rgba(0, 0, 0, 0))
-            val renderer = surface.renderer(night)
-            if (source) renderer.drawTextRun(latex, 10.0, 120.0, FontSpec(size), black)
-            else assertTrue(renderer.drawMath(latex, 10.0, 120.0, size, black, display))
+            surface.withRenderer(night) { renderer ->
+                if (source) renderer.drawTextRun(latex, 10.0, 120.0, FontSpec(size), black)
+                else assertTrue(renderer.drawMath(latex, 10.0, 120.0, size, black, display))
+            }
             surface.premultipliedRgba()
         } finally { surface.recycle() }
     }

@@ -97,6 +97,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     private var wetBounds = Rect(0.0, 0.0, 0.0, 0.0)
     private val records = IdentityHashMap<CanvasItem, Record>()
     private val imageSources = IdentityHashMap<ImageData, Int>()
+    private val imageTargets = IdentityHashMap<ImageData, Int>()
     private var imageBinding: Any = Any()
     private var imageSourcesChanged = false
 
@@ -294,8 +295,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
 
     override fun drawContent(frame: FrameState) {
         drainEdits()
-        textures.beginFrame()
-        textures.uploadPending()
+        imageTargets.clear()
         if (glowTarget.resize(frame.widthPx, frame.heightPx, contextGen)) invalidateHaloLayers()
         val program = ink ?: return
         if (program.contextGen != contextGen) return
@@ -305,6 +305,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             return
         }
 
+        collectVisible(frame)
+        if (imageSources.isNotEmpty()) prepareImages(frame)
         val camChunkX = floor(frame.scrollX / GeometryStore.CHUNK_SIZE)
         val camChunkY = floor(frame.scrollY / GeometryStore.CHUNK_SIZE)
         program.begin(
@@ -322,7 +324,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
-        collectVisible(frame)
         lastVisibleItems = visible.size
         lastDrawCalls = 0
 
@@ -651,6 +652,23 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         flush()
     }
 
+    private fun prepareImages(frame: FrameState) {
+        fun include(image: ImageDrawSnapshot) {
+            val edge = textures.desiredEdge(image.source, image.screenEdge(frame.zoom))
+            imageTargets[image.source] = maxOf(edge, imageTargets[image.source] ?: 0)
+        }
+        for (record in visible) record.image?.let(::include)
+        if (lifted.isNotEmpty()) {
+            val view = viewRect(frame)
+            for (item in lifted) {
+                val record = records[item] ?: continue
+                val image = record.image ?: continue
+                if (!hidden(record) && liftAt.bounds(record.bounds).intersects(view)) include(image)
+            }
+        }
+        textures.beginFrame(imageTargets)
+    }
+
     private fun drawImage(
         image: ImageDrawSnapshot,
         frame: FrameState,
@@ -659,10 +677,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     ) {
         val shader = imageShader ?: return
         val rect = image.rect.translate(lift.dx, lift.dy)
-        // Decode for the size the image actually occupies on screen right now; a slice of it, that much larger.
-        val share = image.part?.let { minOf(it.w, it.h) }?.takeIf { it > 0.0 } ?: 1.0
-        val onScreenEdge = (maxOf(rect.w, rect.h) / share * frame.zoom).toInt().coerceAtLeast(1)
-        val texture = textures.textureFor(image.source, onScreenEdge, decodeOn)
+        val texture = textures.textureFor(image.source, imageTargets.getValue(image.source), decodeOn)
         if (texture == 0) return
         val corners = FloatArray(8)
         // A mirrored picture lays each corner's texels on the opposite corner.

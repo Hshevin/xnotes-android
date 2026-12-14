@@ -302,12 +302,13 @@ internal class ShapeDrawController(
         val surface = CgSurfaceFactory.create(pxW, pxH, scale)
         try {
             surface.fill(Rgba(0, 0, 0, 0))
-            val r = surface.renderer(nightInk = space.night(page))
-            val sx = pxW / rawBox.w
-            val sy = pxH / rawBox.h
-            r.scale(sx, sy)
-            r.translate(-rawBox.x, -rawBox.y)
-            item.paint(r)
+            surface.withRenderer(space.night(page)) { r ->
+                val sx = pxW / rawBox.w
+                val sy = pxH / rawBox.h
+                r.scale(sx, sy)
+                r.translate(-rawBox.x, -rawBox.y)
+                item.paint(r)
+            }
             val cgImg = surface.image().CGImage ?: return
             CGContextSaveGState(context)
             CGContextTranslateCTM(context, screenTopLeft.x, screenTopLeft.y + screenH)
@@ -454,10 +455,11 @@ internal class TapeDrawController(
         val surface = CgSurfaceFactory.create(pxW, pxH, scale)
         try {
             surface.fill(Rgba(0, 0, 0, 0))
-            val r = surface.renderer(nightInk = false)
-            r.scale(pxW / rawBox.w, pxH / rawBox.h)
-            r.translate(-rawBox.x, -rawBox.y)
-            item.paint(r)
+            surface.withRenderer(false) { r ->
+                r.scale(pxW / rawBox.w, pxH / rawBox.h)
+                r.translate(-rawBox.x, -rawBox.y)
+                item.paint(r)
+            }
             val cgImg = surface.image().CGImage ?: return
             CGContextSaveGState(context)
             CGContextTranslateCTM(context, screenTopLeft.x, screenTopLeft.y + screenH)

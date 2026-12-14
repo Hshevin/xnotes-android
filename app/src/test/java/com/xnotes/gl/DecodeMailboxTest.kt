@@ -40,6 +40,43 @@ class DecodeMailboxTest {
         assertEquals(0, f.mailbox.pendingCount)
     }
 
+    @Test fun leavingTheViewportCancelsQueuedRunningAndReadyImagesWithoutForgettingTheSource() {
+        val f = Fixture()
+        val original = f.mailbox.source(f.key)
+        val queued = f.request()
+        f.mailbox.retainTargets(emptyMap())
+        assertFalse(f.mailbox.start(queued))
+        val running = f.request()
+        assertTrue(f.mailbox.start(running))
+        f.mailbox.retainTargets(emptyMap())
+        val next = f.request()
+        val stale = Value()
+        f.mailbox.complete(running, stale)
+        assertEquals(1, stale.releases)
+        assertTrue(f.mailbox.isCurrent(next))
+        val ready = f.complete(next)!!
+        f.mailbox.retainTargets(emptyMap())
+        assertEquals(1, ready.releases)
+        assertNull(f.mailbox.receive())
+        assertSame(original, f.mailbox.source(f.key))
+        assertEquals(0, f.mailbox.pendingCount)
+    }
+
+    @Test fun aSmallerDecodeCanStillDisplayWhileTheViewportNeedsHigherDetail() {
+        val f = Fixture()
+        val low = f.request(128)
+        val picture = f.complete(low)
+        f.mailbox.retainTargets(mapOf(f.key to 256))
+        assertSame(picture, f.mailbox.receive()!!.value)
+        assertTrue(f.mailbox.finish(low, true))
+        val high = f.request(512)
+        val large = f.complete(high)!!
+        f.mailbox.retainTargets(mapOf(f.key to 256))
+        assertEquals(1, large.releases)
+        assertNull(f.mailbox.receive())
+        assertNotNull(f.request(256))
+    }
+
     @Test fun closeRecyclesQueuedValuesAndRejectsLateWorkerResults() {
         val f = Fixture()
         val queued = f.complete(f.request())!!

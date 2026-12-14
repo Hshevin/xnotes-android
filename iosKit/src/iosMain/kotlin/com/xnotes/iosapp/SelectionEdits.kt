@@ -280,11 +280,12 @@ internal class SelectionEdits(private val selection: ItemSelection, private val 
         val surface = CgSurfaceFactory.create(width, height)
         return try {
             surface.fill(Rgba(0, 0, 0, 0))
-            val renderer = surface.renderer()
-            renderer.scale(2.0, 2.0)
-            for ((origin, group) in layers) renderer.withSave {
-                renderer.translate(origin.x - bounds.x, origin.y - bounds.y)
-                group.forEach { it.paint(renderer) }
+            surface.withRenderer { renderer ->
+                renderer.scale(2.0, 2.0)
+                for ((origin, group) in layers) renderer.withSave {
+                    renderer.translate(origin.x - bounds.x, origin.y - bounds.y)
+                    group.forEach { it.paint(renderer) }
+                }
             }
             UIImagePNGRepresentation(surface.image())?.toByteArray()
         } finally { surface.recycle() }

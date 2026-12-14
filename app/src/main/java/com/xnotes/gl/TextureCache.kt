@@ -3,12 +3,14 @@ package com.xnotes.gl
 import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.opengl.GLUtils
+import com.xnotes.core.infinite.CanvasRaster
 import com.xnotes.core.model.ImageData
 import com.xnotes.platform.ImageDecoder
 import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 class TextureCache internal constructor(
-    private val budgetBytes: Long = DEFAULT_BUDGET_BYTES,
+    private val budgetBytes: Long = CanvasRaster.BUDGET_BYTES,
     private val decode: (ImageData, Int) -> Bitmap? = { image, edge ->
         if (ImageDecoder.isVector(image.file.path)) null
         else ImageDecoder.decodeSampledFile(image.file.path, edge, edge)
@@ -32,6 +34,7 @@ class TextureCache internal constructor(
     private var contextGen = -1
     private var sourceBinding: Any? = null
     private var frame = 0L
+    private val scheduled = AtomicInteger()
 
     var residentBytes: Long = 0
         private set
@@ -70,7 +73,7 @@ class TextureCache internal constructor(
         }
     }
 
-    fun uploadPending() {
+    fun uploadPending(visible: Map<ImageData, Int> = emptyMap()) {
         while (true) {
             val next = requests.receive() ?: return
             val request = next.request
@@ -82,10 +85,11 @@ class TextureCache internal constructor(
                 allocated = name
                 val image = request.source.key
                 val existing = entries[image]
-                if (existing != null && existing.decodedFor >= request.target) {
+                if (existing != null && existing.decodedFor >= request.target && visible[image] != request.target) {
                     requests.finish(request, success = true)
                     continue
                 }
+                makeRoom(image, bitmap.width.toLong() * bitmap.height * 4, visible)
                 GLES30.glGenTextures(1, name, 0)
                 check(name[0] != 0) { "Texture allocation returned no name" }
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, name[0])
@@ -121,32 +125,39 @@ class TextureCache internal constructor(
         }
     }
 
-    fun textureFor(image: ImageData, wantedLongEdge: Int, decodeOn: (Runnable) -> Unit): Int {
-        if (requests.source(image) == null) return 0
-        val target = targetSize(wantedLongEdge).coerceAtMost(maxEdge(image))
-        val entry = entries[image]
-        if (entry != null) {
-            entry.lastUsedFrame = frame
-            // Re-decode only on a real step up: re-uploading for every small zoom change would
-            // spend more time decoding than drawing.
-            if (target > entry.decodedFor && entry.decodedFor < maxEdge(image)) request(image, target, decodeOn)
-            return entry.texture
-        }
-        request(image, target, decodeOn)
-        return 0
+    fun desiredEdge(image: ImageData, pixels: Double): Int {
+        val native = maxOf(image.width, image.height, 1)
+        return CanvasRaster.edge(pixels).coerceAtLeast(MIN_EDGE).coerceAtMost(native)
     }
 
-    fun beginFrame() {
+    fun textureFor(image: ImageData, target: Int, decodeOn: (Runnable) -> Unit): Int {
+        if (requests.source(image) == null) return 0
+        val entry = entries[image]
+        entry?.lastUsedFrame = frame
+        // Cancelling a stale request doesn't remove its Runnable from the editor's executor.
+        if (entry?.decodedFor != target && scheduled.get() < MAX_PENDING && requests.pendingCount < MAX_PENDING) {
+            request(image, target, decodeOn)
+        }
+        return entry?.texture ?: 0
+    }
+
+    fun beginFrame(visible: MutableMap<ImageData, Int>) {
         frame++
-        if (residentBytes <= budgetBytes) return
-        // Least recently drawn first: what is off screen goes before what is on it.
-        val ordered = entries.entries.sortedBy { it.value.lastUsedFrame }
-        for ((image, entry) in ordered) {
-            if (residentBytes <= budgetBytes) break
-            if (entry.lastUsedFrame == frame) continue // in this very frame, so still needed
+        CanvasRaster.fit(visible, budgetBytes) { entries[it]?.decodedFor ?: 0 }
+        requests.retainTargets(visible)
+        uploadPending(visible)
+    }
+
+    private fun makeRoom(replacing: ImageData, bytes: Long, visible: Map<ImageData, Int>) {
+        if (residentBytes + bytes <= budgetBytes) return
+        // Keep the previous texture for this source until its replacement has uploaded successfully.
+        val candidates = entries.keys.filter { it !== replacing && entries.getValue(it).decodedFor > (visible[it] ?: 0) }
+            .sortedWith(compareBy({ it in visible }, { entries.getValue(it).lastUsedFrame }))
+        for (image in candidates) {
+            if (residentBytes + bytes <= budgetBytes) break
+            val entry = entries.remove(image) ?: continue
             GLES30.glDeleteTextures(1, intArrayOf(entry.texture), 0)
             residentBytes -= entry.bytes
-            entries.remove(image)
         }
     }
 
@@ -161,37 +172,29 @@ class TextureCache internal constructor(
 
     private fun request(image: ImageData, target: Int, decodeOn: (Runnable) -> Unit) {
         val request = requests.request(image, target) ?: return
+        scheduled.incrementAndGet()
         val work = Runnable {
-            if (!requests.start(request)) return@Runnable
-            val bitmap = try {
-                decode(image, target)
+            try {
+                if (!requests.start(request)) return@Runnable
+                requests.complete(request, decode(image, target))
             } catch (error: Throwable) {
                 requests.complete(request, null)
                 if (error !is Exception) throw error
-                return@Runnable
+            } finally {
+                scheduled.decrementAndGet()
             }
-            requests.complete(request, bitmap)
         }
         try {
             decodeOn(work)
         } catch (error: Throwable) {
-            requests.reject(request)
+            if (requests.reject(request)) scheduled.decrementAndGet()
             if (error !is Exception) throw error
         }
     }
 
-    private fun targetSize(wantedLongEdge: Int): Int {
-        var size = MIN_EDGE
-        while (size < wantedLongEdge && size < MAX_EDGE) size *= 2
-        return size
-    }
-
-    private fun maxEdge(image: ImageData): Int = maxOf(image.width, image.height).coerceAtLeast(1)
-
-    companion object {
-        const val DEFAULT_BUDGET_BYTES = 96L * 1024 * 1024
-
+    private companion object {
+        // The editor decodes serially and requests a frame after each completion.
+        const val MAX_PENDING = 2
         const val MIN_EDGE = 128
-        const val MAX_EDGE = 4096
     }
 }

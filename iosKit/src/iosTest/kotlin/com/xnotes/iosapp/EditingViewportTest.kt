@@ -267,7 +267,8 @@ class EditingViewportTest {
         fun pixels(night: Boolean, color: Rgba, op: (Renderer, Rgba) -> Unit): List<Rgba> {
             val bitmap = CgSurfaceFactory.create(64, 40)
             return try {
-                bitmap.fill(Rgba(0, 0, 0, 0)); op(bitmap.renderer(nightInk = night), color)
+                bitmap.fill(Rgba(0, 0, 0, 0))
+                bitmap.withRenderer(night) { op(it, color) }
                 List(64 * 40) { bitmap.pixel(it % 64, it / 64) }
             } finally { bitmap.recycle() }
         }

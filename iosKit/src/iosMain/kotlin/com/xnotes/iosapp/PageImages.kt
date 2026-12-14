@@ -150,42 +150,44 @@ internal class PageImages(
         try {
             val paper = page.resolvedPageColor(doc, if (dark && page.pdfPage == null) black else white) ?: white
             surface.fill(if (upper == true) Rgba(0, 0, 0, 0) else paper)
-            val raw = surface.renderer()
-            val filter = filterProvider()
-            val night = pageNightInk(dark, paper, page.pdfPage != null, filter)
-            val renderer = raw.pageInk(night)
-            renderer.scale(scale, scale)
-            renderer.translate(-cover.x, -cover.y)
-            val items = if (forExport) page.visibleItems.forExport() else if (upper == null) page.visibleItems else {
-                val topIds = page.layers.entries.dropWhile { it.id != page.layers.activeId }.drop(1).map { it.id }.toSet()
-                page.visibleItems.filter { ((it.layerId ?: DrawingLayers.DEFAULT) in topIds) == upper }
-            }
-            val fade = if (forExport || thumbnail) null else fadeProvider()
-            if (upper == true) {
-                InkFade.paint(items, renderer, fade) { it.paint(renderer) }; return@locked surface.image()
-            }
-            paintPaperStrips(raw, page.paperStrips(doc, paper))
-            drawing.paintTemplate(page, renderer, cover, if (thumbnail) 1.0 / scale else 0.0)
-            val pdfIndex = page.pdfPage
-            if (pdfIndex != null) {
-                val source = checkNotNull(openPdfLocked())
-                val turn = PageTurn.normalize(page.pdfTurn)
-                val wide = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
-                val high = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
-                val original = pdfCache.baseSurface(source, pdfIndex, turn, wide, high, filter)
-                for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) renderer.withSave {
-                    renderer.clipRect(tile.display); renderer.translate(tile.dx, tile.dy)
-                    renderer.drawRaster(original, Rect(0.0, 0.0, page.sourceWidth, page.sourceHeight))
-                    MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+            surface.withRenderer { raw ->
+                val filter = filterProvider()
+                val night = pageNightInk(dark, paper, page.pdfPage != null, filter)
+                val renderer = raw.pageInk(night)
+                renderer.scale(scale, scale)
+                renderer.translate(-cover.x, -cover.y)
+                val items = if (forExport) page.visibleItems.forExport() else if (upper == null) page.visibleItems else {
+                    val topIds = page.layers.entries.dropWhile { it.id != page.layers.activeId }.drop(1).map { it.id }.toSet()
+                    page.visibleItems.filter { ((it.layerId ?: DrawingLayers.DEFAULT) in topIds) == upper }
                 }
-            } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
-            val under = PageLayers.underText(items)
-            InkFade.paint(items.subList(0, under), renderer, fade) { it.paint(renderer) }
-            if (!doc.flow.isEmpty) {
-                val text = flowLocked(night)
-                FlowPainter.paintPage(renderer, text, index, cover)
+                val fade = if (forExport || thumbnail) null else fadeProvider()
+                if (upper == true) {
+                    InkFade.paint(items, renderer, fade) { it.paint(renderer) }
+                    return@withRenderer
+                }
+                paintPaperStrips(raw, page.paperStrips(doc, paper))
+                drawing.paintTemplate(page, renderer, cover, if (thumbnail) 1.0 / scale else 0.0)
+                val pdfIndex = page.pdfPage
+                if (pdfIndex != null) {
+                    val source = checkNotNull(openPdfLocked())
+                    val turn = PageTurn.normalize(page.pdfTurn)
+                    val wide = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
+                    val high = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
+                    val original = pdfCache.baseSurface(source, pdfIndex, turn, wide, high, filter)
+                    for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) renderer.withSave {
+                        renderer.clipRect(tile.display); renderer.translate(tile.dx, tile.dy)
+                        renderer.drawRaster(original, Rect(0.0, 0.0, page.sourceWidth, page.sourceHeight))
+                        MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+                    }
+                } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+                val under = PageLayers.underText(items)
+                InkFade.paint(items.subList(0, under), renderer, fade) { it.paint(renderer) }
+                if (!doc.flow.isEmpty) {
+                    val text = flowLocked(night)
+                    FlowPainter.paintPage(renderer, text, index, cover)
+                }
+                InkFade.paint(items.subList(under, items.size), renderer, fade) { it.paint(renderer) }
             }
-            InkFade.paint(items.subList(under, items.size), renderer, fade) { it.paint(renderer) }
             surface.image()
         } finally { surface.recycle() }
     }
@@ -202,51 +204,52 @@ internal class PageImages(
         try {
             val paper = page.resolvedPageColor(doc, if (dark && page.pdfPage == null) black else white) ?: white
             surface.fill(paper)
-            val raw = surface.renderer()
-            val filter = filterProvider()
-            val night = pageNightInk(dark, paper, page.pdfPage != null, filter)
-            val renderer = raw.pageInk(night)
-            renderer.scale(spec.pixelWidth / clip.w, spec.pixelHeight / clip.h)
-            renderer.translate(-clip.x, -clip.y)
-            paintPaperStrips(raw, page.paperStrips(doc, paper))
-            drawing.paintTemplate(page, renderer, cover, if (thumbnail) 1.0 / scale else 0.0)
-            val pdfIndex = page.pdfPage
-            if (pdfIndex != null) {
-                val source = checkNotNull(openPdfLocked())
-                val turn = PageTurn.normalize(page.pdfTurn)
-                val fullW = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
-                val fullH = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
-                for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) {
-                    val visibleTile = intersectRect(tile.display, clip) ?: continue
-                    val srcLeft = (visibleTile.left - tile.dx).coerceIn(0.0, page.sourceWidth)
-                    val srcTop = (visibleTile.top - tile.dy).coerceIn(0.0, page.sourceHeight)
-                    val srcRight = (visibleTile.right - tile.dx).coerceIn(srcLeft, page.sourceWidth)
-                    val srcBottom = (visibleTile.bottom - tile.dy).coerceIn(srcTop, page.sourceHeight)
-                    val cx = floor(srcLeft * scale).toInt().coerceIn(0, fullW - 1)
-                    val cy = floor(srcTop * scale).toInt().coerceIn(0, fullH - 1)
-                    val cr = ceil(srcRight * scale).toInt().coerceIn(cx + 1, fullW)
-                    val cb = ceil(srcBottom * scale).toInt().coerceIn(cy + 1, fullH)
-                    val cw = cr - cx
-                    val ch = cb - cy
-                    if (cw <= 0 || ch <= 0) continue
-                    val regionSurf = pdfCache.regionSurface(source, pdfIndex, turn, fullW, fullH, cx, cy, cw, ch, filter)
-                    val dstInSource = Rect(cx / scale, cy / scale, cw / scale, ch / scale)
-                    renderer.withSave {
-                        renderer.clipRect(tile.display); renderer.translate(tile.dx, tile.dy)
-                        renderer.drawRaster(regionSurf, dstInSource)
-                        MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+            surface.withRenderer { raw ->
+                val filter = filterProvider()
+                val night = pageNightInk(dark, paper, page.pdfPage != null, filter)
+                val renderer = raw.pageInk(night)
+                renderer.scale(spec.pixelWidth / clip.w, spec.pixelHeight / clip.h)
+                renderer.translate(-clip.x, -clip.y)
+                paintPaperStrips(raw, page.paperStrips(doc, paper))
+                drawing.paintTemplate(page, renderer, cover, if (thumbnail) 1.0 / scale else 0.0)
+                val pdfIndex = page.pdfPage
+                if (pdfIndex != null) {
+                    val source = checkNotNull(openPdfLocked())
+                    val turn = PageTurn.normalize(page.pdfTurn)
+                    val fullW = (page.sourceWidth * scale).roundToInt().coerceAtLeast(1)
+                    val fullH = (page.sourceHeight * scale).roundToInt().coerceAtLeast(1)
+                    for (tile in Rooms.tiles(page.rooms, page.sourceWidth, page.sourceHeight)) {
+                        val visibleTile = intersectRect(tile.display, clip) ?: continue
+                        val srcLeft = (visibleTile.left - tile.dx).coerceIn(0.0, page.sourceWidth)
+                        val srcTop = (visibleTile.top - tile.dy).coerceIn(0.0, page.sourceHeight)
+                        val srcRight = (visibleTile.right - tile.dx).coerceIn(srcLeft, page.sourceWidth)
+                        val srcBottom = (visibleTile.bottom - tile.dy).coerceIn(srcTop, page.sourceHeight)
+                        val cx = floor(srcLeft * scale).toInt().coerceIn(0, fullW - 1)
+                        val cy = floor(srcTop * scale).toInt().coerceIn(0, fullH - 1)
+                        val cr = ceil(srcRight * scale).toInt().coerceIn(cx + 1, fullW)
+                        val cb = ceil(srcBottom * scale).toInt().coerceIn(cy + 1, fullH)
+                        val cw = cr - cx
+                        val ch = cb - cy
+                        if (cw <= 0 || ch <= 0) continue
+                        val regionSurf = pdfCache.regionSurface(source, pdfIndex, turn, fullW, fullH, cx, cy, cw, ch, filter)
+                        val dstInSource = Rect(cx / scale, cy / scale, cw / scale, ch / scale)
+                        renderer.withSave {
+                            renderer.clipRect(tile.display); renderer.translate(tile.dx, tile.dy)
+                            renderer.drawRaster(regionSurf, dstInSource)
+                            MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+                        }
                     }
+                } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
+                val fade = if (forExport || thumbnail) null else fadeProvider()
+                val items = page.visibleItems.filter { it.bounds().outset(16.0).intersects(clip) }
+                val under = PageLayers.underText(items)
+                InkFade.paint(items.subList(0, under), renderer, fade) { it.paint(renderer) }
+                if (!doc.flow.isEmpty) {
+                    val text = flowLocked(night)
+                    FlowPainter.paintPage(renderer, text, index, cover)
                 }
-            } else MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0)
-            val fade = if (forExport || thumbnail) null else fadeProvider()
-            val items = page.visibleItems.filter { it.bounds().outset(16.0).intersects(clip) }
-            val under = PageLayers.underText(items)
-            InkFade.paint(items.subList(0, under), renderer, fade) { it.paint(renderer) }
-            if (!doc.flow.isEmpty) {
-                val text = flowLocked(night)
-                FlowPainter.paintPage(renderer, text, index, cover)
+                InkFade.paint(items.subList(under, items.size), renderer, fade) { it.paint(renderer) }
             }
-            InkFade.paint(items.subList(under, items.size), renderer, fade) { it.paint(renderer) }
             surface.image()
         } finally { surface.recycle() }
     }

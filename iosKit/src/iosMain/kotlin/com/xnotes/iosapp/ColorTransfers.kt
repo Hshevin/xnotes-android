@@ -118,10 +118,11 @@ internal fun DropPosition.render(item: CanvasItem): ColorPreview? {
     val surface = CgSurfaceFactory.create(w, h)
     return try {
         surface.fill(Rgba(0, 0, 0, 0))
-        val renderer = surface.renderer(nightInk = night)
-        renderer.scale(w / box.w, h / box.h)
-        renderer.translate(-box.left, -box.top)
-        item.paint(renderer)
+        surface.withRenderer(night) { renderer ->
+            renderer.scale(w / box.w, h / box.h)
+            renderer.translate(-box.left, -box.top)
+            item.paint(renderer)
+        }
         picture(box, w, h, surface.premultipliedRgba())
     } finally { surface.recycle() }
 }

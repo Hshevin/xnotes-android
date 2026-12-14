@@ -24,7 +24,9 @@ class MetalBakedMesh internal constructor(
 ) : MetalPart {
     internal val isEmpty: Boolean get() = indexCount == 0uL || vertexBuffer == null || indexBuffer == null
 }
-class MetalPicture internal constructor(internal val texture: MTLTextureProtocol, val bounds: Rect) : MetalPart
+class MetalPicture internal constructor(internal val texture: MTLTextureProtocol, val bounds: Rect) : MetalPart {
+    val edge = maxOf(texture.width, texture.height).toInt()
+}
 class MetalPlaced(val part: MetalPart, val origin: Pt, val alpha: Float = 1f) : MetalPart
 
 class MetalInk private constructor(

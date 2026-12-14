@@ -48,11 +48,13 @@ internal fun LayerThumb(editor: InkEditor, preview: LayerPreview, id: String, mo
                     val surface = CgSurfaceFactory.create(128, 128)
                     try {
                         surface.fill(Rgba(0, 0, 0, 0))
-                        val renderer = surface.renderer(); val scale = 120.0 / maxOf(frame.w, frame.h)
-                        renderer.translate((128 - frame.w * scale) / 2, (128 - frame.h * scale) / 2)
-                        renderer.scale(scale, scale); renderer.translate(-frame.x, -frame.y)
-                        renderer.clipRect(frame)
-                        for (item in layer.items) { ensureActive(); item.paint(renderer) }
+                        surface.withRenderer { renderer ->
+                            val scale = 120.0 / maxOf(frame.w, frame.h)
+                            renderer.translate((128 - frame.w * scale) / 2, (128 - frame.h * scale) / 2)
+                            renderer.scale(scale, scale); renderer.translate(-frame.x, -frame.y)
+                            renderer.clipRect(frame)
+                            for (item in layer.items) { ensureActive(); item.paint(renderer) }
+                        }
                         Result.success(surface.image().bitmap())
                     } finally { surface.recycle() }
                 }
