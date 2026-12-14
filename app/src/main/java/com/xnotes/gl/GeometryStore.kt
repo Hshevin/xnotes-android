@@ -4,6 +4,7 @@ import android.opengl.GLES30
 import android.os.Build
 import android.os.SharedMemory
 import android.system.ErrnoException
+import com.xnotes.core.geometry.Pt
 import com.xnotes.core.infinite.CanvasProjection
 import com.xnotes.core.infinite.MeshData
 import com.xnotes.core.infinite.SlotAllocator
@@ -58,7 +59,7 @@ class GeometryStore {
         get() = vertexAllocator.used.toLong() * VERTEX_STRIDE +
             indexAllocator.used.toLong() * INDEX_STRIDE
 
-    fun put(mesh: MeshData, color: Rgba): BufferSlice? {
+    fun put(mesh: MeshData, color: Rgba, origin: Pt = Pt.ZERO): BufferSlice? {
         if (mesh.isEmpty) return null
         val vCount = mesh.vertexCount
         val iCount = mesh.indices.size
@@ -79,8 +80,8 @@ class GeometryStore {
         val perVertex = mesh.colors?.takeIf { it.size >= vCount }
         var p = vOffset * VERTEX_STRIDE
         for (i in 0 until vCount) {
-            val x = mesh.positions[2 * i]
-            val y = mesh.positions[2 * i + 1]
+            val x = mesh.positions[2 * i] + origin.x
+            val y = mesh.positions[2 * i + 1] + origin.y
             val cx = chunkIndex(x)
             val cy = chunkIndex(y)
             vertexMirror.putFloat(p, (x - cx * CHUNK_SIZE).toFloat())

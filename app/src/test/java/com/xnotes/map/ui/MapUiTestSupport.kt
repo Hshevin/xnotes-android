@@ -13,12 +13,12 @@ class RecordingSink : MapSceneSink {
     val upserts = ArrayList<CanvasItem>()
     val removes = ArrayList<CanvasItem>()
 
-    override fun upsert(item: CanvasItem, parts: List<MeshPart>, bounds: Rect) {
+    override fun upsert(item: MapPart, parts: List<MeshPart>) {
         upserts += item
         live[item] = parts
     }
 
-    override fun remove(item: CanvasItem) {
+    override fun remove(item: MapPart) {
         removes += item
         live.remove(item)
     }

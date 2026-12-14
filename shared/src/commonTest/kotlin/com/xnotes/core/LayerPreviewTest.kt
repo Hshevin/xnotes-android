@@ -18,6 +18,11 @@ class LayerPreviewTest {
         assertEquals(Rect(0.0, 0.0, 100.0, 200.0), preview.frame)
         hidden.layerId = "moved"
         assertEquals(listOf(hidden), preview.itemsFor("hidden"))
+        val captured = preview.snapshot("hidden", FakeTextMeasurer())
+        val before = hidden.paintBounds()
+        hidden.translate(30.0, 40.0)
+        assertEquals(before, captured.items.single().paintBounds())
+        assertEquals(before, captured.frameFor(LayerPreviewMode.CONTENT))
     }
 
     @Test fun canvasUsesOneSharedFrameIncludingNegativeAndHiddenContent() {

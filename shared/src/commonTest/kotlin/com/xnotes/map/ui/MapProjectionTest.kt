@@ -8,6 +8,10 @@ import com.xnotes.map.EditorFixture
 import com.xnotes.map.MapLayout
 import com.xnotes.map.MapState
 import com.xnotes.map.NodeId
+import com.xnotes.map.Vec
+import com.xnotes.map.assertPt
+import com.xnotes.map.nudged
+import com.xnotes.map.pen
 import com.xnotes.core.testkit.assertEquals
 import com.xnotes.core.testkit.assertFalse
 import com.xnotes.core.testkit.assertNotNull
@@ -54,6 +58,79 @@ class MapProjectionTest {
         assertFalse(project())
         assertTrue(sink.upserts.isEmpty())
         assertTrue(sink.removes.isEmpty())
+    }
+
+    @Test fun translatingAnInkedTreeReusesEveryMeshAndKeepsTheStack() {
+        val (root, a, _) = tree()
+        repeat(48) { f.child(root, "topic $it") }
+        repeat(32) { i -> e.addInk(root, pen(20.0 to 40.0 + i, 80.0 to 45.0 + i)) }
+        project()
+        val stack = projection.items
+        val initial = stack.associateWith { it.origin }
+        val meshes = sink.live.toMap()
+        val strokes = projection.node(root)!!.pieces.filterIsInstance<MapPiece.Item>().count { it.item.kind == "stroke" }
+        assertEquals(32, strokes)
+        sink.clearLog()
+        repeat(60) { index ->
+            val delta = Pt(2048.25 * (index + 1), -4096.5 * (index + 1))
+            assertTrue(project(f.state.nudged(root, Vec(delta.x, delta.y))))
+            assertSame(stack, projection.items)
+            for (part in stack) {
+                assertSame("Moving ${part.kind} must only update its position", meshes[part], sink.live[part])
+                assertPt(initial.getValue(part) + delta, part.origin)
+            }
+        }
+        assertEquals(60 * stack.size, sink.moves.size)
+        assertTrue(sink.upserts.isEmpty())
+        assertTrue(sink.removes.isEmpty())
+        project()
+        assertEquals(initial.getValue(projection.node(a)!!), projection.node(a)!!.origin)
+    }
+
+    @Test fun movingOnlyOneBranchUpdatesItsParentLinkAndRelationButKeepsTheTopic() {
+        val (_, a, _) = tree()
+        project()
+        sink.clearLog()
+        val part = projection.node(a)!!
+        val before = part.bounds()
+        project(f.state.nudged(a, Vec(-37.0, 85.0)))
+        assertEquals(listOf(part), sink.moves)
+        assertEquals(before.translate(-37.0, 85.0), part.bounds())
+        assertEquals(1, sink.upserts.count { it is MapEdgePart && it.child == a })
+        assertEquals(1, sink.upserts.count { it is MapRelationPart })
+        assertEquals(2, sink.upserts.size)
+    }
+
+    @Test fun reorderingRootsOnlyChangesTheStack() {
+        f.root("a")
+        f.root("b")
+        project()
+        sink.clearLog()
+        val reversed = f.state.roots.reversed()
+        assertTrue(project(f.state.copy(roots = reversed)))
+        assertEquals(reversed, projection.items.filterIsInstance<MapNodePart>().map { it.id })
+        assertTrue(sink.upserts.isEmpty() && sink.moves.isEmpty())
+    }
+
+    @Test fun reopeningABranchRestoresTheSameStackAsAFreshProjection() {
+        val (root, _, _) = tree()
+        f.root("overlapping", Pt(260.0, 0.0))
+        project()
+        val before = projection.items.filterIsInstance<MapNodePart>().map { it.id }
+        f.model.setCollapsed(root, true)
+        project()
+        f.model.setCollapsed(root, false)
+        project()
+        assertEquals(before, projection.items.filterIsInstance<MapNodePart>().map { it.id })
+    }
+
+    @Test fun aLayerRemapReachesTheRendererEvenWithoutLayoutChanges() {
+        tree()
+        project(layerFor = { "before" })
+        sink.clearLog()
+        assertTrue(project(layerFor = { "after" }))
+        assertEquals(projection.items.toSet(), sink.upserts.toSet())
+        assertTrue(sink.upserts.all { it.layerId == "after" })
     }
 
     @Test fun anEditRemeshesOnlyWhatItChanged() {
@@ -167,6 +244,33 @@ class MapProjectionTest {
         val mid = Pt((p.x + q.x) / 2, (p.y + q.y) / 2)
         assertEquals(rel, projection.relationAt(Pt(mid.x, mid.y + 5.0), 8.0))
         assertNull(projection.relationAt(Pt(mid.x, mid.y + 30.0), 8.0))
+    }
+
+    @Test fun unfoldingAnEarlierRelationKeepsTheTopLineSelectable() {
+        val root = f.root("r")
+        val child = f.child(root, "c")
+        val target = f.root("end", Pt(1200.0, 0.0))
+        val other = f.root("start", Pt(450.0, 0.0))
+        e.addRelation(child, target)
+        val top = requireNotNull(e.addRelation(other, target))
+        project()
+        f.model.setCollapsed(root, true)
+        project()
+        f.model.setCollapsed(root, false)
+        project()
+        assertEquals(top, projection.items.filterIsInstance<MapRelationPart>().last().id)
+        val y = projection.node(target)!!.bounds().centerY
+        assertEquals(top, projection.relationAt(Pt(900.0, y), 20.0))
+    }
+
+    @Test fun foldedCountFitsInsideThePaintBoundsEvenWithWideNumbers() {
+        val root = f.root()
+        val layout = MapLayout.compute(f.state, emptySet(), f.metrics)
+        projection.update(f.state, layout.copy(hiddenCount = mapOf(root to 12345)), sink)
+        val part = projection.node(root)!!
+        val badge = part.pieces.filterIsInstance<MapPiece.Item>().last().item.bounds()
+        assertTrue(badge.w > MapProjection.BADGE)
+        assertEquals(part.paintBounds(), part.paintBounds().union(badge))
     }
 
     @Test fun clearingTakesEverythingOffTheScene() {

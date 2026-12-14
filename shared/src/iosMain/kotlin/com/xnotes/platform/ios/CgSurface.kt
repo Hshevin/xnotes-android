@@ -93,8 +93,14 @@ class CgSurface internal constructor(
         }
     }
 
-    override fun renderer(): Renderer = renderer(nightInk = false)
-    fun renderer(nightInk: Boolean): Renderer = CgRenderer(this, OwnedContext(view().also { it.topLeft(height) }), nightInk)
+    private fun drawingContext() = OwnedContext(view().also { it.topLeft(height) })
+    override fun renderer(): Renderer = CgRenderer(this, drawingContext(), nightInk = false)
+
+    // A renderer retains the bitmap independently. Don't hold large scratch images until the next GC.
+    fun withRenderer(nightInk: Boolean = false, draw: (Renderer) -> Unit) {
+        val context = drawingContext()
+        try { draw(CgRenderer(this, context, nightInk)) } finally { context.close() }
+    }
 
     internal fun snapshot(copyPixels: Boolean): CGImageRef? {
         if (backing.recycled) return null

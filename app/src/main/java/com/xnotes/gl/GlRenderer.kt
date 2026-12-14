@@ -36,6 +36,8 @@ data class FrameState(
 interface GlScene {
     fun onContextCreated(contextGen: Int)
 
+    fun onHostDetached() {}
+
     fun drawContent(frame: FrameState)
 
     fun describe(into: GlStats): GlStats = into
@@ -49,16 +51,24 @@ class GlRenderer(
     private var diagnosticContext: RenderDiagnostics.ContextToken? = null
     private var diagnosticTarget: RenderDiagnostics.TargetToken? = null
 
-    @Volatile
     var frame: FrameState = FrameState.EMPTY
+        private set
 
     @Volatile
     var scene: GlScene? = null
 
-    private val afterFrame = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()
+    private val afterFrame = java.util.ArrayDeque<() -> Unit>()
 
-    fun runAfterFrame(action: () -> Unit) {
-        afterFrame.add(action)
+    @Synchronized
+    internal fun submit(next: FrameState, after: (() -> Unit)?) {
+        frame = next
+        if (after != null) afterFrame.add(after)
+    }
+
+    internal fun retire() {
+        scene = null
+        onContextReady = null
+        afterFrame.clear()
     }
 
     @Volatile
@@ -150,7 +160,15 @@ class GlRenderer(
 
     override fun onDrawFrame(unused: GL10?) {
         val target = diagnosticTarget
-        val f = frame
+        // Take both together. An older frame must never acknowledge a newer document or stroke.
+        val f: FrameState
+        val after: List<() -> Unit>
+        synchronized(this) {
+            f = frame
+            after = if (f.widthPx > 0 && f.heightPx > 0 && afterFrame.isNotEmpty()) {
+                afterFrame.toList().also { afterFrame.clear() }
+            } else emptyList()
+        }
         if (f.widthPx <= 0 || f.heightPx <= 0) {
             // Nothing to lay out yet, but GLSurfaceView still swaps this buffer: make it paper rather
             // than whatever the driver left in it, which is usually black.
@@ -159,10 +177,6 @@ class GlRenderer(
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
             return
         }
-        // Taken before the frame, not after: something added while this one draws is waiting on
-        // the next frame, not on this one.
-        val after = ArrayList<() -> Unit>(afterFrame.size)
-        while (true) after.add(afterFrame.poll() ?: break)
         val started = System.nanoTime()
         val paper = f.paper
         GLES30.glClearColor(paper.r / 255f, paper.g / 255f, paper.b / 255f, 1f)

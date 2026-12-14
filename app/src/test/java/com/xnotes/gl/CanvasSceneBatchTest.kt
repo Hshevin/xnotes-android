@@ -1,6 +1,5 @@
 package com.xnotes.gl
 
-import android.os.SharedMemory
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InkPass
 import com.xnotes.core.infinite.MeshBuilder
@@ -16,11 +15,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class CanvasSceneBatchTest {
+    @Test fun resettingTheSceneRetiresBothPartsOfTheOutgoingOverlayInTheSameBatch() = withScene { f ->
+        f.scene.appendWetRun(partsAt(20.0, 4), boundsAt(20.0))
+        f.scene.setWetTail(partsAt(28.0, 8), boundsAt(28.0))
+        f.drain()
+        assertEquals(12, f.scene.describe(GlStats()).wetVertices)
+        f.scene.batch { f.scene.reset(Any()); f.put(strokeAt(60.0)) }
+        f.drain()
+        assertEquals(1, f.scene.itemCount)
+        assertEquals(0, f.scene.describe(GlStats()).wetVertices)
+    }
+
     @Test fun throwingBatchDoesNotPublishItsPartialResetOrUpsert() = withScene { f ->
         val old = strokeAt(20.0)
         val next = strokeAt(40.0)
@@ -184,20 +193,11 @@ class CanvasSceneBatchTest {
             scene.upsert(item, partsAt(y, vertices), boundsAt(y))
         }
 
-        fun drain() {
-            CanvasScene::class.java.getDeclaredMethod("drainEdits").apply { isAccessible = true }.invoke(scene)
-        }
+        fun drain() = scene.drainForTest()
 
         fun record(item: CanvasItem): Any? = field<Map<CanvasItem, Any>>(scene, "records")[item]
 
-        fun close() {
-            for (name in listOf("store", "wetStore", "tailStore")) {
-                val bufferStore = field<GeometryStore>(scene, name)
-                val mapped = field<MutableSet<ByteBuffer>>(bufferStore, "mapped")
-                mapped.toList().forEach(SharedMemory::unmap)
-                mapped.clear()
-            }
-        }
+        fun close() = scene.releaseGeometryForTest()
     }
 
     private fun withScene(test: (Fixture) -> Unit) {

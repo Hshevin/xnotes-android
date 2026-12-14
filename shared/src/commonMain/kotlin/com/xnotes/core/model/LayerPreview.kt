@@ -1,22 +1,46 @@
 package com.xnotes.core.model
 
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.infinite.InfiniteDocument
+import com.xnotes.core.pal.TextMeasurer
+import com.xnotes.map.ui.MapPaint
 
 enum class LayerPreviewMode { NONE, CONTENT, PAGE }
 
-class LayerPreview(items: List<CanvasItem>, private val pageFrame: Rect? = null) {
+class LayerPreview(
+    items: List<CanvasItem>,
+    private val pageFrame: Rect? = null,
+    private val map: MapPaint? = null,
+) {
+    constructor(doc: InfiniteDocument, measurer: TextMeasurer) : this(doc.items, map = MapPaint(doc, measurer))
+
     private val byLayer = items.groupBy { it.layerId ?: DrawingLayers.DEFAULT }
+    private val trees by lazy { map?.parts.orEmpty().groupBy { it.layerId } }
     val modes = if (pageFrame != null) LayerPreviewMode.entries.toList()
         else listOf(LayerPreviewMode.NONE, LayerPreviewMode.CONTENT)
     // Lazy so disabling thumbnails performs no bounds work or rasterization.
-    val frame: Rect by lazy { normalized(pageFrame ?: bounds(byLayer.values.flatten())) }
+    val frame: Rect by lazy { pageFrame?.let(::normalized) ?: bounds(byLayer.values.flatten() + map?.parts.orEmpty()) }
 
-    fun itemsFor(id: String): List<CanvasItem> = byLayer[id].orEmpty()
+    fun itemsFor(id: String): List<CanvasItem> = withTrees(id, byLayer[id].orEmpty())
 
-    fun frameFor(id: String, mode: LayerPreviewMode): Rect? = when (mode) {
-        LayerPreviewMode.NONE -> null
-        LayerPreviewMode.CONTENT -> bounds(itemsFor(id))
-        LayerPreviewMode.PAGE -> if (pageFrame != null) frame else null
+    private fun withTrees(id: String, members: List<CanvasItem>) =
+        trees[id]?.let { members + it } ?: members
+
+    // Copy mutable members now, defer projection and measurement until the worker needs this layer.
+    fun snapshot(id: String, measurer: TextMeasurer): Snapshot {
+        val members = byLayer[id].orEmpty().deepCopyAll(measurer)
+        return Snapshot { withTrees(id, members) }
+    }
+
+    fun frameFor(id: String, mode: LayerPreviewMode): Rect? = Snapshot { itemsFor(id) }.frameFor(mode)
+
+    inner class Snapshot internal constructor(load: () -> List<CanvasItem>) {
+        val items by lazy(load)
+        fun frameFor(mode: LayerPreviewMode): Rect? = when (mode) {
+            LayerPreviewMode.NONE -> null
+            LayerPreviewMode.CONTENT -> bounds(items)
+            LayerPreviewMode.PAGE -> if (pageFrame != null) frame else null
+        }
     }
 
     private fun bounds(items: List<CanvasItem>): Rect = normalized(items.map { it.paintBounds() }

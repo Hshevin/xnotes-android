@@ -26,12 +26,21 @@ internal class DecodeMailbox<K : Any, V : Any>(
     private val lock = Any()
     private var binding: Any? = null
     private var sources = IdentityHashMap<K, Source<K, V>>()
-    private val ready = LinkedHashSet<Request<K, V>>()
+    private val pending = LinkedHashSet<Request<K, V>>()
     private var closed = false
 
     init { require(maxFailures > 0) }
 
-    val pendingCount: Int get() = synchronized(lock) { sources.values.count { it.request != null } }
+    val pendingCount: Int get() = synchronized(lock) { pending.size }
+
+    fun retainTargets(visible: Map<K, Int>) {
+        val discarded = ArrayList<V>()
+        synchronized(lock) {
+            val stale = pending.filter { it.target > (visible[it.source.key] ?: 0) }
+            for (request in stale) invalidate(request.source, discarded)
+        }
+        disposeAll(discarded)
+    }
 
     fun retainSources(nextBinding: Any, keys: Collection<K>) {
         val discarded = ArrayList<V>()
@@ -71,11 +80,12 @@ internal class DecodeMailbox<K : Any, V : Any>(
             if (old != null && old.started) return@synchronized null
             val next = Request(source, target)
             if (old != null) {
-                ready.remove(old)
+                pending.remove(old)
                 discarded = old.value
                 old.value = null
             }
             source.request = next
+            pending.add(next)
             next
         }
         discarded?.let(dispose)
@@ -88,12 +98,10 @@ internal class DecodeMailbox<K : Any, V : Any>(
         true
     }
 
-    fun reject(request: Request<K, V>) {
-        synchronized(lock) {
-            if (!owns(request) || request.started || request.completed) return
-            ready.add(request)
-            request.completed = true
-        }
+    fun reject(request: Request<K, V>): Boolean = synchronized(lock) {
+        if (!owns(request) || request.started || request.completed) return@synchronized false
+        request.completed = true
+        true
     }
 
     fun complete(request: Request<K, V>, value: V?) {
@@ -101,7 +109,6 @@ internal class DecodeMailbox<K : Any, V : Any>(
         try {
             synchronized(lock) {
                 if (!owns(request) || !request.started || request.completed) return
-                ready.add(request)
                 request.completed = true
                 request.value = value
                 discarded = null
@@ -112,9 +119,8 @@ internal class DecodeMailbox<K : Any, V : Any>(
     }
 
     fun receive(): Completion<K, V>? = synchronized(lock) {
-        val request = ready.firstOrNull() ?: return@synchronized null
+        val request = pending.firstOrNull { it.completed && !it.receiving } ?: return@synchronized null
         val completion = Completion(request, request.value)
-        ready.remove(request)
         request.value = null
         request.receiving = true
         completion
@@ -125,6 +131,7 @@ internal class DecodeMailbox<K : Any, V : Any>(
         if (success) request.source.failures.remove(request.target)
         else request.source.failures[request.target] = Failure((request.source.failures[request.target]?.count ?: 0) + 1, now())
         request.source.request = null
+        pending.remove(request)
         request.receiving = false
         true
     }
@@ -160,7 +167,7 @@ internal class DecodeMailbox<K : Any, V : Any>(
         val request = source.request ?: return
         request.value?.let(discarded::add)
         request.value = null
-        ready.remove(request)
+        pending.remove(request)
         source.request = null
     }
 

@@ -67,7 +67,9 @@ fun LayersSidebar(editor: Editor) {
 @Composable
 fun LayersSidebar(editor: InfiniteEditor) {
     key(editor.document) {
-        val preview = remember(editor.layerContentVersion) { LayerPreview(editor.document.items) }
+        val preview = remember(editor.layerContentVersion) {
+            LayerPreview(editor.document, com.xnotes.platform.AndroidTextMeasurer())
+        }
         LayersPanel(editor.document.layers, preview, editor.layerPreviewMode, { editor.layerPreviewMode = it }, editor.layerContentVersion to editor.layerVersion,
             editor::selectLayer, editor::editLayerStack,
             { id -> editor.editLayers { editor.deleteLayerContent(id) } },

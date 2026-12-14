@@ -9,6 +9,19 @@ import org.junit.Test
 import java.io.File
 
 class ImageDrawSnapshotTest {
+    @Test fun sizingFollowsTheCropOnItsOwnAxisAfterAQuarterTurn() {
+        val source = ImageData(File("large.png"), 4000, 2000)
+        val crop = Rect(0.2, 0.0, 0.25, 1.0)
+        val wide = ImageDrawSnapshot(source, Rect(0.0, 0.0, 100.0, 200.0), 0, 0.0, Flip.X, crop)
+        assertEquals(800.0, wide.screenEdge(2.0), 0.0)
+        assertEquals(1600.0, wide.copy(orientation = 90).screenEdge(2.0), 0.0)
+        assertEquals(800.0, wide.copy(part = null).screenEdge(2.0), 0.0)
+        val stretched = wide.copy(source = ImageData(File("stretched.png"), 4000, 1000),
+            rect = Rect(0.0, 0.0, 128.0, 512.0))
+        assertEquals(2048.0, stretched.screenEdge(1.0), 0.0)
+        assertEquals(4000.0, stretched.screenEdge(8.0), 0.0)
+    }
+
     @Test fun laterModelEditsCannotChangeThePublishedDrawingValues() {
         val original = ImageData(File("original.png"), 80, 40)
         val item = ImageItem(original, Rect(5.0, 10.0, 80.0, 40.0), 90, 0.3, Flip.X,

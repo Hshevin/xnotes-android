@@ -302,7 +302,7 @@ internal class InkEditor(
     private fun finishPanelEdit(command: Command?) {
         command?.let { history.push(PanelCommand(it)) }
         edited()
-        mapSession?.reprojectForLayersOrTheme()
+        mapSession?.refresh()
         invalidate?.invoke()
     }
     private var surfaces = 0
@@ -485,7 +485,7 @@ internal class InkEditor(
         selection?.clear()
         if (undo) history.undo() else history.redo()
         pdfInteraction?.refreshModels()
-        mapSession?.syncAfterUndoRedo()
+        mapSession?.refresh()
         com.xnotes.iosapp.audio.Playback.closeIfGone(audio)
         edited(); invalidate?.invoke(); textSurface?.replayed()
         if (panelEdit) search.pagesChanged()

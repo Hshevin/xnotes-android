@@ -704,7 +704,7 @@ internal class PagedView(
 
     override fun layoutSubviews() {
         super.layoutSubviews()
-        if (closed) return
+        if (closed || editor.invalidate !== invalidatePages) return
         val (total, tall) = bounds.useContents { size.width to size.height }
         sidebar = if (placement.rotation == 0) editor.sidebarCover(total) else 0.0
         val clear = total - sidebar
@@ -860,21 +860,23 @@ internal class PagedView(
     }
     fun close() {
         if (closed) return
-        editor.autoScroll = false
+        if (editor.invalidate === invalidatePages) {
+            editor.autoScroll = false
+            editor.search.attachProviders(null, null)
+            editor.audio.visiblePageCenter = null
+            editor.audio.followPageItem = null
+            editor.captureCurrentPageForAi = null
+            editor.invalidate = null
+        }
         closed = true; followAutoScroll(); renderGen++; delegate = null; clearSharpTiles()
         highlightScope.cancel()
         touches.close()
-        editor.search.attachProviders(null, null)
         textInput.close(); input.close(); painter.close()
         if (editor.pdfInteraction === pdfController) editor.pdfInteraction = null
         if (editor.insertSpace === spaceController) editor.insertSpace = null
         if (editor.panels.scrollTo === jump) editor.panels.scrollTo = null
         if (editor.viewport === port) editor.viewport = null
-        if (editor.invalidate === invalidatePages) editor.invalidate = null
         if (editor.invalidatePage === invalidateSinglePage) editor.invalidatePage = null
-        editor.audio.visiblePageCenter = null
-        editor.audio.followPageItem = null
-        editor.captureCurrentPageForAi = null
     }
 }
 

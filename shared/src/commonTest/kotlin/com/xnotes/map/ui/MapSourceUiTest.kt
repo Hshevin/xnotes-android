@@ -4,6 +4,7 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.map.NodeId
 import com.xnotes.map.SourceKind
 import com.xnotes.map.SourceRef
+import com.xnotes.map.Vec
 import com.xnotes.core.testkit.assertEquals
 import com.xnotes.core.testkit.assertFalse
 import com.xnotes.core.testkit.assertNull
@@ -36,6 +37,19 @@ class MapSourceUiTest {
         assertEquals(listOf(r to "1"), x.host.sourceTaps)
         assertEquals(r, c.selected)
         assertFalse("a chip tap does not start typing", c.isEditingTitle)
+    }
+
+    @Test fun aMovedSourceChipFollowsItsNodeAndUndoRestoresItsHitArea() {
+        val r = root(ref("1"))
+        val row = chipRow(r)
+        val before = Pt(row.left + 3.0, row.centerY)
+        val after = before + Pt(-34000.0, 29000.0)
+        e.nudge(r, Vec(-34000.0, 29000.0))
+        assertNull(x.projection.chipAt(before))
+        assertEquals(r to "1", x.projection.chipAt(after))
+        x.f.history.undo()
+        assertNull(x.projection.chipAt(after))
+        assertEquals(r to "1", x.projection.chipAt(before))
     }
 
     @Test fun aChipTapOnTheSelectedNodeStillOpensTheSourceNotTheTitle() {

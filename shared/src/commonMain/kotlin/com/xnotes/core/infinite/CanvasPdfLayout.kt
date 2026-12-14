@@ -1,8 +1,12 @@
 package com.xnotes.core.infinite
 
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
+import com.xnotes.core.model.forExport
+import com.xnotes.core.pal.TextMeasurer
+import com.xnotes.map.ui.MapPaint
 
 object CanvasPdfLayout {
 
@@ -22,6 +26,14 @@ object CanvasPdfLayout {
             val base = 72.0 / (if (dpi > 0) dpi else PageSize.DEFAULT_DPI)
             return if (base > 0.0) scale / base else 1.0
         }
+    }
+
+    data class Page(val items: List<CanvasItem>, val layout: Layout)
+
+    fun page(doc: InfiniteDocument, measurer: TextMeasurer): Page {
+        val items = MapPaint.ordered(doc, measurer).forExport().filter { it.paintBounds().isFinite() }
+        val bounds = items.fold(null as Rect?) { box, item -> box?.union(item.paintBounds()) ?: item.paintBounds() }
+        return Page(items, of(bounds, doc.dpi))
     }
 
     fun of(content: Rect?, dpi: Int): Layout {

@@ -6,6 +6,7 @@ import android.opengl.EGL14
 import android.opengl.GLES30
 import com.xnotes.core.audio.InkFade
 import com.xnotes.core.geometry.Flip
+import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.infinite.InkPass
@@ -32,6 +33,28 @@ import kotlin.math.abs
 import kotlin.math.PI
 
 class CanvasSceneSnapshotTest {
+    @Test fun movingAnInkedNodeReusesGeometryAndLeavesTheNextRecordInDocumentSpace() = withPbuffer {
+        withScene { scene, _ ->
+            val moving = strokeAt(8.0)
+            val fixed = strokeAt(54.0)
+            val local = checkNotNull(ItemMesher.mesh(moving))
+            val normal = checkNotNull(ItemMesher.mesh(fixed))
+            val start = Pt(0.0, 8.0)
+            scene.upsert(moving, local.parts, local.bounds.translate(0.0, start.y), origin = start)
+            scene.upsert(fixed, normal.parts, normal.bounds)
+            scene.setOrder(listOf(moving, fixed))
+            drawScene(scene)
+            val geometry = scene.describe(GlStats())
+            assertGray("initial placement", 0, grayAt(32, 16))
+            scene.move(moving, local.bounds.translate(0.0, 28.0), Pt(0.0, 28.0))
+            drawScene(scene)
+            assertGray("old location cleared", 255, grayAt(32, 16))
+            assertGray("node shifted", 0, grayAt(32, 36))
+            assertGray("ordinary stroke stays put", 0, grayAt(32, 54))
+            assertSameGeometry(geometry, scene.describe(GlStats()))
+        }
+    }
+
     @Test fun sharedRasterSourceSurvivesGeometryAndSameBindingRebuildUntilLastRemoval() = withPbuffer {
         val files = mutableListOf<File>()
         try {

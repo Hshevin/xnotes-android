@@ -19,13 +19,13 @@ class MapPaintTest {
     private fun doc() = InfiniteDocument().also { it.map = f.model }
 
     @Test fun anEmptyMapAddsNothing() {
-        assertTrue(MapPaint.parts(doc(), measurer).isEmpty())
+        assertTrue(MapPaint(doc(), measurer).parts.isEmpty())
     }
 
     @Test fun everyShownPartIsPaintedByTheCpuRenderer() {
         val r = f.root("r")
         f.child(r, "a")
-        val parts = MapPaint.parts(doc(), measurer)
+        val parts = MapPaint(doc(), measurer).parts
         assertEquals(listOf("map_edge", "map_node", "map_node"), parts.map { it.kind })
         for (part in parts) {
             val out = FakeRenderer()
@@ -40,7 +40,7 @@ class MapPaintTest {
         val r = f.root("r")
         f.child(r, "a")
         f.model.setCollapsed(r, true)
-        assertEquals(listOf("map_node"), MapPaint.parts(doc(), measurer).map { it.kind })
+        assertEquals(listOf("map_node"), MapPaint(doc(), measurer).parts.map { it.kind })
     }
 
     @Test fun theMapDrawsOverTheItemsOfItsLayer() {

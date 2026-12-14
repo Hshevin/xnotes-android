@@ -2,7 +2,6 @@
 package com.xnotes.iosapp
 
 import com.xnotes.iosapp.ui.theme.uiShape
-import com.xnotes.platform.ios.paperRect
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,30 +36,25 @@ internal fun UIImage.bitmap(): ImageBitmap {
 private val thumbnailWorkers = Semaphore(2)
 
 @Composable
-internal fun LayerThumb(editor: InkEditor, id: String, mode: LayerPreviewMode, style: TextStyle) {
-    val page = editor.panels.page
-    val result by produceState<Result<ImageBitmap>?>(null, page, id, editor.revision, mode) {
+internal fun LayerThumb(editor: InkEditor, preview: LayerPreview, id: String, mode: LayerPreviewMode, style: TextStyle) {
+    val result by produceState<Result<ImageBitmap>?>(null, preview, id, mode) {
         delay(120)
         thumbnailWorkers.withPermit {
             if (!editor.tryAttachSurface()) return@withPermit
             try {
-                val model = editor.session.canvas
-                val members = (page?.items ?: checkNotNull(model).items).filter { (it.layerId ?: DrawingLayers.DEFAULT) == id }.deepCopyAll(CgTextMeasurer)
-                val sheet = page?.let { it.paperRect(checkNotNull(editor.session.note)) }
-                val state = model?.map?.state
-                val folds = model?.map?.collapsed.orEmpty().toSet()
-                val ids = model?.layers?.entries.orEmpty().map { it.id }
+                val layer = preview.snapshot(id, CgTextMeasurer)
                 value = withContext(Dispatchers.Default) {
-                    val mapItems = if (state != null && state.nodes.isNotEmpty()) PanelMapScene(false).update(state, folds, ids, false).filter { it.layerId == id } else emptyList()
-                    val items = members + mapItems
-                    val frame = requireNotNull(LayerPreview(items, sheet).frameFor(id, mode))
+                    val frame = requireNotNull(layer.frameFor(mode))
                     val surface = CgSurfaceFactory.create(128, 128)
                     try {
                         surface.fill(Rgba(0, 0, 0, 0))
-                        val renderer = surface.renderer(); val scale = 120.0 / maxOf(frame.w, frame.h)
-                        renderer.translate((128 - frame.w * scale) / 2, (128 - frame.h * scale) / 2)
-                        renderer.scale(scale, scale); renderer.translate(-frame.x, -frame.y)
-                        for (item in items) { ensureActive(); item.paint(renderer) }
+                        surface.withRenderer { renderer ->
+                            val scale = 120.0 / maxOf(frame.w, frame.h)
+                            renderer.translate((128 - frame.w * scale) / 2, (128 - frame.h * scale) / 2)
+                            renderer.scale(scale, scale); renderer.translate(-frame.x, -frame.y)
+                            renderer.clipRect(frame)
+                            for (item in layer.items) { ensureActive(); item.paint(renderer) }
+                        }
                         Result.success(surface.image().bitmap())
                     } finally { surface.recycle() }
                 }

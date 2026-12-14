@@ -1,6 +1,6 @@
 package com.xnotes.gl
 
-import android.os.SharedMemory
+import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.CanvasBackground
 import com.xnotes.core.infinite.InkPass
@@ -17,11 +17,60 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class CanvasSceneHiddenLayersTest {
+    @Test fun aSmallMoveKeepsTheSpatialBucketAndOnlyMovingNeonInvalidatesTheHalos() = withScene { f ->
+        val plain = strokeAt(20.0, "plain")
+        val glow = strokeAt(60.0, "glow")
+        glow.config = glow.config.copy(neon = true)
+        val neon = checkNotNull(com.xnotes.core.infinite.ItemMesher.mesh(glow))
+        f.put(plain)
+        f.scene.upsert(glow, neon.parts, neon.bounds)
+        f.drain()
+        val revision = field<Int>(f.scene, "revision")
+        val bucket = field<Map<Long, List<Any>>>(f.scene, "buckets").getValue(0L)
+        val before = bucket.toList()
+        f.scene.move(plain, Rect(9.0, 16.0, 48.0, 8.0), Pt(1.0, 0.0))
+        f.drain()
+        assertEquals(before, bucket)
+        assertEquals(revision, field<Int>(f.scene, "revision"))
+        f.scene.move(glow, neon.bounds.translate(2.0, 0.0), Pt(2.0, 0.0))
+        f.drain()
+        assertTrue(field<Int>(f.scene, "revision") > revision)
+    }
+
+    @Test fun movingAcrossChunksOnlyChangesThePlacementAndSpatialIndex() = withScene { f ->
+        val item = strokeAt(20.0, "map")
+        val local = Rect(8.0, 16.0, 48.0, 8.0)
+        val original = Pt(12.5, -6.0)
+        f.scene.upsert(item, partsAt(20.0), local.translate(original.x, original.y), origin = original)
+        f.drain()
+        val record = requireNotNull(f.record(item))
+        val parts = field<Any>(record, "parts")
+        val bytes = f.store.liveBytes
+        assertEquals(listOf(item), f.visibleItems())
+        val far = Pt(-65000000.75, 78000000.5)
+        f.scene.move(item, local.translate(far.x, far.y), far)
+        f.drain()
+        assertTrue(f.visibleItems().isEmpty())
+        assertEquals(listOf(item), f.visibleItems(far))
+        assertSame(record, f.record(item))
+        assertSame(parts, field<Any>(record, "parts"))
+        assertEquals(far - original, field<Pt>(record, "shift"))
+        assertEquals(bytes, f.store.liveBytes)
+        f.scene.setHiddenLayers(setOf("map"))
+        f.scene.move(item, local.translate(original.x, original.y), original)
+        f.drain()
+        assertTrue(f.visibleItems().isEmpty())
+        f.scene.setHiddenLayers(emptySet())
+        f.drain()
+        assertEquals(listOf(item), f.visibleItems())
+        assertTrue(f.visibleItems(far).isEmpty())
+        assertEquals(Pt.ZERO, field<Pt>(record, "shift"))
+    }
+
     @Test fun hidingALayerCullsItsRecordsWithoutDroppingGeometry() = withScene { f ->
         val base = strokeAt(20.0, "base")
         val upper = strokeAt(40.0, "upper")
@@ -104,27 +153,18 @@ class CanvasSceneHiddenLayersTest {
             scene.upsert(item, partsAt(y), Rect(8.0, y - 4.0, 48.0, 8.0))
         }
 
-        fun drain() {
-            CanvasScene::class.java.getDeclaredMethod("drainEdits").apply { isAccessible = true }.invoke(scene)
-        }
+        fun drain() = scene.drainForTest()
 
         fun record(item: CanvasItem): Any? = field<Map<CanvasItem, Any>>(scene, "records")[item]
 
-        fun visibleItems(): List<CanvasItem> {
-            val frame = FrameState(1.0, 0.0, 0.0, 200, 200, CanvasBackground(), Rgba(255, 255, 255, 255))
+        fun visibleItems(at: Pt = Pt.ZERO): List<CanvasItem> {
+            val frame = FrameState(1.0, at.x, at.y, 200, 200, CanvasBackground(), Rgba(255, 255, 255, 255))
             CanvasScene::class.java.getDeclaredMethod("collectVisible", FrameState::class.java)
                 .apply { isAccessible = true }.invoke(scene, frame)
             return field<List<Any>>(scene, "visible").map { field<CanvasItem>(it, "item") }
         }
 
-        fun close() {
-            for (name in listOf("store", "wetStore", "tailStore")) {
-                val bufferStore = field<GeometryStore>(scene, name)
-                val mapped = field<MutableSet<ByteBuffer>>(bufferStore, "mapped")
-                mapped.toList().forEach(SharedMemory::unmap)
-                mapped.clear()
-            }
-        }
+        fun close() = scene.releaseGeometryForTest()
     }
 
     private fun withScene(test: (Fixture) -> Unit) {

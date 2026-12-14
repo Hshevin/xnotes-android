@@ -267,7 +267,8 @@ class EditingViewportTest {
         fun pixels(night: Boolean, color: Rgba, op: (Renderer, Rgba) -> Unit): List<Rgba> {
             val bitmap = CgSurfaceFactory.create(64, 40)
             return try {
-                bitmap.fill(Rgba(0, 0, 0, 0)); op(bitmap.renderer(nightInk = night), color)
+                bitmap.fill(Rgba(0, 0, 0, 0))
+                bitmap.withRenderer(night) { op(it, color) }
                 List(64 * 40) { bitmap.pixel(it % 64, it / 64) }
             } finally { bitmap.recycle() }
         }
@@ -276,6 +277,42 @@ class EditingViewportTest {
             assertTrue(expected.any { it.a > 0 })
             assertTrue(expected == pixels(true, black.withAlpha(95), op), "night picture differs from translucent white")
             val near = Rgba(1, 1, 1); assertTrue(pixels(false, near, op) == pixels(true, near, op))
+        }
+    }
+
+    @Test fun retiringTheOldPaneKeepsTheReplacementBindings() {
+        for (kind in listOf(LiteKind.CANVAS, LiteKind.NOTE)) withEditor(kind) { editor ->
+            fun mount(dark: Boolean) = if (kind == LiteKind.CANVAS) {
+                CanvasView(editor, dark) { fail("canvas rendering failed") }
+            } else {
+                PagedView(editor, dark) { fail("page rendering failed") }
+            }
+            fun platform.UIKit.UIView.retire() = if (this is CanvasView) close() else (this as PagedView).close()
+            val old = mount(false)
+            val current = mount(true)
+            val capture = assertNotNull(editor.captureCurrentPageForAi)
+            val highlight = assertNotNull(editor.search.onHighlightChanged)
+            val invalidate = assertNotNull(editor.invalidate)
+            try {
+                editor.noteZoom(1.83)
+                old.setFrame(CGRectMake(0.0, 0.0, 430.0, 300.0))
+                old.layoutSubviews()
+                assertEquals(183, editor.zoomPercent)
+                old.retire()
+                assertSame(capture, editor.captureCurrentPageForAi)
+                assertSame(highlight, editor.search.onHighlightChanged)
+                assertSame(invalidate, editor.invalidate)
+                if (kind == LiteKind.CANVAS) {
+                    assertNotNull(editor.audio.followCanvasItem)
+                    assertNotNull(editor.audio.onCanvasItemChanged)
+                } else {
+                    assertNotNull(editor.audio.followPageItem)
+                    assertNotNull(editor.audio.visiblePageCenter)
+                }
+            } finally { current.retire() }
+            assertNull(editor.captureCurrentPageForAi)
+            assertNull(editor.search.onHighlightChanged)
+            assertNull(editor.invalidate)
         }
     }
 

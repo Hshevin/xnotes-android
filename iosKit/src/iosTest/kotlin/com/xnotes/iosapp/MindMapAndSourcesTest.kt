@@ -33,6 +33,34 @@ class MindMapAndSourcesTest {
 
     @AfterTest fun clean() = fs.deleteRecursively(root)
 
+    @Test fun layerSwitchesKeepOneLiveMeshPerMapPart() {
+        assertIs<LiteOpen.Opened>(store.create(docs, "Layers", LiteKind.CANVAS)).session.use { session ->
+            val editor = InkEditor(session, SaveWorker.Inline) {}
+            val canvas = session.canvas!!
+            val map = CanvasMapSession(editor, canvas)
+            editor.mapSession = map
+            try {
+                val base = canvas.layers.activeId
+                map.mapEditor.beginRoot(Pt(120.0, 220.0))
+                val root = assertNotNull(map.mapEditor.commitDraft("Tree"))
+                val part = map.parts.single()
+                val mesh = map.meshes.getValue(part)
+                val second = canvas.layers.create("other").id
+                repeat(24) {
+                    editor.panels.selectLayer(if (it % 2 == 0) base else second)
+                    assertSame(part, map.parts.single())
+                    assertSame(mesh, map.meshes.getValue(part))
+                    assertEquals(1, map.meshes.size)
+                }
+                map.mapEditor.delete(listOf(root))
+                assertTrue(map.meshes.isEmpty())
+            } finally {
+                map.close()
+                editor.mapSession = null
+            }
+        }
+    }
+
     @Test fun canvasMapEditingHandwritingAndCombinedEraserShareEditorHistory() {
         assertIs<LiteOpen.Opened>(store.create(docs, "Brainstorm", LiteKind.CANVAS)).session.use { session ->
             val editor = InkEditor(session, SaveWorker.Inline) {}

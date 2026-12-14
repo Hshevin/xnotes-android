@@ -436,7 +436,10 @@ internal class InkInput(
         detached = true; finishRuler(true); finish(emptyList(), true)
         fading.clear()
         if (editor.fading === fading) editor.fading = null
-        if (editor.dropSpace === space) editor.dropSpace = null
+        if (editor.dropSpace === space) {
+            editor.dropSpace = null
+            editor.search.onHighlightChanged = null
+        }
         if (editor.selection === selection) editor.selection = null
         if (editor.shapeDraw === shapeDraw) {
             shapeDraw.finishPolygonDraft()
@@ -444,7 +447,6 @@ internal class InkInput(
         }
         if (editor.tapeDraw === tapeDraw) editor.tapeDraw = null
         if (editor.screenshot === screenshotCtrl) editor.screenshot = null
-        if (editor.search.onHighlightChanged != null) editor.search.onHighlightChanged = null
     }
 
     override fun canBecomeFirstResponder(): Boolean = !detached
@@ -517,10 +519,11 @@ internal class InkInput(
                 val surface = CgSurfaceFactory.create(pxW, pxH, scale)
                 try {
                     surface.fill(Rgba(0, 0, 0, 0))
-                    val r = surface.renderer(nightInk = space.night(snappedPage))
-                    r.scale(pxW / rawBox.w, pxH / rawBox.h)
-                    r.translate(-rawBox.x, -rawBox.y)
-                    item.paint(r)
+                    surface.withRenderer(space.night(snappedPage)) { r ->
+                        r.scale(pxW / rawBox.w, pxH / rawBox.h)
+                        r.translate(-rawBox.x, -rawBox.y)
+                        item.paint(r)
+                    }
                     val img = surface.image()
                     img.CGImage?.let { cgImg ->
                         CGContextSaveGState(context)

@@ -22,6 +22,7 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.Minimap
 import com.xnotes.core.model.*
 import com.xnotes.core.pal.NightInk
+import com.xnotes.map.ui.MapPaint
 import com.xnotes.iosapp.ui.theme.Space
 import com.xnotes.iosapp.ui.theme.ToolbarPalette
 import com.xnotes.platform.ios.CgSurfaceFactory
@@ -45,12 +46,9 @@ private fun minimapImage(editor: InkEditor, paper: Rgba): MapImage? {
         try {
             val layers = doc.layers.copy()
             val objects = doc.items.filter(layers::visible).deepCopyAll(CgTextMeasurer)
-            val map = doc.map.state
-            val folded = doc.map.collapsed.toSet()
+            val map = MapPaint(doc, CgTextMeasurer, night)
             value = withContext(Dispatchers.Default) {
-                val parts = if (map.nodes.isEmpty()) emptyList()
-                    else PanelMapScene(wantsMeshes = false).update(map, folded, layers.entries.map { it.id }, night)
-                val items = layers.ordered(objects + parts)
+                val items = layers.ordered(objects + map.parts)
                 val frame = items.map { it.paintBounds() }.reduceOrNull(Rect::union)?.outset(1.0)
                     ?: return@withContext null
                 val scale = minOf(512.0 / frame.w, 384.0 / frame.h)
@@ -59,10 +57,11 @@ private fun minimapImage(editor: InkEditor, paper: Rgba): MapImage? {
                     (frame.h * scale).roundToInt().coerceAtLeast(1))
                 try {
                     surface.fill(paper)
-                    val renderer = surface.renderer(nightInk = night)
-                    renderer.scale(scale, scale)
-                    renderer.translate(-frame.x, -frame.y)
-                    for (item in items) { ensureActive(); item.paint(renderer) }
+                    surface.withRenderer(night) { renderer ->
+                        renderer.scale(scale, scale)
+                        renderer.translate(-frame.x, -frame.y)
+                        for (item in items) { ensureActive(); item.paint(renderer) }
+                    }
                     MapImage(frame, surface.image().bitmap())
                 } finally { surface.recycle() }
             }

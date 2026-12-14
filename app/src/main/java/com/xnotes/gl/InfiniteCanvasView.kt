@@ -26,15 +26,14 @@ class InfiniteCanvasView private constructor(
     private val glRenderer = GlRenderer(initialContextGen, renderDiagnostics.takeIf {
         context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
     })
-    private var captureRetired = false
+    private var retired = false
     private val diagnosticCapture = lazy {
-        SurfaceCapture.forView(this).also { if (captureRetired) it.close() }
+        SurfaceCapture.forView(this).also { if (retired) it.close() }
     }
 
     fun captureSurface(callback: (SurfaceCapture.Result) -> Unit) = diagnosticCapture.value.request(callback)
 
     private fun retireCapture() {
-        captureRetired = true
         if (!diagnosticCapture.isInitialized()) return
         try {
             diagnosticCapture.value.close()
@@ -51,7 +50,8 @@ class InfiniteCanvasView private constructor(
         private set
 
     fun replacementForAttach(): InfiniteCanvasView {
-        check(detachedFromWindow && !isAttachedToWindow)
+        check(!retired && detachedFromWindow && !isAttachedToWindow)
+        retired = true
         retireCapture()
         return InfiniteCanvasView(context, null, viewport, glRenderer.contextGen).also {
             it.background = background
@@ -68,12 +68,12 @@ class InfiniteCanvasView private constructor(
             it.afterLayout = afterLayout
             it.onContextReady = onContextReady
             it.onInputLost = onInputLost
-            it.onFirstFrame = onFirstFrame
             it.onFourFingerTap = onFourFingerTap
             it.onTwoFingerTap = onTwoFingerTap
             it.onThreeFingerTap = onThreeFingerTap
             it.crossPaneTouchGate.shouldBlock = crossPaneTouchGate.shouldBlock
             it.setEraserCursor(cursorAt, cursorRadius)
+            glRenderer.retire()
         }
     }
 
@@ -86,23 +86,21 @@ class InfiniteCanvasView private constructor(
     var paperColor: Rgba = Rgba(255, 255, 255, 255)
         set(value) {
             field = value
-            if (coverGeneration != 0) setBackgroundColor(value.toArgb())
+            if (cover != null) setBackgroundColor(value.toArgb())
             publish()
         }
 
-    private var coverGeneration = 0
-
-    var onFirstFrame: (() -> Unit)? = null
+    private var cover: Any? = null
 
     private fun coverUntilFirstFrame() {
-        val generation = ++coverGeneration
+        val token = Any()
+        cover = token
         setBackgroundColor(paperColor.toArgb())
         publishThen {
             post {
-                if (generation != coverGeneration) return@post
-                coverGeneration = 0
+                if (cover !== token) return@post
+                cover = null
                 setBackground(null)
-                onFirstFrame?.invoke()
             }
         }
     }
@@ -191,9 +189,14 @@ class InfiniteCanvasView private constructor(
     private var interactive = false
     private val idleRunnable = Runnable { stopInteractive() }
 
-    fun publish() {
+    fun publish() = publish(null)
+
+    fun publishThen(action: () -> Unit) = publish { queueEvent(action) }
+
+    private fun publish(after: (() -> Unit)?) {
+        if (retired) return
         publishRequests++
-        glRenderer.frame = FrameState(
+        glRenderer.submit(FrameState(
             zoom = viewport.zoom,
             scrollX = viewport.scrollX,
             scrollY = viewport.scrollY,
@@ -211,7 +214,7 @@ class InfiniteCanvasView private constructor(
             accent = accent,
             insetRight = viewport.insetRight,
             insetBottom = viewport.insetBottom,
-        )
+        ), after)
         glRenderer.publishRequests = publishRequests
         // In continuous mode the render thread is already drawing every refresh; otherwise ask for
         // a frame now. GLSurfaceView collapses a burst of requests into one draw by itself.
@@ -252,16 +255,20 @@ class InfiniteCanvasView private constructor(
     var onInputLost: (() -> Unit)? = null
 
     override fun onDetachedFromWindow() {
+        cover = null
         renderDiagnostics.detached()
         onInputLost?.invoke()
         removeCallbacks(idleRunnable)
         super.onDetachedFromWindow()
+        // Only after the GL thread stops can we discard work without another frame queuing it again.
+        scene?.onHostDetached()
         detachedFromWindow = true
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         renderDiagnostics.layoutChanged(w, h)
         super.onSizeChanged(w, h, oldw, oldh)
+        if (retired) return
         viewport.widthPx = w
         viewport.heightPx = h
         afterLayout?.invoke()
@@ -282,14 +289,10 @@ class InfiniteCanvasView private constructor(
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        cover = null
         // Observe invalidation before GLSurfaceView waits for its worker.
         renderDiagnostics.surfaceDestroyed()
         super.surfaceDestroyed(holder)
-    }
-
-    fun publishThen(action: () -> Unit) {
-        glRenderer.runAfterFrame { queueEvent(action) }
-        publish()
     }
 
     fun setUnbufferedStylus(on: Boolean) {
@@ -303,7 +306,7 @@ class InfiniteCanvasView private constructor(
     val crossPaneTouchGate = com.xnotes.pen.CrossPaneTouchGate()
 
     override fun onTouchEvent(event: MotionEvent): Boolean =
-        crossPaneTouchGate.dispatch(event, ::deliverTouch)
+        !retired && crossPaneTouchGate.dispatch(event, ::deliverTouch)
 
     private fun deliverTouch(event: MotionEvent): Boolean {
         if (trackFourFingerTap(event)) return true
@@ -343,18 +346,18 @@ class InfiniteCanvasView private constructor(
     }
 
     override fun onHoverEvent(event: MotionEvent): Boolean =
-        hover?.invoke(event) ?: super.onHoverEvent(event)
+        !retired && (hover?.invoke(event) ?: super.onHoverEvent(event))
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        genericMotion?.invoke(event)
+        if (!retired) genericMotion?.invoke(event)
         return super.onGenericMotionEvent(event)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        onKey?.invoke(event) == true || super.onKeyDown(keyCode, event)
+        !retired && (onKey?.invoke(event) == true || super.onKeyDown(keyCode, event))
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        onKey?.invoke(event) == true || super.onKeyUp(keyCode, event)
+        !retired && (onKey?.invoke(event) == true || super.onKeyUp(keyCode, event))
 
     companion object {
         private const val IDLE_LINGER_MS = 250L

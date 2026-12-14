@@ -11,19 +11,22 @@ import com.xnotes.map.NodeId
 class RecordingSink : MapSceneSink {
     val live = LinkedHashMap<CanvasItem, List<MeshPart>>()
     val upserts = ArrayList<CanvasItem>()
+    val moves = ArrayList<MapPart>()
     val removes = ArrayList<CanvasItem>()
 
-    override fun upsert(item: CanvasItem, parts: List<MeshPart>, bounds: Rect) {
+    override fun upsert(item: MapPart, parts: List<MeshPart>) {
         upserts += item
         live[item] = parts
     }
 
-    override fun remove(item: CanvasItem) {
+    override fun move(item: MapPart) { moves += item }
+
+    override fun remove(item: MapPart) {
         removes += item
         live.remove(item)
     }
 
-    fun clearLog() { upserts.clear(); removes.clear() }
+    fun clearLog() { upserts.clear(); moves.clear(); removes.clear() }
 }
 
 class FakeHost : MapController.Host {
