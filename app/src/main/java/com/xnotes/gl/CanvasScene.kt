@@ -296,7 +296,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     }
 
     override fun drawContent(frame: FrameState) {
-        drainEdits()
+        drainEdits(frame.sceneVersion)
         imageTargets.clear()
         if (glowTarget.resize(frame.widthPx, frame.heightPx, contextGen)) invalidateHaloLayers()
         val program = ink ?: return
@@ -995,9 +995,12 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         )
     }
 
-    private fun drainEdits() {
+    override val publishedVersion get() = pending.published
+
+    // A draw that already took the old camera must leave the next document in the queue.
+    private fun drainEdits(through: Long) {
         while (true) {
-            val update = pending.poll() ?: break
+            val update = pending.poll(through) ?: break
             for (edit in update.edits) {
                 when (edit) {
                     is Edit.Upsert -> applyUpsert(edit)

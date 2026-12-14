@@ -2557,22 +2557,28 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val host = view
         val end = object : Runnable {
             override fun run() {
-                if (openingFrame === this) openingFrame = null
+                if (openingFrame === this) {
+                    mainHandler.removeCallbacks(this)
+                    openingFrame = null
+                }
             }
         }
         openingFrame = end
         mainHandler.postDelayed(end, OPENING_HOLD_MS)
         host.publishThen {
             mainHandler.post {
-                if (!host.detachedFromWindow) {
-                    mainHandler.removeCallbacks(end)
-                    end.run()
-                }
+                // The opening callback can be queued before surfaceCreated installs its paper cover.
+                if (!host.detachedFromWindow && openingFrame === end) host.whenUncovered(end)
             }
         }
     }
 
     fun replaceDocument(next: InfiniteDocument) {
+        view.prepareDocument { installDocument(next) }
+        beginOpening()
+    }
+
+    private fun installDocument(next: InfiniteDocument) {
         cancelReferenceLocation()
         AudioRecording.stopFor(this) // closing the canvas places its recording
         AudioPlayback.closeFor(this)
@@ -2611,8 +2617,6 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         appliedInitialView = false
         applyInitialView()
         onMapChanged()
-        view.publish()
-        beginOpening()
     }
 
     private var appliedInitialView = false

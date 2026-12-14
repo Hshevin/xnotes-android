@@ -3,8 +3,9 @@ package com.xnotes.gl
 import android.os.SharedMemory
 import java.nio.ByteBuffer
 
-internal fun CanvasScene.drainForTest() {
-    CanvasScene::class.java.getDeclaredMethod("drainEdits").apply { isAccessible = true }.invoke(this)
+internal fun CanvasScene.drainForTest(through: Long = Long.MAX_VALUE) {
+    CanvasScene::class.java.getDeclaredMethod("drainEdits", Long::class.javaPrimitiveType)
+        .apply { isAccessible = true }.invoke(this, through)
 }
 
 internal fun CanvasScene.releaseGeometryForTest() {
