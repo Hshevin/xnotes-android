@@ -1,6 +1,8 @@
 package com.xnotes.iosapp
 
 import androidx.compose.runtime.snapshots.Snapshot
+import com.xnotes.pen.pencil.PencilGesture
+import com.xnotes.pen.pencil.PencilPreferredAction
 import com.xnotes.core.tools.Tool
 import androidx.compose.ui.geometry.Offset
 import com.xnotes.core.geometry.Pt
@@ -339,6 +341,26 @@ class WindowWorkspaceTest {
         assertEquals(key, window.tabs.strip.mateOf(window.tabs.keyOf(kept)!!))
         assertEquals(tab.id, window.tabs[key]?.id)
         assertEquals(stale, window.tabs[key]?.path)
+    }
+
+    @Test fun pencilShortcutsOnlyReachTheFocusedDocument() = exercise {
+        open(file("A"))
+        val first = assertNotNull(window.focused.editor)
+        window.openSide()
+        open(file("B", LiteKind.CANVAS))
+        val second = assertNotNull(window.focused.editor)
+        prefs.updateDoubleTap("toggle_eraser")
+        prefs.updateSqueeze("lasso")
+        fun broadcast(event: PencilGesture) {
+            listOf(first, second).forEach { it.gesture(event, PencilPreferredAction.IGNORE) }
+        }
+        broadcast(PencilGesture.DOUBLE_TAP)
+        assertEquals(Tool.PEN, first.tool)
+        assertEquals(Tool.ERASER, second.tool)
+        window.focus(window.panes.first())
+        broadcast(PencilGesture.SQUEEZE)
+        assertEquals(Tool.LASSO, first.tool)
+        assertEquals(Tool.ERASER, second.tool)
     }
 
     @Test fun splitKeepsViewsAcrossSwapRotateAndFocusAndExitKeepsBothTabs() = exercise {

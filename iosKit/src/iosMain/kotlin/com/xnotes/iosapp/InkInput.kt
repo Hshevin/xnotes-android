@@ -15,7 +15,6 @@ import platform.CoreGraphics.*
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSTimer
 import platform.UIKit.*
-import platform.darwin.NSObject
 import kotlin.math.roundToInt
 
 internal interface InkSpace : PageSpace {
@@ -40,7 +39,7 @@ internal class InkInput(
     private val paneTouches: PaneTouches,
     private val panByViewDelta: ((Pt) -> Unit)? = null,
     private val navigate: (Boolean) -> Unit,
-) : UIView(frame = CGRectZero.readValue()) {
+) : UIView(frame = CGRectZero.readValue()), UIPencilInteractionDelegateProtocol {
     private var owner: UITouch? = null
     private var rulerFirst: UITouch? = null
     private var rulerSecond: UITouch? = null
@@ -105,14 +104,26 @@ internal class InkInput(
     private var mapBlankPanned = false
     private var snapTimer: NSTimer? = null
     private var snapAnchorView: Pt? = null
-    private val pencilDelegate = object : NSObject(), UIPencilInteractionDelegateProtocol {
-        override fun pencilInteraction(interaction: UIPencilInteraction, didReceiveTap: UIPencilInteractionTap) {
-            editor.gesture(PencilGesture.DOUBLE_TAP, preferred(UIPencilInteraction.preferredTapAction))
-        }
-        override fun pencilInteraction(interaction: UIPencilInteraction, didReceiveSqueeze: UIPencilInteractionSqueeze) {
-            if (didReceiveSqueeze.phase == UIPencilInteractionPhase.UIPencilInteractionPhaseEnded)
-                editor.gesture(PencilGesture.SQUEEZE, preferred(UIPencilInteraction.preferredSqueezeAction))
-        }
+    // UIKit holds its delegate weakly. Keep the interaction tied to this input view.
+    private val pencil = UIPencilInteraction(this)
+
+    private fun shortcut(event: PencilGesture, action: UIPencilPreferredAction) {
+        if (detached || editor.dropSpace !== space || window?.isKeyWindow() != true) return
+        editor.gesture(event, preferred(action))
+        setNeedsDisplay()
+    }
+
+    override fun pencilInteractionDidTap(interaction: UIPencilInteraction) {
+        shortcut(PencilGesture.DOUBLE_TAP, UIPencilInteraction.preferredTapAction)
+    }
+
+    override fun pencilInteraction(interaction: UIPencilInteraction, didReceiveTap: UIPencilInteractionTap) {
+        shortcut(PencilGesture.DOUBLE_TAP, UIPencilInteraction.preferredTapAction)
+    }
+
+    override fun pencilInteraction(interaction: UIPencilInteraction, didReceiveSqueeze: UIPencilInteractionSqueeze) {
+        if (didReceiveSqueeze.phase == UIPencilInteractionPhase.UIPencilInteractionPhaseEnded)
+            shortcut(PencilGesture.SQUEEZE, UIPencilInteraction.preferredSqueezeAction)
     }
 
     init {
@@ -125,7 +136,7 @@ internal class InkInput(
         editor.screenshot = screenshotCtrl
         editor.search.onHighlightChanged = ::setNeedsDisplay
         opaque = false; backgroundColor = UIColor.clearColor; multipleTouchEnabled = true
-        addInteraction(UIPencilInteraction().apply { delegate = pencilDelegate })
+        addInteraction(pencil)
         addGestureRecognizer(UIHoverGestureRecognizer(this, NSSelectorFromString("hovering:")).apply {
             allowedTouchTypes = listOf(UITouchTypePencil); cancelsTouchesInView = false
         })
@@ -433,6 +444,7 @@ internal class InkInput(
     private fun cancelPointer() = finish(emptyList(), true)
 
     fun close() {
+        removeInteraction(pencil)
         detached = true; finishRuler(true); finish(emptyList(), true)
         fading.clear()
         if (editor.fading === fading) editor.fading = null
@@ -489,8 +501,15 @@ internal class InkInput(
             CGContextSetFillColorWithColor(context, (if (space.overlayInk(mark.page) == white) UIColor.whiteColor else UIColor.blackColor).CGColor)
             CGContextFillPath(context)
         }
-        hover?.let { point ->
-            val ring = CGRectMake(point.x - 5, point.y - 5, 10.0, 10.0)
+        val contact = ink?.eraserPoint
+        val cursor = contact?.let { (it - space.origin) * space.zoom } ?: hover
+        cursor?.let { point ->
+            val radius = when {
+                contact != null -> checkNotNull(ink).eraserRadius * space.zoom
+                editor.tool == Tool.ERASER -> editor.tools.config(Tool.ERASER, editor.dark).eraserRadius(space.zoom) * space.zoom
+                else -> 5.0
+            }
+            val ring = CGRectMake(point.x - radius, point.y - radius, radius * 2, radius * 2)
             CGContextSetLineWidth(context, 3.0); CGContextSetStrokeColorWithColor(context, UIColor.whiteColor.CGColor); CGContextStrokeEllipseInRect(context, ring)
             CGContextSetLineWidth(context, 1.0); CGContextSetStrokeColorWithColor(context, UIColor.blackColor.CGColor); CGContextStrokeEllipseInRect(context, ring)
         }

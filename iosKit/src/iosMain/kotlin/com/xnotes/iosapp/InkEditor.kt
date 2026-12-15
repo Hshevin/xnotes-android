@@ -73,6 +73,7 @@ internal class InkEditor(
     var readingMode by mutableStateOf(false); private set
     var replacing by mutableStateOf(false)
     val effectiveReadOnly: Boolean get() = readOnly || readingMode || replacing || released
+    var pencilFocused: (() -> Boolean)? = null
     var onFocus: (() -> Unit)? = null
     var onReopenTab: (() -> Unit)? = null
     var onToggleTabs: (() -> Unit)? = null
@@ -347,6 +348,7 @@ internal class InkEditor(
         com.xnotes.iosapp.audio.Recording.stopFor(audio)
         com.xnotes.iosapp.audio.Playback.closeFor(audio)
         showAi(false)
+        pencilFocused = null
         onFocus = null
         onReopenTab = null
         onToggleTabs = null
@@ -433,7 +435,7 @@ internal class InkEditor(
 
     fun toggleFinger() { if (!active) prefs.updateFingerDrawing(!prefs.fingerDrawing) }
     fun gesture(event: PencilGesture, action: PencilPreferredAction) {
-        if (effectiveReadOnly) return
+        if (effectiveReadOnly || pencilFocused?.invoke() == false) return
         if (selection?.tracking == true || pdfInteraction?.tracking == true || insertSpace?.tracking == true ||
             mapSession?.controller?.gestureActive == true) cancelPointer?.invoke()
         val binding = if (event == PencilGesture.DOUBLE_TAP) prefs.doubleTapBinding else prefs.squeezeBinding
@@ -441,7 +443,12 @@ internal class InkEditor(
     }
     private fun apply(outcome: PencilOutcome) {
         val next = Tool.fromId(outcome.tool) ?: tool
-        if (tool != next) { lastSelection = tool; leaveTool(); popup = null }
+        if (tool != next) {
+            lastSelection = tool
+            if (tool != Tool.SCREENSHOT && tool != Tool.ERASER) previousTool = tool
+            leaveTool()
+            popup = null
+        }
         tool = next
         for (cmd in outcome.commands) {
             when (cmd) {
@@ -596,11 +603,17 @@ internal class InkEditor(
     fun leaveProtected() { if (!active && canLeaveProtected) leave() }
 }
 
+internal fun ToolConfig.eraserRadius(zoom: Double) = if (scale) baseWidth else baseWidth / zoom
+
 internal class InkGesture(private val editor: InkEditor, private val space: PageSpace, pressure: Boolean) {
     private val session = editor.session
     private val tool = editor.tool
     private val config = editor.tools.config(tool, editor.dark)
-    private val feed = PencilFeed(pressure)
+    // Erasing never uses pressure. Waiting for force estimates would lag behind the tip.
+    private val feed = PencilFeed(pressure && tool != Tool.ERASER)
+    var eraserPoint: Pt? = null
+        private set
+    val eraserRadius get() = config.eraserRadius(space.zoom)
     private val guide = if (tool.isStroke && editor.ruler.visible) RulerStroke(editor.ruler, space) else null
     /** The wand's ink never becomes an item, so nothing snaps it, files it or scribbles with it. */
     private val ephemeral = editor.wand && tool.isStroke
@@ -765,7 +778,8 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
     }
 
     private fun erase(point: Pt): Set<Int> {
-        val radius = config.baseWidth / if (config.scale) 1.0 else space.zoom
+        eraserPoint = point
+        val radius = eraserRadius
         if (canvasEraser != null) return if (canvasEraser.erase(point.x, point.y, radius, config.eraseMode == EraseMode.AREA) != null) setOf(0) else emptySet()
         return pagedEraser?.erase(point, space, radius, config) ?: emptySet()
     }
@@ -830,9 +844,10 @@ internal class InkGesture(private val editor: InkEditor, private val space: Page
         }
         val eraserPages = pagedEraser?.touchedPages()?.takeIf { it.isNotEmpty() }
         val finalCmd = command ?: canvasEraser?.buildCommand() ?: pagedEraser?.command()
+        eraserPoint = null
         guide?.finish()
         editor.end(finalCmd, cancelled, touchedPages ?: eraserPages)
-        if (!cancelled && tool == Tool.ERASER && finalCmd != null && editor.tools.eraserAutoReturn) {
+        if (!cancelled && tool == Tool.ERASER && editor.tool == Tool.ERASER && finalCmd != null && editor.tools.eraserAutoReturn) {
             editor.returnToPreviousTool()
         }
     }

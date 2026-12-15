@@ -214,6 +214,7 @@ internal class WindowWorkspace(
         if (held.writable) warnOfCopy(pane, editor, path)
         editor.onSaved = { index(); leases.notifyChange() }
         editor.onRequestEnablePageIds = { index -> enablePageIds(pane, index) }
+        editor.pencilFocused = { !disposed && focused === pane && pane.editor === editor }
         editor.onFocus = { focus(pane) }
         editor.onReopenTab = { reopen() }
         editor.onPreferences = { tray.preferencesOpen = true }

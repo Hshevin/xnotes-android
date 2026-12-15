@@ -1,10 +1,11 @@
 package com.xnotes.iosapp
 
+import com.xnotes.edit.PageSpace
+import platform.UIKit.interactions
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.Page
 import com.xnotes.core.tools.Tool
-import com.xnotes.edit.PageSpace
 import com.xnotes.format.DocumentCodec
 import com.xnotes.kio.KFiles
 import com.xnotes.kio.Uuids
@@ -25,7 +26,10 @@ class InkEditorTest {
     private lateinit var store: LiteStore
     private lateinit var editor: InkEditor
     private var left = false
-    private val space = object : PageSpace {
+    private val space = object : InkSpace {
+        override val origin = Pt(0.0, 0.0)
+        override fun paper(page: Int) = com.xnotes.core.geometry.Rect(0.0, page * 100.0, 100.0, 100.0)
+        override fun night(page: Int) = false
         override val zoom = 1.0
         override fun pageAt(content: Pt) = if (content.y < 100) 0 else 1
         override fun toPage(page: Int, content: Pt) = content - Pt(0.0, page * 100.0)
@@ -46,6 +50,42 @@ class InkEditorTest {
     }
 
     @AfterTest fun cleanup() { if (::editor.isInitialized) editor.releaseOwner(); fs.deleteRecursively(root) }
+
+    @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+    @Test fun pencilInteractionExposesBothUIKitCallbacksAndDetaches() {
+        val input = InkInput(editor, space, PaneTouches(editor)) {}
+        val interaction = input.interactions.filterIsInstance<platform.UIKit.UIPencilInteraction>().single()
+        assertSame(input, interaction.delegate)
+        assertTrue(interaction.enabled)
+        for (selector in listOf("pencilInteraction:didReceiveTap:", "pencilInteraction:didReceiveSqueeze:")) {
+            assertTrue(input.respondsToSelector(platform.Foundation.NSSelectorFromString(selector)), selector)
+        }
+        input.close()
+        assertNull(interaction.view)
+    }
+
+    @Test fun eraserTracksActualSamplesWithoutWaitingForPressure() {
+        editor.select(Tool.ERASER)
+        val action = InkGesture(editor, space, pressure = true)
+        action.begin(sample(10.0))
+        assertEquals(Pt(22.0, 10.0), action.eraserPoint)
+        val actual = sample(20.0).copy(forcePending = true, estimationIndex = 1)
+        action.move(listOf(actual), listOf(sample(35.0)))
+        assertEquals(Pt(22.0, 20.0), action.eraserPoint)
+        action.finish(emptyList(), true)
+        assertNull(action.eraserPoint)
+        val config = editor.tools.config(Tool.ERASER, editor.dark)
+        assertEquals(config.baseWidth * 3, config.copy(scale = true).eraserRadius(3.0) * 3)
+        assertEquals(config.baseWidth, config.copy(scale = false).eraserRadius(3.0) * 3, 1e-8)
+    }
+
+    @Test fun shortcutEraserReturnsToTheActualPreviousTool() {
+        editor.select(Tool.HIGHLIGHTER)
+        editor.gesture(PencilGesture.DOUBLE_TAP, PencilPreferredAction.SWITCH_ERASER)
+        assertEquals(Tool.ERASER, editor.tool)
+        editor.returnToPreviousTool()
+        assertEquals(Tool.HIGHLIGHTER, editor.tool)
+    }
 
     @Test fun predictedPageAndQueuedToolDisappearOnCancel() {
         val action = begin(90.0)
